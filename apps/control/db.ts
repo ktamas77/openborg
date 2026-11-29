@@ -31,6 +31,10 @@ export async function migrate() {
         created_at timestamptz NOT NULL DEFAULT now()
       );
       CREATE INDEX IF NOT EXISTS automations_due ON automations (next_run_at) WHERE NOT paused;
+      CREATE TABLE IF NOT EXISTS mcp_access_keys (
+        id uuid PRIMARY KEY, name text NOT NULL, digest text NOT NULL UNIQUE, agents uuid[],
+        scopes text[] NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz
+      );
       CREATE TABLE IF NOT EXISTS runs (
         id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), prompt text NOT NULL,
         output text NOT NULL DEFAULT '', activity text[] NOT NULL DEFAULT '{}',
@@ -45,6 +49,9 @@ export async function migrate() {
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS ready_attempts int NOT NULL DEFAULT 0;
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS mcp_key_id uuid REFERENCES mcp_access_keys(id);
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS mcp_request_id uuid;
+      CREATE UNIQUE INDEX IF NOT EXISTS runs_mcp_request ON runs (mcp_key_id,mcp_request_id) WHERE mcp_key_id IS NOT NULL;
       CREATE TABLE IF NOT EXISTS agent_rename_proposals (
         run_id uuid PRIMARY KEY REFERENCES runs(id), original text NOT NULL, name text NOT NULL,
         status text NOT NULL CHECK (status IN ('pending','allowed','denied'))

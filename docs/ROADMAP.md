@@ -55,7 +55,7 @@ The first vertical slice is available through Docker Compose. The checklist belo
 
 ## Optional MCP access for OpenBorg agents
 
-Add an optional OpenBorg MCP server so a local assistant or another authorized MCP client can delegate work to the owner's cloud agents. Keep it off by default and use the same run, lifecycle, and approval rules as the web workspace. This complements the existing MCP client, which lets OpenBorg agents call tools on external servers.
+The optional OpenBorg MCP server lets an authorized MCP client read conversations, submit tasks, rename agents, and cancel work within its key’s permissions. Next, add paginated history, lifecycle controls, and agent creation from templates. This complements the existing MCP client, which lets OpenBorg agents call tools on external servers.
 
 | Capability | First tools |
 | --- | --- |
@@ -75,3 +75,7 @@ Register one or more Slack workspaces in global Settings. Keep the bot token and
 ## One timeline per agent
 
 Use the same canonical conversation on desktop web, mobile web, the native client, scoped MCP clients, and the agent's connected Slack channel. Slack uses a canonical thread. Keep the timeline durable and ordered by server events, with explicit source attribution, reconnection cursors, and idempotent Slack deliveries. Show the channel audience before connecting it and require a separate owner decision about publishing existing history. Keep connection credentials, approval details, and diagnostic logs outside the timeline. Verify that a task started from any client appears on the others and can be continued or stopped without submitting it twice.
+
+## Native iOS and Android apps
+
+Build native clients for iOS and Android. Start with workspace sign-in, the shared agent timeline, live Linux desktop viewing, touch takeover, the soft keyboard, and reconnect. Verify both apps on physical devices. Add mobile notifications and voice once the core client flows are stable.

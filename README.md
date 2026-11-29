@@ -78,6 +78,10 @@ Connect a Google account through browser consent after registering your serverâ€
 
 Rename an agent from its workspace, or ask it to suggest its own name and approve the suggestion in the conversation. Renaming preserves its computer and history.
 
+## Connect a local assistant to OpenBorg
+
+Create an **MCP key** for one agent, a selection, or all agents. Give the key only the capabilities the client needs. Send tasks, resume the conversation from the web workspace, and revoke the key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
+
 ## Connect a custom MCP tool
 
 Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, and grant a selected tool to the agents that need it. OpenBorg checks the approved contract again before each call. [Custom MCP setup](docs/DEPLOYMENT.md#custom-mcp)

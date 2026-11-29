@@ -15,6 +15,8 @@ Full GUI input and arbitrary shell are broad authority. A graphical terminal can
 
 ## First-slice limits
 
+Inbound MCP keys are shown once, stored as digests, and scoped to explicit agent IDs or a separate all-agent grant. Write scopes are independent. The endpoint validates the bearer key and request origin, and each tool rechecks revocation and the agent grant.
+
 A requested self-rename is a proposal. Only an authenticated owner can apply the exact name to that agent.
 
 This slice gives the model broad desktop and per-agent shell capabilities. Use it with public data and accounts you can safely entrust to the agent. Slack messages and Google Sheets updates have owner approval gates. Broader action approvals and enforcement for privileged GUI and shell access remain release work. On a compatible Linux Docker host, XFS project quotas can cap both persistent volumes together. Enable a quota for each agent on production hosts. Docker, Chromium and the runtime manager still share the host's kernel.

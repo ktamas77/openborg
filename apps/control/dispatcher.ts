@@ -20,7 +20,7 @@ import { refreshDueCatalogs } from './catalog-store.ts'
 
 type Run = {
   id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
-  automation_id: string | null; ready_attempts: number; current_profile: string; resolution: string
+  automation_id: string | null; mcp_key_id: string | null; ready_attempts: number; current_profile: string; resolution: string
 }
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
@@ -39,7 +39,7 @@ async function execute(run: Run) {
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
-  let preparing = !!run.automation_id
+  let preparing = !!(run.automation_id || run.mcp_key_id)
   const timer = setInterval(async () => {
     try {
       const snapshot = output
@@ -187,11 +187,11 @@ try {
   }
   if (!shutdown.signal.aborted) await db.query(`
     WITH orphaned AS (
-      SELECT r.id, r.automation_id, r.cancel_requested, r.ready_attempts,
+      SELECT r.id, r.automation_id, r.mcp_key_id, r.cancel_requested, r.ready_attempts,
         EXISTS (SELECT 1 FROM model_calls c WHERE c.run_id = r.id) AS model_started
       FROM runs r WHERE r.status='running' FOR UPDATE
     ), decisions AS (
-      SELECT id, model_started, automation_id IS NOT NULL AND NOT cancel_requested AND ready_attempts < 3
+      SELECT id, model_started, (automation_id IS NOT NULL OR mcp_key_id IS NOT NULL) AND NOT cancel_requested AND ready_attempts < 3
         AND NOT model_started AS retry_setup FROM orphaned
     )
     UPDATE runs SET status=CASE WHEN o.retry_setup THEN 'queued' WHEN cancel_requested AND NOT o.model_started
@@ -232,7 +232,7 @@ try {
           SELECT claimed.id, claimed.agent_id, claimed.prompt, COALESCE(claimed.provider, agents.provider) AS provider,
             COALESCE(claimed.model, agents.model) AS model,
             COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions,
-            claimed.automation_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution
+            claimed.automation_id, claimed.mcp_key_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution
           FROM claimed JOIN agents ON agents.id = claimed.agent_id
         `)
         const run = next.rows[0]

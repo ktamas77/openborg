@@ -8,6 +8,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
 import { db, migrate } from './db.ts'
 import { agentName } from './agent-name.ts'
+import { mcpAccessRoutes } from './mcp-access.ts'
 import { passkeys } from './passkeys.ts'
 import { billing } from './billing.ts'
 import { approvalKind, approvalTables } from './write-approvals.ts'
@@ -120,6 +121,11 @@ app.addHook('onRequest', async (request, reply) => {
     .header('Referrer-Policy', 'no-referrer')
     .header('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' " + publicOrigin.replace(/^http/, 'ws') + "; worker-src 'self' blob:; frame-ancestors 'none'")
   const path = request.url.split('?')[0]
+  if (path === '/mcp') {
+    reply.header('Cache-Control', 'no-store')
+    if (request.headers.origin && request.headers.origin !== publicOrigin) return reply.code(403).send({ error: 'Request origin rejected' })
+    return
+  }
   if (!path.startsWith('/api/')) return
   reply.header('Cache-Control', 'no-store')
   if (request.method === 'POST' && /^\/api\/hooks\/[0-9a-f-]+$/.test(path)) return
@@ -148,6 +154,7 @@ async function issueSession(reply: FastifyReply) {
   await db.query("INSERT INTO owner_sessions VALUES ($1, now() + interval '12 hours')", [sessionDigest(bearer)])
   return reply.header('Set-Cookie', 'openborg_session=' + bearer + cookieOptions + '; Max-Age=' + maxAge).send({ signedIn: true })
 }
+mcpAccessRoutes(app, publicOrigin)
 passkeys(app, publicOrigin, hashSession, issueSession)
 billing(app)
 vault(app, googleAuthorization(app, publicOrigin, hashSession))
@@ -334,7 +341,7 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/release', async (request, 
 app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
   const result = await db.query(`
-    SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.cancel_requested,
+    SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.cancel_requested, k.name AS mcp_source,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN rn.run_id IS NOT NULL THEN jsonb_build_object('name',rn.name,'original',rn.original,'status',rn.status) END AS rename_proposal,
       CASE WHEN a.run_id IS NOT NULL THEN jsonb_build_object('channel',a.channel,'message',a.message,
@@ -345,6 +352,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
     LEFT JOIN sheets_approvals w ON w.run_id=r.id LEFT JOIN vault_credentials g ON g.id=w.credential_id
     LEFT JOIN run_reviews v ON v.id=r.id
     LEFT JOIN agent_rename_proposals rn ON rn.run_id=r.id
+    LEFT JOIN mcp_access_keys k ON k.id=r.mcp_key_id
     LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
     WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40
   `, [id])
