@@ -22,8 +22,8 @@ case "$1 $2" in
     mkdir "$TEST_DOCKER_DIR/maintenance"
     printf 'fixture-lock\\n'
     ;;
-  'rm --')
-    [[ "$3" == 'fixture-lock' ]]
+  'rm -v')
+    [[ "$3" == '--' && "$4" == 'fixture-lock' ]]
     rmdir "$TEST_DOCKER_DIR/maintenance"
     ;;
   'compose ps') printf 'db\\n' ;;

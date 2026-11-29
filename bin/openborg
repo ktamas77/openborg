@@ -130,7 +130,7 @@ maintenance() {
   maintenance_lock=$(docker create --name openborg-maintenance-lock --network none --read-only \
     --entrypoint /bin/false "$maintenance_image") ||
     fail 'Could not acquire the OpenBorg maintenance lock. Wait for the active command to finish.'
-  trap 'docker rm -- "$maintenance_lock" >/dev/null || printf "Could not release the OpenBorg maintenance lock.\n" >&2' EXIT
+  trap 'docker rm -v -- "$maintenance_lock" >/dev/null || printf "Could not release the OpenBorg maintenance lock.\n" >&2' EXIT
   quiesced
 }
 
