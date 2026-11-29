@@ -25,10 +25,13 @@ export async function deliverNotification(signal: AbortSignal) {
   `)
   if (!notice) return
 
-  const finish = (state: string, error: string | null = null, retry = 0) => db.query(`
-    UPDATE notification_outbox SET state=$2,error=$3,available_at=now()+$4::int*interval '1 second'
-    WHERE run_id=$1 AND state='sending'
-  `, [notice.run_id, state, error, retry])
+  const finish = (state: string, error: string | null = null, retry = 0, message?: string) => db.query(`
+    WITH delivered AS (
+      UPDATE notification_outbox SET state=$2,error=$3,available_at=now()+$4::int*interval '1 second'
+      WHERE run_id=$1 AND state='sending' RETURNING run_id
+    )
+    UPDATE slack_events e SET reply_ts=$5 FROM delivered d WHERE e.run_id=d.run_id AND $5::text IS NOT NULL
+  `, [notice.run_id, state, error, retry, message ?? null])
 
   const operation = notice.thread_ts ? 'reply' : 'notification'
   if (notice.thread_ts && !notice.binding_current) {
@@ -40,11 +43,12 @@ export async function deliverNotification(signal: AbortSignal) {
   catch { await finish('failed', 'Could not open the Slack credential'); return }
   if (!authorized) { await finish('failed', 'Slack grant no longer available'); return }
 
+  let messageTs: string | undefined
   try {
     const delivery = AbortSignal.any([signal, AbortSignal.timeout(15000)])
     if (notice.thread_ts) {
       const message = notice.status === 'completed' ? notice.output.trim().slice(0, 3500) : ''
-      await replyInSlackThread(authorized, notice.channel, notice.thread_ts, message || notice.agent + ' ' + notice.status + '.', delivery)
+      messageTs = await replyInSlackThread(authorized, notice.channel, notice.thread_ts, message || notice.agent + ' ' + notice.status + '.', delivery)
     } else {
       const message = 'OpenBorg: ' + notice.automation + ' (' + notice.agent + ') ' + notice.status + '.'
       await slackNotify(authorized, notice.channel, message, delivery)
@@ -56,6 +60,6 @@ export async function deliverNotification(signal: AbortSignal) {
     await auditSlack('failed', notice.credential_id, notice.agent_id, notice.channel, operation)
     return
   }
-  await finish('sent')
+  await finish('sent', null, 0, messageTs)
   await auditSlack('used', notice.credential_id, notice.agent_id, notice.channel, operation)
 }

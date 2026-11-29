@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added emoji reactions for Slack agent conversations.
 - Added global Slack workspace setup with a separate signed event endpoint per workspace.
 - Added Slack’s native working and stop controls for connected agent threads.
 - Connected individual agents to Slack channels, with allowed-member mentions and threaded replies.

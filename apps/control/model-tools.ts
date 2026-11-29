@@ -5,6 +5,7 @@ export type ToolResult = { text?: string; image?: string }
 export type ModelTurn = {
   model: string
   instructions: string
+  slackThread?: boolean
   slackConnections?: { id: string; name: string; channels: string[]; messages: boolean }[]
   githubConnections?: { id: string; name: string; repositories: string[] }[]
   serviceConnections?: { id: string; name: string; kind: ServiceKind; resources: string[]; allowWrites: boolean }[]
@@ -42,6 +43,10 @@ export const tools = [
 
 export function availableTools(turn: ModelTurn) {
   const enabled = [...tools]
+  if (turn.slackThread) enabled.push({
+    name: 'slack_react', description: 'Add one emoji reaction to the Slack message that started this task, if the user asks.',
+    input_schema: schema({ emoji: { type: 'string', maxLength: 80 } }, ['emoji']),
+  })
   if (turn.githubConnections?.length) enabled.push({
     name: 'github', description: 'Read a granted GitHub repository, its open issues, or its open pull requests through GitHub.',
     input_schema: schema({

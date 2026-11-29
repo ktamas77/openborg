@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { externalSecret, resolveExternalSecret } from './secret-source.ts'
 
+export const slackEmoji = z.string().regex(/^[a-z0-9_+-]{1,64}(?:::skin-tone-[2-6])?$/)
+export const slackTimestamp = z.string().regex(/^\d{10,16}\.\d{6}$/)
 export const slackChannel = z.string().trim().regex(/^[CGD][A-Z0-9]{8,24}$/)
 const botToken = z.string().trim().regex(/^xoxb-[A-Za-z0-9-]{12,400}$/)
 const endpoint = process.env.SLACK_BASE_URL ?? 'https://slack.com/api/'
@@ -67,10 +69,15 @@ export async function setSlackSession(connection: SlackConnection, channel: stri
   })
 }
 
+export async function addSlackReaction(connection: SlackConnection, channel: string, timestamp: string, name: string, signal: AbortSignal) {
+  await slackApi(connection, channel, 'reactions.add', signal, { channel, timestamp, name })
+}
+
 export async function replyInSlackThread(connection: SlackConnection, channel: string, thread: string, text: string, signal: AbortSignal) {
-  await slackApi(connection, channel, 'chat.postMessage', signal, {
+  const response = await slackApi(connection, channel, 'chat.postMessage', signal, {
     channel, thread_ts: thread, text, mrkdwn: false, link_names: false, unfurl_links: false, unfurl_media: false,
   })
+  return slackTimestamp.safeParse(response.ts).data
 }
 
 export async function slackNotify(connection: SlackConnection, channel: string, text: string, signal: AbortSignal, send = fetch) {
