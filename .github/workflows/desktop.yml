@@ -14,7 +14,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-    paths: ['apps/desktop/**', 'tests/desktop-package.test.mjs', '.github/workflows/desktop.yml']
+    paths: ['apps/desktop/**', 'tests/desktop-package.test.mjs', 'tests/desktop-macos-package.sh', 'tests/linux-package-signing.sh', '.github/workflows/desktop.yml']
     tags: ['v*']
 
 permissions:
@@ -109,6 +109,19 @@ jobs:
         run: |
           npm run package
           bash sign-linux.sh
+      - name: Rehearse detached signing of the Linux installer
+        if: env.SIGNED != 'true' && runner.os == 'Linux'
+        run: bash ../../tests/linux-package-signing.sh dist/*.deb
+      - name: Install and launch macOS desktop package
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: |
+          shopt -s nullglob
+          installers=(apps/desktop/dist/*.dmg)
+          test "${#installers[@]}" -eq 1
+          npm ci
+          npm run build
+          bash tests/desktop-macos-package.sh "${installers[0]}"
       - name: Install and launch Windows desktop package
         if: runner.os == 'Windows'
         shell: pwsh

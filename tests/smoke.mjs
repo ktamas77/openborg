@@ -8,6 +8,9 @@ import { verifyConnectedWorkflow } from './connected-release.mjs'
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const password = process.env.OPENBORG_PASSWORD
 assert.ok(password, 'Set OPENBORG_PASSWORD for the smoke test')
+const compose = (...args) => execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', ...args], {
+  encoding: 'utf8', timeout: 90000,
+})
 let cookie = ''
 async function call(path, data, { status, requestOrigin = origin } = {}) {
   const response = await fetch(origin + path, {
@@ -87,6 +90,7 @@ async function runPrompt(agentPath, prompt) {
 const result = await runPrompt(base, 'Read openborg.test and save a report.')
 assert.match(result.output, /OpenBorg Fixture saved/)
 assert.deepEqual(result.activity, ['web', 'shell', 'screenshot'])
+assert.equal((await runPrompt(base, 'Run the split provider key fixture.')).output, 'Before [redacted] after.')
 const profilePrompt = 'Report the browser profile ID.'
 const profile = (await runPrompt(base, profilePrompt)).output
 assert.match(profile, /^Browser profile [0-9a-f-]{36}$/)
@@ -227,6 +231,17 @@ const githubPrompt = 'Check whether GitHub is available.'
 assert.equal((await runPrompt(base, githubPrompt)).output, 'GitHub is unavailable.')
 await call(credentialPath + '/grants', { agent: agent.id, allow: true })
 assert.equal((await runPrompt(base, githubPrompt)).output, 'GitHub is available.')
+if (process.env.OPENBORG_TEST_RECOVERY === '1') {
+  compose('exec', '-T', 'dispatcher', 'node', '--input-type=module', '-e', `
+    import { useGitHub } from './apps/control/vault.ts';
+    import { db } from './apps/control/db.ts';
+    const [connection, agent] = process.argv.slice(1);
+    for (const repository of ['unapproved/repo', 'example/repo']) {
+      await useGitHub(agent, { connection, repository, operation: 'repository' }, AbortSignal.abort());
+    }
+    await db.end();
+  `, connection.id, agent.id)
+}
 await call(credentialPath + '/revoke', {})
 assert.equal((await runPrompt(base, githubPrompt)).output, 'GitHub is unavailable.')
 await call(credentialPath + '/grants', { agent: agent.id, allow: true }, { status: 404 })
@@ -242,9 +257,14 @@ await call(cloudPath + '/revoke', {})
 assert.equal((await runPrompt(base, cloudPrompt)).output, 'DigitalOcean is unavailable.')
 const cloudVault = await call('/api/vault')
 assert.doesNotMatch(JSON.stringify(cloudVault), /cloud-token-smoke-secret/)
-assert.ok(cloudVault.audit.some(event => event.name === 'Smoke Monitoring' && event.action === 'denied'))
+assert.deepEqual(cloudVault.audit.filter(event => event.name === 'Smoke Monitoring' && event.action === 'denied')
+  .map(event => event.detail), ['droplet'], 'Denied requests only audit the recognized operation')
 const history = (await call('/api/vault')).audit.filter(event => event.name === 'Smoke GitHub')
-assert.deepEqual(history.map(event => event.action), ['revoked', 'granted', 'created'])
+assert.deepEqual(history.map(event => [event.action, event.detail]), [
+  ['revoked', null],
+  ...(process.env.OPENBORG_TEST_RECOVERY === '1' ? [['failed', 'repository example/repo'], ['denied', 'repository']] : []),
+  ['granted', null], ['created', null],
+])
 
 await call(base + '/computer', { action: 'stop' })
 const oneTimeName = 'Smoke scheduled run'
@@ -372,9 +392,6 @@ assert.ok(recoveredFiles.includes('report.txt'))
 assert.ok(!recoveredFiles.includes('halt-finished'))
 assert.equal((await runPrompt(base, profilePrompt)).output, profile)
 
-const compose = (...args) => execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', ...args], {
-  encoding: 'utf8', timeout: 90000,
-})
 if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   const guestRunning = id => execFileSync('docker', [
     'inspect', '--format', '{{.State.Running}}', 'openborg-agent-' + id,

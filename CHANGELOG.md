@@ -5,6 +5,9 @@
 - Added Slack image and file imports, plus owner-approved workspace file sharing.
 - Added emoji reactions for Slack agent conversations.
 - Added global Slack workspace setup with a separate signed event endpoint per workspace.
+- Redacted provider API keys before storing streamed run output, including keys split across chunks.
+- Keep unapproved resource identifiers out of new denied Vault audit records.
+- Fail backups when Docker cannot list volumes, and roll back newly created volumes after a reported restore failure.
 - Added Slack’s native working and stop controls for connected agent threads.
 - Added manual web exports of agent state and global settings.
 - Connected individual agents to Slack channels, with allowed-member mentions and threaded replies.
