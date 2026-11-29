@@ -10,6 +10,8 @@ Change an agent’s display name from its workspace or approve a name it propose
 
 The owner can issue optional MCP keys to local assistants for one agent, selected agents, or all agents. Choose whether the client can send messages, rename agents, or cancel runs. The web workspace shows messages submitted through MCP. [MCP setup](DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
 
+An agent can also connect to a Slack channel. Allowed members mention the bot to submit work, and the agent replies in the same thread. Mentions in that thread share their conversation history. The OpenBorg workspace shows the Slack sender, task, and delivery status. [Slack setup](DEPLOYMENT.md#talk-to-an-agent-in-slack)
+
 Each desktop has a persistent Chromium profile, independent cookies and sessions, configurable resolution, screenshots, and a keyboard and mouse takeover mode. Operator input and agent control are coordinated so credentials can be entered in private. Browser and filesystem state is isolated by default for every agent. An agent can retain named profiles for separate accounts, such as Work and Personal. Manual runs reuse the agent’s selected profile. Scheduled runs bind to an explicit profile. The MVP supports one active profile per agent, with different agents using their own browsers concurrently.
 
 Profile → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage, records reported xAI and OpenRouter request costs when available, and flags missing usage or pricing.

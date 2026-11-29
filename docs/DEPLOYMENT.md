@@ -14,7 +14,7 @@ Launch the app, enter your server's HTTPS address or the local Docker URL (`http
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
-The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
+CI installs the Linux `.deb` and tests desktop viewing, takeover, reconnect, and sign-in with a virtual passkey authenticator against a Linux worker. The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
 
 ## Signed desktop releases
 
@@ -84,6 +84,15 @@ After a dispatcher crash, OpenBorg stops computers for orphaned runs, keeps thei
 Create a Slack bot and invite it to the channels it should access. Use the corresponding history scopes for reads, and `chat:write` for automation notifications or owner-approved agent messages. Add a **Slack bot** credential in Vault, enter the allowed channel IDs, and grant it to the agents that need access. For writes, choose **Allow automation notifications**, **Allow agent messages with approval**, or both. To enable approved messaging on an existing installation, create and grant a Slack credential with that option selected. Review the exact text and channel in the conversation and choose **Allow once** or **Deny** within 90 seconds. Each run can propose one message. [Slack history](https://docs.slack.dev/reference/methods/conversations.history/) · [Slack posting](https://docs.slack.dev/reference/methods/chat.postMessage/)
 
 Use **Test connection** to verify that Slack accepts the token, including tokens resolved from Doppler or OpenBao. Verify channel membership and permissions separately with a scoped workflow. [Slack authentication check](https://docs.slack.dev/reference/methods/auth.test/)
+
+### Talk to an agent in Slack
+
+1. Add the `app_mentions:read` and `chat:write` bot scopes to your Slack app, reinstall the app, and invite the bot to each channel you want to connect.
+2. Set `OPENBORG_SLACK_SIGNING_SECRET` in the server's private `.env` to the app's signing secret. Apply it with `docker compose up -d api dispatcher`. In Slack Event Subscriptions, use `https://your-openborg-host/api/slack/events` and subscribe to the `app_mention` bot event. Slack must be able to reach the HTTPS endpoint.
+3. Save the matching bot token in Vault, set the allowed channel IDs, and grant the credential to an agent. On the agent's workspace, choose **Slack**, select its channel, and enter the Slack member IDs allowed to talk to it.
+4. Mention the bot with a task. Mention it again in the same thread to continue the conversation. Each channel routes to one agent. Check the OpenBorg conversation for task status and any separate tool approvals.
+
+The agent's replies are visible to everyone in the selected channel. Choose a channel and agent permissions appropriate for that audience. The owner can disconnect the channel in the workspace. [Slack Events API](https://docs.slack.dev/apis/events-api/) · [App mentions](https://docs.slack.dev/reference/events/app_mention/) · [Slack request verification](https://docs.slack.dev/authentication/verifying-requests-from-slack/)
 
 ## Google connectors
 

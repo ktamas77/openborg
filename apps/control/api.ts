@@ -20,6 +20,7 @@ import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtim
 import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from './workspace-files.ts'
 import { readCatalog, requestCatalogRefresh } from './catalog-store.ts'
 import { desktopDownloads } from './desktop-downloads.ts'
+import { slackRoutes } from './slack-events.ts'
 
 const app = Fastify({ bodyLimit: 32 * 1024 })
 const publicOrigin = new URL(process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080').origin
@@ -128,7 +129,7 @@ app.addHook('onRequest', async (request, reply) => {
   }
   if (!path.startsWith('/api/')) return
   reply.header('Cache-Control', 'no-store')
-  if (request.method === 'POST' && /^\/api\/hooks\/[0-9a-f-]+$/.test(path)) return
+  if (request.method === 'POST' && (path === '/api/slack/events' || /^\/api\/hooks\/[0-9a-f-]+$/.test(path))) return
   if (request.method !== 'GET' && request.headers.origin !== publicOrigin) {
     return reply.code(403).send({ error: 'Request origin rejected' })
   }
@@ -159,6 +160,7 @@ passkeys(app, publicOrigin, hashSession, issueSession)
 billing(app)
 vault(app, googleAuthorization(app, publicOrigin, hashSession))
 automations(app)
+slackRoutes(app)
 app.post('/api/logout', async (request, reply) => {
   const hash = hashSession(request.headers.cookie)
   await db.query('DELETE FROM owner_sessions WHERE token_hash = $1', [hash])
@@ -344,6 +346,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
     SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.cancel_requested, k.name AS mcp_source,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN rn.run_id IS NOT NULL THEN jsonb_build_object('name',rn.name,'original',rn.original,'status',rn.status) END AS rename_proposal,
+      e.user_id AS slack_user, CASE WHEN e.run_id IS NOT NULL THEN n.state END AS slack_reply,
       CASE WHEN a.run_id IS NOT NULL THEN jsonb_build_object('channel',a.channel,'message',a.message,
         'connection',c.name,'status',a.status) END AS approval,
       CASE WHEN w.run_id IS NOT NULL THEN jsonb_build_object('resource',w.resource,'rows',w.cells,
@@ -354,6 +357,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
     LEFT JOIN agent_rename_proposals rn ON rn.run_id=r.id
     LEFT JOIN mcp_access_keys k ON k.id=r.mcp_key_id
     LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
+    LEFT JOIN slack_events e ON e.run_id=r.id LEFT JOIN notification_outbox n ON n.run_id=r.id
     WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40
   `, [id])
   return result.rows.reverse()
