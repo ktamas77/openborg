@@ -148,8 +148,11 @@ test('Slack attachments stay on the Slack file host and retain their byte conten
 })
 
 test('Slack file upload sends authorized bytes to the reservation and completes only in the selected thread', async () => {
-  const { SlackRejected, slackConnection, uploadSlackAttachment } = await import('../apps/control/slack.ts')
-  const connection = slackConnection.parse({ token: 'xoxb-attachment-fixture-token', channels: ['C0123456789'] })
+  const { slackConnection, uploadSlackAttachment } = await import('../apps/control/slack.ts')
+  const connection = slackConnection.parse({
+    channels: ['C0123456789'],
+    doppler: { token: 'dp.st.attachment-fixture', project: 'openborg', config: 'prod', secret: 'SLACK_TOKEN' },
+  })
   const calls: string[] = []
   let failAt: string | undefined
   const data = Buffer.from('fixture image content')
@@ -157,14 +160,26 @@ test('Slack file upload sends authorized bytes to the reservation and completes 
     const url = new URL(String(input))
     calls.push(url.pathname)
     assert.equal(init?.redirect, 'error')
+    if (url.hostname === 'api.doppler.com') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer dp.st.attachment-fixture')
+      assert.equal(url.searchParams.get('name'), 'SLACK_TOKEN')
+      if (failAt === 'credential') throw new Error('Doppler unavailable')
+      return Response.json({ name: 'SLACK_TOKEN', value: { computed: 'xoxb-attachment-fixture-token' } })
+    }
+    if (url.hostname !== 'files.slack.com') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer xoxb-attachment-fixture-token')
+    }
     if (url.pathname.endsWith('getUploadURLExternal') && failAt === 'reserve') throw new Error('Network unavailable')
     if (url.pathname.endsWith('completeUploadExternal') && failAt === 'complete') throw new Error('Network unavailable')
+    if (url.pathname.endsWith('completeUploadExternal') && failAt === 'rejected') return Response.json({ ok: false, error: 'invalid_auth' })
+    if (url.pathname.endsWith('completeUploadExternal') && failAt === 'internal') return Response.json({ ok: false, error: 'internal_error' })
     if (url.pathname.endsWith('getUploadURLExternal')) {
       assert.equal(new Headers(init?.headers).get('content-type'), 'application/x-www-form-urlencoded')
       assert.deepEqual(Object.fromEntries(new URLSearchParams(String(init?.body))), { filename: 'fixture.png', length: String(data.length) })
       return Response.json({ ok: true, upload_url: 'https://files.slack.com/upload/v1/token', file_id: 'F0123456789' })
     }
     if (url.hostname === 'files.slack.com') {
+      if (failAt === 'transfer') throw new Error('Connection lost')
       assert.equal(new Headers(init?.headers).get('authorization'), null)
       assert.deepEqual(Buffer.from(init?.body as Uint8Array), data)
       return new Response('ok')
@@ -176,10 +191,19 @@ test('Slack file upload sends authorized bytes to the reservation and completes 
   }) as typeof fetch
   const upload = () => uploadSlackAttachment(connection, 'C0123456789', '1795950000.000001',
     'fixture.png', data, AbortSignal.timeout(1000), send)
-  await upload()
-  assert.deepEqual(calls, ['/api/files.getUploadURLExternal', '/upload/v1/token', '/api/files.completeUploadExternal'])
-  failAt = 'reserve'
-  await assert.rejects(upload(), SlackRejected)
-  failAt = 'complete'
-  await assert.rejects(upload(), (error: Error) => error.message === 'Network unavailable' && !(error instanceof SlackRejected))
+  assert.equal(await upload(), 'sent')
+  const complete = '/api/files.completeUploadExternal'
+  assert.deepEqual(calls, ['/v3/configs/config/secret', '/api/files.getUploadURLExternal', '/upload/v1/token', complete])
+  for (const stage of ['credential', 'reserve', 'transfer']) {
+    calls.length = 0
+    failAt = stage
+    assert.equal(await upload(), 'failed')
+    assert.ok(!calls.includes(complete))
+  }
+  failAt = 'rejected'
+  assert.equal(await upload(), 'failed')
+  for (const stage of ['complete', 'internal']) {
+    failAt = stage
+    assert.equal(await upload(), 'uncertain')
+  }
 })
