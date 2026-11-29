@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import Fastify from 'fastify'
 import Docker from 'dockerode'
+import { databaseArchive, volumeArchive } from './archive.ts'
 import { WebSocket, WebSocketServer } from 'ws'
 import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from '../control/workspace-files.ts'
 
@@ -226,6 +227,27 @@ app.get('/health', async () => {
 app.get<{ Params: { id: string } }>('/agents/:id', async request => {
   const id = idSchema.parse(request.params.id)
   return { status: await checkComputer(id), ownerControl: state(id)?.mode === 'owner' }
+})
+app.get('/archives/database', async (_request, reply) => {
+  const payload = await databaseArchive(docker, process.env.OPENBORG_COMPOSE_PROJECT ?? 'openborg')
+  reply.raw.once('close', () => payload.destroy())
+  return reply.type('application/octet-stream').send(payload)
+})
+app.get<{ Params: { id: string; kind: string } }>('/agents/:id/archives/:kind', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const kind = z.enum(['home','workspace']).parse(request.params.kind)
+  if (state(id) || lifecycle.has(id) || await checkComputer(id) !== 'stopped') {
+    return reply.code(409).send({ error: 'Stop the computer before exporting its state' })
+  }
+  const volume = 'openborg-' + kind + '-' + id
+  try { await docker.getVolume(volume).inspect() }
+  catch (failure) {
+    if (missing(failure)) return reply.code(204).send()
+    throw failure
+  }
+  const payload = await volumeArchive(docker, image, volume)
+  reply.raw.once('close', () => payload.destroy())
+  return reply.type('application/gzip').send(payload)
 })
 const fileCommand = '/opt/openborg/workspace-files.mjs'
 app.get<{ Params: { id: string } }>('/agents/:id/files', async (request, reply) => {

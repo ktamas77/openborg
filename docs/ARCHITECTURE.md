@@ -108,9 +108,11 @@ The egress proxy can limit each public HTTP request and HTTPS CONNECT target to 
 
 Manual renames change the display name on the stable agent ID. A proposed rename belongs to one run and records the exact previous and proposed names. Approval validates the run and updates the agent in the same transaction.
 
+The owner can export the global PostgreSQL dump or one agent’s settings, history, and stopped volumes. The runtime manager streams fixed export commands and mounts only the selected agent’s volumes read-only. The API checksums the collected parts before it streams the tarball.
+
 ## Vault, connectors, and MCP
 
-The Slack Events endpoint verifies the signed raw request and accepts mentions from allowed Slack members in a bound workspace and channel. It deduplicates deliveries by event ID before admitting them to the existing per-agent run queue. Slack conversation history is scoped to the binding and thread. Replies use the same durable notification outbox and are sent to the originating thread. [Slack setup](DEPLOYMENT.md#talk-to-an-agent-in-slack)
+The Slack Events endpoint verifies the signed raw request and accepts mentions from allowed Slack members in a bound workspace and channel. It deduplicates deliveries by event ID before admitting them to the existing per-agent run queue. Slack conversation history is scoped to the binding and thread. Replies use the same durable notification outbox and are sent to the originating thread. The dispatcher publishes the running and idle states through Slack Agent Sessions. A signed Stop event requests cancellation through the existing run flag after checking the workspace, channel, sender, thread, and event time. [Slack setup](DEPLOYMENT.md#talk-to-an-agent-in-slack)
 
 The vault stores versioned AES-GCM ciphertext, credential type, explicit per-agent grants, and an audit trail. The GitHub App connector checks the grant and repository at use time, then brokers a short-lived token for the read operation. GitHub, Slack, Cloudflare, DigitalOcean and New Relic can use encrypted references to Doppler or OpenBao KV v2. The connector broker resolves only the referenced field after checking the grant. The operator configures scoped read-only service tokens in the control plane. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens) · [OpenBao KV v2](https://openbao.org/docs/secrets/kv/kv-v2/)
 

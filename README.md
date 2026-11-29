@@ -78,6 +78,8 @@ Connect a Google account through browser consent after registering your server�
 
 Rename an agent from its workspace, or ask it to suggest its own name and approve the suggestion in the conversation. Renaming preserves its computer and history.
 
+Download an agent’s persistent state from its workspace or export the installation database from the web app. Both downloads are `.tar.gz` files with checksums. [Backup and restore](docs/DEPLOYMENT.md#back-up-and-restore)
+
 ## Connect a custom MCP tool
 
 Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, and grant a selected tool to the agents that need it. OpenBorg checks the approved contract again before each call. [Custom MCP setup](docs/DEPLOYMENT.md#custom-mcp)
@@ -110,7 +112,7 @@ OpenBorg currently targets a trusted, single owner. Linux deployments can cap ea
 
 **Planned** — Broader connector operations and approvals, sandboxed stdio MCP, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
-An owner can also connect an agent to a Slack channel. Allowed members mention the bot, and the agent replies in the same thread. [Slack setup](docs/DEPLOYMENT.md#talk-to-an-agent-in-slack)
+An owner can also connect an agent to a Slack channel. Allowed members mention the bot, see when it’s working, stop the current task, and receive replies in the same thread. [Slack setup](docs/DEPLOYMENT.md#talk-to-an-agent-in-slack)
 
 ## Tests
 

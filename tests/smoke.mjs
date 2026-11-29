@@ -542,6 +542,32 @@ assert.deepEqual(slackRuns.map(run => [run.slack_user, run.status, run.output]),
   [slackMember, 'completed', 'Slack continued reply'],
   [slackMember, 'completed', 'Slack isolated reply'],
 ])
+const stopThread = '1795950000.000005'
+const livePrompt = 'Slack stop fixture'
+assert.equal((await slackCallback(slackEvent('Ev000000008', livePrompt, stopThread))).status, 200)
+const stoppable = await until(async () => (await call(base + '/runs')).find(run =>
+  run.prompt === livePrompt && run.activity.includes('shell')), 'Slack run is working')
+const stoppedEvent = (id, fields = {}, team = 'T0123456789') => ({
+  type: 'event_callback', team_id: team, event_id: id,
+  event: {
+    type: 'agent_session_stopped', channel: chatBinding.channel, user: slackMember, thread_ts: stopThread,
+    event_ts: (Date.now() / 1000 + 1).toFixed(6), streaming_message_ts: [], ...fields,
+  },
+})
+for (const event of [
+  stoppedEvent('Ev000000009', { user: 'U9999999999' }),
+  stoppedEvent('Ev000000010', { thread_ts: firstThread }),
+  stoppedEvent('Ev000000011', {}, 'T9999999999'),
+  stoppedEvent('Ev000000012', { event_ts: '1795750000.000000' }),
+]) assert.equal((await slackCallback(event)).status, 200)
+assert.equal((await getRun(stoppable.id)).cancel_requested, false)
+const stopEvent = stoppedEvent('Ev000000013')
+assert.equal((await slackCallback(stopEvent, { altered: true })).status, 401)
+assert.equal((await slackCallback(stopEvent)).status, 200)
+assert.equal((await slackCallback(stopEvent)).status, 200)
+await until(async () => (await getRun(stoppable.id))?.slack_reply === 'sent', 'Slack status cleared and cancellation reply sent')
+assert.equal((await getRun(stoppable.id)).status, 'cancelled')
+
 if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   const prompt = 'Slack recovery fixture'
   assert.equal((await slackCallback(slackEvent('Ev000000007', prompt, '1795950000.000004'))).status, 200)

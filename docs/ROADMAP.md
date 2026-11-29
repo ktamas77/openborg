@@ -75,3 +75,7 @@ Register one or more Slack workspaces in global Settings. Keep the bot token and
 ## One timeline per agent
 
 Use the same canonical conversation on desktop web, mobile web, the native client, scoped MCP clients, and the agent's connected Slack channel. Slack uses a canonical thread. Keep the timeline durable and ordered by server events, with explicit source attribution, reconnection cursors, and idempotent Slack deliveries. Show the channel audience before connecting it and require a separate owner decision about publishing existing history. Keep connection credentials, approval details, and diagnostic logs outside the timeline. Verify that a task started from any client appears on the others and can be continued or stopped without submitting it twice.
+
+## Transactional email
+
+Add agent email sends through SepiaSend and Resend. Verify their shared send contract, then use one connector flow with provider-specific endpoints and vault credentials. Preview the exact recipients, sender, message, and attachments for approval. Retain a delivery receipt and use idempotency keys where supported. Both providers expose MCP as an optional integration path. Grant only the required tool and sending permissions. [SepiaSend MCP](https://sepiasend.com/mcp-server) · [Resend MCP](https://resend.com/docs/mcp-server) · [Resend send API](https://resend.com/docs/api-reference/emails/send-email)

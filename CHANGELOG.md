@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Added manual agent renaming and owner approval for names agents propose in conversations.
+- Added Slack’s native working and stop controls for connected agent threads.
+- Added manual web exports of agent state and global settings.
 - Connected individual agents to Slack channels, with allowed-member mentions and threaded replies.
 - Prevented concurrent API and dispatcher startup from rerunning a completed database migration.
 - Run the Linux desktop integration checks from the installed Debian package.
