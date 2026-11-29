@@ -149,7 +149,10 @@ test('Slack attachments stay on the Slack file host and retain their byte conten
 
 test('Slack file upload sends authorized bytes to the reservation and completes only in the selected thread', async () => {
   const { slackConnection, uploadSlackAttachment } = await import('../apps/control/slack.ts')
-  const connection = slackConnection.parse({ token: 'xoxb-attachment-fixture-token', channels: ['C0123456789'] })
+  const connection = slackConnection.parse({
+    channels: ['C0123456789'],
+    doppler: { token: 'dp.st.attachment-fixture', project: 'openborg', config: 'prod', secret: 'SLACK_TOKEN' },
+  })
   const calls: string[] = []
   let failAt: string | undefined
   const data = Buffer.from('fixture image content')
@@ -157,6 +160,15 @@ test('Slack file upload sends authorized bytes to the reservation and completes 
     const url = new URL(String(input))
     calls.push(url.pathname)
     assert.equal(init?.redirect, 'error')
+    if (url.hostname === 'api.doppler.com') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer dp.st.attachment-fixture')
+      assert.equal(url.searchParams.get('name'), 'SLACK_TOKEN')
+      if (failAt === 'credential') throw new Error('Doppler unavailable')
+      return Response.json({ name: 'SLACK_TOKEN', value: { computed: 'xoxb-attachment-fixture-token' } })
+    }
+    if (url.hostname !== 'files.slack.com') {
+      assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer xoxb-attachment-fixture-token')
+    }
     if (url.pathname.endsWith('getUploadURLExternal') && failAt === 'reserve') throw new Error('Network unavailable')
     if (url.pathname.endsWith('completeUploadExternal') && failAt === 'complete') throw new Error('Network unavailable')
     if (url.pathname.endsWith('completeUploadExternal') && failAt === 'rejected') return Response.json({ ok: false, error: 'invalid_auth' })
@@ -181,8 +193,8 @@ test('Slack file upload sends authorized bytes to the reservation and completes 
     'fixture.png', data, AbortSignal.timeout(1000), send)
   assert.equal(await upload(), 'sent')
   const complete = '/api/files.completeUploadExternal'
-  assert.deepEqual(calls, ['/api/files.getUploadURLExternal', '/upload/v1/token', complete])
-  for (const stage of ['reserve', 'transfer']) {
+  assert.deepEqual(calls, ['/v3/configs/config/secret', '/api/files.getUploadURLExternal', '/upload/v1/token', complete])
+  for (const stage of ['credential', 'reserve', 'transfer']) {
     calls.length = 0
     failAt = stage
     assert.equal(await upload(), 'failed')
