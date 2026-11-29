@@ -50,6 +50,7 @@ jobs:
         run: |
           COMPOSE_FILE=docker-compose.yml:tests/compose.yml bin/openborg install
           OPENBORG_TEST_RECOVERY=1 node --env-file=.env tests/smoke.mjs
+          OPENBORG_TEST_RECOVERY=1 node --env-file=.env tests/state-export.mjs
           docker compose exec -T dispatcher node --input-type=module -e '
             const route = "/agents/4f24acfa-1f91-4da1-9bb1-35c9ffa99542/files/lease-report.txt";
             const response = await fetch("http://runtime:3091" + route, {headers: {authorization: "Bearer " + process.env.RUNTIME_TOKEN}});

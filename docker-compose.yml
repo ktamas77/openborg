@@ -39,6 +39,7 @@ services:
     user: "0:0"
     command: ["node", "apps/runtime-manager/manager.ts"]
     environment:
+      OPENBORG_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-openborg}
       RUNTIME_OWNER_TOKEN: ${RUNTIME_OWNER_TOKEN:?Generate an owner runtime token}
       RUNTIME_RUN_TOKEN: ${RUNTIME_RUN_TOKEN:?Generate a dispatcher runtime token}
     volumes:
