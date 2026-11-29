@@ -180,7 +180,7 @@ docker compose stop api dispatcher runtime
 bin/openborg backup /absolute/path/to/new-backup
 ```
 
-The backup holds a PostgreSQL dump and per-agent home and workspace archives with checksums. Treat these archives as private because browser profiles can contain active sessions. Keep a separate protected copy of `.env`, especially `OPENBORG_VAULT_KEY`.
+The backup holds a PostgreSQL dump and per-agent home and workspace archives with checksums. Treat these archives as private because browser profiles can contain active sessions. Keep a separate protected copy of `.env`, especially `OPENBORG_VAULT_KEY`. For an off-site copy today, back up the completed directory with an encrypted tool such as restic. Verify that the remote copy can be restored using its separate backup key. [restic](https://github.com/restic/restic/blob/master/README.md)
 
 On a fresh host, configure the original vault key and database credentials in the new `.env`. Start only PostgreSQL and wait for it to be healthy, then restore.
 

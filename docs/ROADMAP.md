@@ -83,3 +83,8 @@ Build native clients for iOS and Android. Start with workspace sign-in, the shar
 ## Server addresses across clients
 
 Keep every web and app client usable with an owner-supplied OpenBorg URL. Support localhost for local Docker and HTTPS for remote self-hosted servers, including private Tailscale addresses. Desktop and native mobile clients should retain a small list of recently used servers and keep sign-in state separate by origin. Later, let the same clients connect to an owner’s managed instance on `openborg.cloud`. Self-hosted sign-in and remote control must work without a managed account.
+
+## Per-agent workspace sync and backups
+
+- **Sync selected files.** Let the owner connect an existing private GitHub or Gitea repository or create one from the agent’s workspace settings. Pick files or folders explicitly, preview the first sync, and broker the narrow repository grant. Check that the destination is still private before sending files. Keep browser profiles, credentials, and raw run history outside this sync.
+- **Back up the whole agent.** Evaluate restic for encrypted, versioned snapshots to an owner-controlled S3-compatible bucket or SFTP server. Capture the agent’s persistent home and workspace together with its configuration, timeline, and automation records. Keep the snapshot key separate, re-grant vault access after restore, and verify an isolated restore on a fresh host. [restic design](https://github.com/restic/restic/blob/master/doc/design.rst)
