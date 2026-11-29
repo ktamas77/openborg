@@ -627,6 +627,29 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
 
 function App() {
   const [agents, setAgents] = useState<Agent[]>()
+  const [working, setWorking] = useState<Set<string>>(() => new Set())
+  const hasAgents = Boolean(agents?.length)
+  useEffect(() => {
+    if (!hasAgents) {
+      setWorking(new Set())
+      return
+    }
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    const refresh = async () => {
+      try {
+        const { working: ids } = await api<{ working: string[] }>('/agents/activity')
+        if (!stopped) setWorking(previous => previous.size === ids.length && ids.every(id => previous.has(id))
+          ? previous : new Set(ids))
+      } catch {
+        // Keep the last known status during a short connection loss.
+      } finally {
+        if (!stopped) timer = setTimeout(refresh, 2200)
+      }
+    }
+    void refresh()
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [hasAgents])
   const [mcpKeys, setMcpKeys] = useState(false)
   const [exportSettings, setExportSettings] = useState(false)
   const [slackWorkspaces, setSlackWorkspaces] = useState(false)
@@ -688,9 +711,14 @@ function App() {
     <aside className="sidebar">
       <Brand />
       <div className="side-label"><h2>Agents</h2><button onClick={() => setCreate(true)} aria-label="Create agent">+</button></div>
-      <nav aria-label="Agents">{agents.map(agent => <button className={agent.id === current ? 'selected' : ''} aria-current={agent.id === current ? 'page' : undefined} key={agent.id} onClick={() => setCurrent(agent.id)}>
-        <span className="avatar">{agent.name.slice(0, 2).toUpperCase()}</span>{agent.name}
-      </button>)}</nav>
+      <span id="agent-working" className="visually-hidden">Working</span>
+      <nav aria-label="Agents">{agents.map(agent => {
+        const isWorking = working.has(agent.id)
+        return <button className={agent.id === current ? 'selected' : ''} aria-current={agent.id === current ? 'page' : undefined}
+          aria-describedby={isWorking ? 'agent-working' : undefined} key={agent.id} onClick={() => setCurrent(agent.id)}>
+          <span className={isWorking ? 'avatar avatar-working' : 'avatar'} aria-hidden="true">{agent.name.slice(0, 2).toUpperCase()}</span>{agent.name}
+        </button>
+      })}</nav>
       <button className="automation-nav" onClick={() => setAutomations(true)}>Automations</button>
       <div className="account">
       <button onClick={() => setVault(true)}>Vault</button>

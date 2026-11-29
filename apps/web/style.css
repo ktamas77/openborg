@@ -196,6 +196,27 @@ h3 {
   background: #33474a;
   border-radius: 5px;
 }
+.avatar-working {
+  position: relative;
+  color: #cbfaf4;
+  background: #345a56;
+}
+.avatar-working::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 1px solid var(--accent);
+  border-radius: 7px;
+  pointer-events: none;
+  animation: avatar-working 1.8s ease-in-out infinite;
+}
+@keyframes avatar-working {
+  0%, 100% { opacity: .6; transform: scale(1); }
+  50% { opacity: .2; transform: scale(1.15); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .avatar-working::after { animation: none; }
+}
 .sidebar .signout {
   margin-top: auto;
   align-self: start;

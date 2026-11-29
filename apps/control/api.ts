@@ -182,6 +182,12 @@ app.get('/api/agents', async () => {
   const result = await db.query('SELECT id, name, provider, model, resolution FROM agents ORDER BY created_at')
   return result.rows
 })
+app.get('/api/agents/activity', async () => {
+  const { rows } = await db.query<{ agent_id: string }>(
+    "SELECT agent_id FROM runs WHERE status='running' AND NOT cancel_requested",
+  )
+  return { working: rows.map(run => run.agent_id) }
+})
 const catalogProvider = z.enum(providerIds)
 app.get('/api/desktop-downloads', () => desktopDownloads())
 app.get<{ Params: { provider: string } }>('/api/model-catalog/:provider', request =>

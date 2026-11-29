@@ -78,7 +78,7 @@ Web, mobile web, and desktop use the same agent timeline. The timeline includes 
 
 ## Agent Activity
 
-Show which agents are working from the agent list, using a subtle avatar animation and a static state for reduced-motion settings.
+The agent list shows which agents are working with a subtle avatar animation. Reduced-motion settings use a static indicator.
 
 The Activity tab sits alongside the live computer and terminal. It shows the selected agent’s routines, next run, pause and resume controls, and recent execution results. One-time and daily scheduling use the existing scheduler and its time zone handling.
 
