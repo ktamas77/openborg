@@ -17,6 +17,7 @@ import { deliverNotification } from './notifications.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
+import { maintainVaultAudit, vaultAuditRetentionDays } from './audit-retention.ts'
 import { queueSlackRun, reactToSlackTask, slackTaskAllowed, slackThreadReactions, updateSlackRunSession } from './slack-events.ts'
 
 type Run = {
@@ -27,6 +28,7 @@ type Run = {
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
+const auditRetentionDays = vaultAuditRetentionDays(process.env.OPENBORG_VAULT_AUDIT_RETENTION_DAYS)
 const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, openrouter: runOpenRouter, compatible: runCompatible }
 const terminate = () => shutdown.abort()
 process.on('SIGTERM', terminate)
@@ -231,6 +233,7 @@ try {
     `)
     await Promise.all(recovered.rows.map(({ run_id }) => updateSlackRunSession(run_id, 'active', shutdown.signal)))
   }
+  const auditExpiration = auditRetentionDays && maintainVaultAudit(auditRetentionDays, shutdown.signal)
   let notification: Promise<unknown> | undefined
   let catalogRefresh: Promise<void> | undefined
   let catalogStartup = true
@@ -281,7 +284,7 @@ try {
     }
     await sleep(400, undefined, { signal: shutdown.signal }).catch(() => {})
   }
-  await Promise.allSettled([...active.values(), notification, catalogRefresh])
+  await Promise.allSettled([...active.values(), notification, catalogRefresh, auditExpiration])
 } finally {
   lock.release()
   await db.end()

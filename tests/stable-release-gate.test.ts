@@ -36,7 +36,8 @@ case "$2" in
 esac
 `, { mode: 0o700 })
 
-  const success = { head_sha: head, head_branch: 'main', event: 'push', status: 'completed', conclusion: 'success' }
+  const success = { head_sha: head, head_branch: 'main', event: 'push', status: 'completed', conclusion: 'success',
+    created_at: '2026-01-01T10:00:00Z', id: 1 }
   const rehearsal = { ...success, event: 'workflow_dispatch' }
   const run = (ci = [success], rehearsalRuns = [rehearsal]) => spawnSync('bash', [
     fileURLToPath(new URL('../bin/verify-desktop-release', import.meta.url)), tag,
@@ -51,7 +52,7 @@ esac
     [{ ...success, event: 'pull_request' }],
     [{ ...success, head_branch: 'feature' }],
     [{ ...success, head_sha: 'a'.repeat(40) }],
-    [{ ...success, conclusion: 'failure' }, success],
+    [success, { ...success, conclusion: 'failure', created_at: '2026-01-01T11:00:00Z', id: 2 }],
   ]) {
     assert.match(run(ci).stderr, /Wait for ci\.yml/)
   }
