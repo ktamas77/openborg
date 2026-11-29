@@ -39,6 +39,8 @@ Custom MCP requires an owner-configured endpoint allowlist and HTTPS. The broker
 
 ## Operations
 
+Vault audit records are retained by default. Operators can set a retention period for the live audit history and apply separate retention to exported archives and backups. [Vault audit retention](DEPLOYMENT.md#vault-audit-retention)
+
 The browser image provides bookmarks to official extension listings. Extensions installed by the owner run in the selected profile with the permissions approved during installation. An extension can access site data according to those permissions.
 
 Workspace transfers use owner-authenticated routes and are scoped to one running agent. Downloads are regular top-level files served as attachments. The guest helper refuses symbolic links and overwrites and bounds transfer size. Uploaded files are untrusted agent inputs.

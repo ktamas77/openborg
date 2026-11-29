@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add optional Vault audit retention in the dispatcher.
 - Added emoji reactions for Slack agent conversations.
 - Added global Slack workspace setup with a separate signed event endpoint per workspace.
 - Added Slack’s native working and stop controls for connected agent threads.

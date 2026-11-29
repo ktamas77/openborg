@@ -69,6 +69,10 @@ path "secret/data/openborg/cloudflare" {
 
 When rotating the OpenBao service token, update `.env` and recreate the API and dispatcher. Rotate referenced provider values at the secret store. OpenBorg reads their current values on the next allowed connector call.
 
+## Vault audit retention
+
+Set `OPENBORG_VAULT_AUDIT_RETENTION_DAYS` in `.env` to a whole number from 1 to 36500 and run `docker compose up -d dispatcher`. The dispatcher permanently removes older Vault audit records from the live database in batches. It checks at startup and daily, with more frequent checks while it clears a backlog. Leaving the setting empty keeps the audit history. Apply your backup retention policy separately.
+
 ## Network and storage limits
 
 Set `OPENBORG_EGRESS_HOSTS` to comma-separated hostnames such as `example.com,assets.example.com` and recreate the egress service with `docker compose up -d egress`. The policy applies to all agent browsers and shell tools that use the proxy. List each required host, including login redirects and asset hosts. The default allows public HTTP and HTTPS. Private addresses remain blocked in either mode. The proxy checks the requested CONNECT hostname and its resolved IP without inspecting the TLS traffic inside the tunnel.
