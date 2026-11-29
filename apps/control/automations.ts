@@ -102,7 +102,7 @@ export function automations(app: FastifyInstance) {
         ORDER BY a.created_at DESC
       `),
       db.query(`
-        SELECT e.scheduled_for,e.source,e.reason,e.run_id,a.name,a.agent_id,
+        SELECT e.automation_id,e.scheduled_for,e.source,e.reason,e.run_id,a.name,a.agent_id,
           r.status,r.error,r.ready_attempts,v.reason AS review_reason,n.state AS notification_state,n.error AS notification_error
         FROM automation_occurrences e JOIN automations a ON a.id=e.automation_id LEFT JOIN runs r ON r.id=e.run_id
         LEFT JOIN run_reviews v ON v.id=r.id

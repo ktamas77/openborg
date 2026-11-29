@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
+import { verifyConnectedWorkflow } from './connected-release.mjs'
 
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const password = process.env.OPENBORG_PASSWORD
@@ -461,7 +462,7 @@ const reportBook = await call('/api/vault', {
 await call('/api/vault/' + reportBook.id + '/grants', { agent: agent.id, allow: true })
 await call(sendGrant, { agent: agent.id, allow: true })
 const workflowName = 'Scheduled Sheets and Slack report'
-await call('/api/automations', {
+const scheduledReport = await call('/api/automations', {
   name: workflowName, agent: agent.id, kind: 'once', when: new Date(Date.now() + 2200).toISOString(),
   prompt: 'Run the report using Sheets ' + reportBook.id + ' and Slack ' + sendCredential.id + '.',
 }, { status: 201 })
@@ -487,8 +488,11 @@ assert.equal(slackReport.sheet_approval.status, 'sent')
 assert.equal(slackReport.approval.message, 'The scheduled sheet total is now 5.')
 await call(reportApproval, { kind: 'slack', decision: 'allow' }, { status: 204 })
 await until(async () => (await getRun(reportRun))?.status === 'completed', 'scheduled workflow completion')
-assert.equal((await getRun(reportRun)).output, 'Sheet updated and Slack confirmed.')
-assert.equal((await getRun(reportRun)).approval.status, 'sent')
+const verifiedReport = await verifyConnectedWorkflow(call, scheduledReport.id, {
+  resource: 'sheet_workflow|Report!A1:B2', rows: [['Total', 5]],
+  channel: 'C0123456789', message: 'The scheduled sheet total is now 5.',
+})
+assert.equal(verifiedReport.output, 'Sheet updated and Slack confirmed.')
 
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })

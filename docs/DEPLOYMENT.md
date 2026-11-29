@@ -153,6 +153,14 @@ The check starts two agents, sends each to Example Domain, verifies independent 
 
 Use a dedicated Google test spreadsheet and Slack test channel to verify a scheduled report. Give the agent only the exact sheet range and channel grants, schedule a one-time read and update, and check each preview before choosing **Allow once**. Verify one result in Sheets, one message in Slack, and one completed occurrence in OpenBorg.
 
+After the run finishes, use the automation ID from the create response or `GET /api/automations` and pass the exact approved values to the verifier. The command reads OpenBorg's history and receipts. Check the test sheet and channel directly to verify the downstream results.
+
+```sh
+node --env-file=.env tests/connected-release.mjs "$AUTOMATION_ID" \
+  'spreadsheet-id|Report!A1:B2' '[["Total",5]]' 'C0123456789' \
+  'The scheduled sheet total is now 5.'
+```
+
 ## Back up and restore
 
 Stop agent computers in the app and stop the API, dispatcher, and runtime services. Keep the database up.
