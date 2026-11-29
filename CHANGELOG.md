@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Connected individual agents to Slack channels, with allowed-member mentions and threaded replies.
+- Prevented concurrent API and dispatcher startup from rerunning a completed database migration.
+- Run the Linux desktop integration checks from the installed Debian package.
 - Added a read-only Slack bot authentication check in Vault, including Doppler and OpenBao references.
 - Added a read-only sign-off check for the scheduled Sheets-to-Slack pilot.
 - Added required pull request checks for lint, TypeScript, unit tests, integration, deployment rehearsals, and desktop packages.
