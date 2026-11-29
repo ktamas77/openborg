@@ -174,6 +174,10 @@ node --env-file=.env tests/connected-release.mjs "$AUTOMATION_ID" \
 
 ## Back up and restore
 
+In the web workspace, stop an agent’s computer and choose **Export → Download .tar.gz**. This produces its settings, profiles, automation and run history in JSON, plus archives of its persistent home and workspace. An agent that has never started has no volume archives.
+
+Choose **Export settings → Download .tar.gz** for the global PostgreSQL dump. It includes settings, account state, schedules, and encrypted vault records. It does not contain agent home or workspace volumes or the deployment’s `.env`. Extract the outer archive into a fresh directory and use the global dump with the restore command below. Use the full CLI backup to restore the database and all volumes together on a fresh host. Per-agent JSON and volume imports through the web UI remain planned.
+
 Stop agent computers in the app and stop the API, dispatcher, and runtime services. Keep the database up.
 
 ```sh

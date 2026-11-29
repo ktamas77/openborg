@@ -76,6 +76,8 @@ Use your own Google OAuth client to give selected agents read access to Gmail la
 
 Connect a Google account through browser consent after registering your server’s OAuth client. [Google setup](docs/DEPLOYMENT.md#google-connectors)
 
+Download an agent’s persistent state from its workspace or export the installation database from the web app. Both downloads are `.tar.gz` files with checksums. [Backup and restore](docs/DEPLOYMENT.md#back-up-and-restore)
+
 ## Connect a custom MCP tool
 
 Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, and grant a selected tool to the agents that need it. OpenBorg checks the approved contract again before each call. [Custom MCP setup](docs/DEPLOYMENT.md#custom-mcp)

@@ -106,6 +106,8 @@ Electron remains the desktop shell for the current release line. The published i
 
 The egress proxy can limit each public HTTP request and HTTPS CONNECT target to an operator-supplied hostname allowlist. Hostnames still resolve through the private-address rejection path. Linux operators can apply one XFS project quota to both persistent volumes without introducing a privileged agent or adding a host bind to the worker. [Deployment controls](DEPLOYMENT.md#network-and-storage-limits)
 
+The owner can export the global PostgreSQL dump or one agent’s settings, history, and stopped volumes. The runtime manager streams fixed export commands and mounts only the selected agent’s volumes read-only. The API checksums the collected parts before it streams the tarball.
+
 ## Vault, connectors, and MCP
 
 The Slack Events endpoint verifies the signed raw request and accepts mentions from allowed Slack members in a bound workspace and channel. It deduplicates deliveries by event ID before admitting them to the existing per-agent run queue. Slack conversation history is scoped to the binding and thread. Replies use the same durable notification outbox and are sent to the originating thread. [Slack setup](DEPLOYMENT.md#talk-to-an-agent-in-slack)
