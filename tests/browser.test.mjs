@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHmac } from 'node:crypto'
+import { createHmac, generateKeyPairSync } from 'node:crypto'
 import { test } from 'node:test'
 import { chromium, devices, webkit } from 'playwright-core'
 import { ownerClient } from './owner-client.mjs'
@@ -466,7 +466,7 @@ test('the owner can download agent state and global settings from the workspace'
 })
 
 
-test('the agent Activity tab summarizes and controls only its own routines', { timeout: 90000 }, async t => {
+test('the agent Activity tab shows only its own routines and linked pull requests', { timeout: 120000 }, async t => {
   assert.ok(ownerPassword, 'Set OPENBORG_PASSWORD to run the browser test')
   const { login, request } = ownerClient(origin)
   await login()
@@ -546,4 +546,31 @@ test('the agent Activity tab summarizes and controls only its own routines', { t
   const approved = (await request('/api/automations?agent=' + first.id)).automations
     .filter(item => item.name === 'Proposed morning review')
   assert.deepEqual(approved.map(item => [item.agent_id, item.cron]), [[first.id, '30 4 * * *']])
+
+  const github = await request('/api/vault', {
+    name: 'Activity GitHub ' + suffix, kind: 'github_app', connection: {
+      clientId: 'fixture', installationId: '9876', repositories: ['example/openborg-fixture'],
+      privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' }),
+    },
+  }, 201)
+  const credentialPath = '/api/vault/' + github.id
+  t.after(async () => { await request(credentialPath + '/revoke', {}) })
+  await request(credentialPath + '/grants', { agent: first.id, allow: true })
+  await page.getByRole('textbox', { name: 'Message ' + first.name }).fill('Track example/openborg-fixture #42 with ' + github.id + '.')
+  await page.getByRole('button', { name: 'Send task', exact: true }).click()
+  const pulls = panel.getByRole('region', { name: 'GitHub pull requests' })
+  const link = pulls.getByRole('link', { name: 'Tidy agent routines' })
+  await link.waitFor()
+  assert.equal(await link.getAttribute('href'), 'https://github.com/example/openborg-fixture/pull/42')
+  await pulls.getByText('Open', { exact: true }).waitFor()
+  const pullList = '/api/agents/' + first.id + '/pull-requests'
+  const [pull] = await request(pullList)
+  assert.equal(pull.status, 'open')
+  assert.deepEqual(await request('/api/agents/' + second.id + '/pull-requests'), [])
+  await request('/api/agents/' + second.id + '/pull-requests/' + pull.id + '/refresh', {}, 404)
+  await pulls.getByRole('button', { name: 'Refresh status' }).click()
+  await pulls.getByText('Merged', { exact: true }).waitFor()
+  assert.equal((await request(pullList))[0].status, 'merged')
+  await request(credentialPath + '/grants', { agent: first.id, allow: false })
+  await request(pullList + '/' + pull.id + '/refresh', {}, 422)
 })

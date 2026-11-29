@@ -56,10 +56,11 @@ export function availableTools(turn: ModelTurn) {
     input_schema: schema({ emoji: { type: 'string', maxLength: 80 } }, ['emoji']),
   })
   if (turn.githubConnections?.length) enabled.push({
-    name: 'github', description: 'Read a granted GitHub repository, its open issues, or its open pull requests through GitHub.',
+    name: 'github', description: 'Read a granted GitHub repository, its open issues, or its open pull requests. Use track_pull_request with the pull request number to link work from this run in Activity.',
     input_schema: schema({
       connection: { type: 'string' }, repository: { type: 'string' },
-      operation: { enum: ['repository', 'issues', 'pull_requests'] },
+      operation: { enum: ['repository', 'issues', 'pull_requests', 'track_pull_request'] },
+      number: { type: 'integer', description: 'Required for track_pull_request' },
     }, ['connection', 'repository', 'operation']),
   })
   if (turn.slackConnections?.length) enabled.push({

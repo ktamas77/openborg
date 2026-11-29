@@ -82,7 +82,7 @@ The Activity tab sits alongside the live computer and terminal. It shows the sel
 
 An agent can propose a routine from a conversation. The owner reviews the task, browser profile, and schedule before enabling it. Approval and routine management are available with the agent’s desktop stopped.
 
-Show recent pull requests linked to the agent’s runs, with open, closed, and merged status verified through a granted GitHub connection. Keep repository-wide activity separate so the panel attributes work to the correct agent.
+Activity lists recent pull requests linked to the agent’s runs. GitHub verifies the open, closed, or merged status at link time and on owner refresh, through the same scoped repository grant.
 
 ## Native iOS and Android apps
 

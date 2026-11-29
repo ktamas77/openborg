@@ -6,7 +6,7 @@ import { db } from './db.ts'
 import { RuntimeError } from './runtime.ts'
 import { credentialKinds, seal, unseal, vaultKey, type CredentialKind } from './vault-crypto.ts'
 import { slackConnection, slackHistory, slackRequest, testSlackConnection, type SlackConnection } from './slack.ts'
-import { githubConnection, githubRead, githubRequest, resolvedGitHubApp, validateGitHubKey } from './github.ts'
+import { githubConnection, githubRead, githubRequest, pullSummary, resolvedGitHubApp, validateGitHubKey } from './github.ts'
 import { cloudConnection, cloudRead, validCloudResource } from './cloud.ts'
 import { isCloudKind } from './cloud-kinds.ts'
 import { googleConnection, googleRead, validGoogleResource, type GoogleConnection } from './google.ts'
@@ -294,8 +294,11 @@ export async function useGitHub(agent: string, input: unknown, signal: AbortSign
     const limit = AbortSignal.any([signal, AbortSignal.timeout(15000)])
     const github = await resolvedGitHubApp(connection, limit)
     const text = await githubRead(github, request, limit)
+    const pull = request.operation === 'track_pull_request'
+      ? { ...pullSummary.parse(JSON.parse(text)), repository: request.repository, connection: request.connection }
+      : undefined
     await audit(db, 'used', request.connection, agent, detail)
-    return { text }
+    return { text, pull }
   } catch {
     await audit(db, 'failed', request.connection, agent, failureDetail)
     return { text: 'GitHub request failed. Check the installation and its permissions.' }

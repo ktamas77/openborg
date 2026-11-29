@@ -12,7 +12,11 @@ services:
       - ./tests/openai-fixture.mjs:/openai-fixture.mjs:ro
       - ./tests/gemini-fixture.mjs:/gemini-fixture.mjs:ro
   dispatcher:
+    volumes:
+      - ./tests/github-fixture.mjs:/github-fixture.mjs:ro
     environment:
+      NODE_OPTIONS: --import /github-fixture.mjs
+      OPENBORG_TEST_GITHUB_STATE: open
       OPENBORG_VAULT_AUDIT_RETENTION_DAYS: "30"
       OPENBORG_SLACK_SIGNING_SECRET: openborg-slack-fixture-signing-key
       SLACK_BASE_URL: http://claude-fixture:8080/slack/
@@ -35,7 +39,11 @@ services:
       claude-fixture:
         condition: service_started
   api:
+    volumes:
+      - ./tests/github-fixture.mjs:/github-fixture.mjs:ro
     environment:
+      NODE_OPTIONS: --import /github-fixture.mjs
+      OPENBORG_TEST_GITHUB_STATE: merged
       OPENBORG_SLACK_SIGNING_SECRET: openborg-slack-fixture-signing-key
       SLACK_BASE_URL: http://claude-fixture:8080/slack/
       OPENBORG_GOOGLE_CLIENT_ID: fixture-oauth-client.apps.googleusercontent.com

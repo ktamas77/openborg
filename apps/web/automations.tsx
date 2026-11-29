@@ -11,6 +11,10 @@ type Occurrence = {
   status: string | null; review_reason: string | null; error: string | null; ready_attempts: number | null
   notification_state: string | null; notification_error: string | null
 }
+type Pull = {
+  id: string; repository: string; number: number; title: string
+  status: 'open' | 'closed' | 'merged'; checked_at: string
+}
 type ScheduleData = { automations: Automatic[]; history: Occurrence[] }
 
 const date = (value: string) => new Date(value).toLocaleString()
@@ -28,6 +32,8 @@ export function AgentActivity({ agent, request }: { agent: Agent; request: Autom
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [managing, setManaging] = useState(false)
+  const [pulls, setPulls] = useState<Pull[]>([])
+  const pullPath = '/agents/' + agent.id + '/pull-requests'
   const query = '/automations?agent=' + agent.id
 
   useEffect(() => {
@@ -36,8 +42,8 @@ export function AgentActivity({ agent, request }: { agent: Agent; request: Autom
     let timer: ReturnType<typeof setTimeout>
     const load = async () => {
       try {
-        const result = await request<ScheduleData>(query)
-        if (active) setData(result)
+        const [result, linked] = await Promise.all([request<ScheduleData>(query), request<Pull[]>(pullPath)])
+        if (active) { setData(result); setPulls(linked) }
       } catch (failure) {
         if (active) setError((failure as Error).message)
       } finally {
@@ -46,7 +52,20 @@ export function AgentActivity({ agent, request }: { agent: Agent; request: Autom
     }
     void load()
     return () => { active = false; clearTimeout(timer) }
-  }, [pending, query, request])
+  }, [pending, pullPath, query, request])
+
+  async function refreshPull(id: string) {
+    setPending(true)
+    setError('')
+    try {
+      await request(pullPath + '/' + id + '/refresh', {})
+      setPulls(await request<Pull[]>(pullPath))
+    } catch (failure) {
+      setError((failure as Error).message)
+    } finally {
+      setPending(false)
+    }
+  }
 
   async function toggle(item: Automatic) {
     setPending(true)
@@ -62,6 +81,19 @@ export function AgentActivity({ agent, request }: { agent: Agent; request: Autom
   }
 
   return <div className="create-form routine-activity" role="region" aria-label="Agent activity">
+    {!!pulls.length && <section aria-label="GitHub pull requests">
+      <h2>Pull requests</h2>
+      <ul className="vault-records">{pulls.map(pull => <li key={pull.id}>
+        <div className="key-row">
+          <div>
+            <a href={'https://github.com/' + pull.repository + '/pull/' + pull.number} target="_blank" rel="noreferrer">{pull.title}</a>
+            <p>{pull.repository} #{pull.number} · Checked {date(pull.checked_at)}</p>
+          </div>
+          <span className="chip">{pull.status === 'merged' ? 'Merged' : pull.status === 'closed' ? 'Closed' : 'Open'}</span>
+          {pull.status !== 'merged' && <button disabled={pending} onClick={() => void refreshPull(pull.id)}>Refresh status</button>}
+        </div>
+      </li>)}</ul>
+    </section>}
     <div className="key-row">
       <h2>Routines</h2>
       <button onClick={() => setManaging(true)}>Manage routines</button>

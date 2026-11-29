@@ -21,10 +21,14 @@ export async function resolvedGitHubApp(connection: z.infer<typeof githubConnect
   const privateKey = await resolveExternalSecret(connection, signal) ?? connection.privateKey
   return githubApp.parse({ ...connection, privateKey })
 }
-export const githubRequest = z.object({
-  connection: z.uuid(),
-  repository,
-  operation: z.enum(['repository', 'issues', 'pull_requests']),
+const githubTarget = { connection: z.uuid(), repository }
+const pullNumber = z.number().int().positive().max(2147483647)
+export const githubRequest = z.discriminatedUnion('operation', [
+  z.object({ ...githubTarget, operation: z.enum(['repository', 'issues', 'pull_requests']) }),
+  z.object({ ...githubTarget, operation: z.literal('track_pull_request'), number: pullNumber }),
+])
+export const pullSummary = z.object({
+  number: pullNumber, title: z.string().max(500), status: z.enum(['open', 'closed', 'merged']),
 })
 export type GitHubRequest = z.infer<typeof githubRequest>
 
@@ -45,7 +49,7 @@ export async function githubRead(app: GitHubApp, request: GitHubRequest, signal:
   const jwt = claims + '.' + sign('RSA-SHA256', Buffer.from(claims), validateGitHubKey(app.privateKey)).toString('base64url')
   const headers = { accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'user-agent': 'OpenBorg' }
   const permissions = request.operation === 'issues' ? { issues: 'read' }
-    : request.operation === 'pull_requests' ? { pull_requests: 'read' } : { metadata: 'read' }
+    : request.operation === 'pull_requests' || request.operation === 'track_pull_request' ? { pull_requests: 'read' } : { metadata: 'read' }
   const access = await send(endpoint + '/app/installations/' + app.installationId + '/access_tokens', {
     method: 'POST', headers: { ...headers, authorization: 'Bearer ' + jwt, 'content-type': 'application/json' },
     body: JSON.stringify({ repositories: [repo], permissions }), redirect: 'error', signal,
@@ -54,7 +58,8 @@ export async function githubRead(app: GitHubApp, request: GitHubRequest, signal:
   const { token } = z.object({ token: z.string().min(1).max(500) }).parse(await access.json())
   const path = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
   const suffix = request.operation === 'issues' ? '/issues?state=open&per_page=15'
-    : request.operation === 'pull_requests' ? '/pulls?state=open&per_page=15' : ''
+    : request.operation === 'pull_requests' ? '/pulls?state=open&per_page=15'
+      : request.operation === 'track_pull_request' ? '/pulls/' + request.number : ''
   const result = await send(endpoint + path + suffix, {
     headers: { ...headers, authorization: 'Bearer ' + token }, redirect: 'error', signal,
   })
@@ -65,6 +70,13 @@ export async function githubRead(app: GitHubApp, request: GitHubRequest, signal:
       full_name: z.string(), description: z.string().nullable(), html_url: z.string(), default_branch: z.string(), private: z.boolean(),
     }).parse(value)
     return JSON.stringify(fields)
+  }
+  if (request.operation === 'track_pull_request') {
+    const pull = z.object({
+      number: pullNumber, title: z.string().max(500), state: z.enum(['open', 'closed']), merged: z.boolean(),
+    }).parse(value)
+    if (pull.number !== request.number) throw new Error('GitHub returned a different pull request')
+    return JSON.stringify({ number: pull.number, title: pull.title.replaceAll(token, '[redacted]'), status: pull.merged ? 'merged' : pull.state })
   }
   const rows = z.array(z.object({
     number: z.number(), title: z.string().max(500), html_url: z.string(), updated_at: z.string(),

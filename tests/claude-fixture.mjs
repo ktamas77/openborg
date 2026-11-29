@@ -157,6 +157,7 @@ createServer(async (request, response) => {
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
   const [slackPrompt, reactions] = (messages[promptIndex]?.content ?? '').split('\n\nRecent emoji reactions from the Slack thread: ')
+  const pull = /^Track example\/openborg-fixture #42 with ([a-f0-9-]{36})\.$/.exec(slackPrompt)
   const rename = /^Propose agent name (.+)\.$/.exec(slackPrompt)
   const keyEcho = slackPrompt === 'Run the split provider key fixture.'
   const echoedKey = keyEcho && (request.headers['x-api-key'] ||
@@ -164,6 +165,12 @@ createServer(async (request, response) => {
   if (keyEcho) {
     if (echoedKey !== 'test-only') return response.writeHead(401).end()
     block = { type: 'text', text: '' }
+  } else if (pull) {
+    if (!tools.some(tool => tool.name === 'github')) return response.writeHead(422).end()
+    block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
+      : call('toolu_pull', 'github', {
+        connection: pull[1], repository: 'example/openborg-fixture', operation: 'track_pull_request', number: 42,
+      })
   } else if (slackPrompt === 'Propose a background routine.') {
     block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
       : call('toolu_routine', 'propose_routine', {

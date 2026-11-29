@@ -54,6 +54,35 @@ test('GitHub signs an App JWT, requests only the granted repository, and keeps t
   assert.doesNotMatch(result, /test-installation-token|private body/)
 })
 
+test('GitHub pull tracking requests a single number and distinguishes a merge from a closure', async () => {
+  const app = githubApp.parse({
+    clientId: 'fixture', installationId: '9876', repositories: ['Example/Docs'],
+    privateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' }),
+  })
+  const fields = { connection: 'b64e015f-3ebe-4766-bf6f-a1918ac11261', repository: 'Example/Docs', operation: 'track_pull_request' }
+  assert.equal(githubRequest.safeParse(fields).success, false)
+  assert.equal(githubRequest.safeParse({ ...fields, number: -1 }).success, false)
+  const args = githubRequest.parse({ ...fields, number: 42 })
+  const signal = AbortSignal.timeout(2000)
+  for (const merged of [false, true]) {
+    const send: typeof fetch = async (url, init) => {
+      assert.equal(init?.redirect, 'error')
+      if (String(url).endsWith('/access_tokens')) {
+        assert.deepEqual(JSON.parse(String(init?.body)), { repositories: ['docs'], permissions: { pull_requests: 'read' } })
+        return Response.json({ token: 'one-repository-fixture-token' })
+      }
+      assert.equal(url, 'https://api.github.com/repos/example/docs/pulls/42')
+      return Response.json({
+        number: 42, title: 'Fix docs', state: 'closed', merged, body: 'private body',
+        html_url: 'https://wrong.example/', body_token: 'one-repository-fixture-token',
+      })
+    }
+    assert.deepEqual(JSON.parse(await githubRead(app, args, signal, send)), {
+      number: 42, title: 'Fix docs', status: merged ? 'merged' : 'closed',
+    })
+  }
+})
+
 test('Doppler resolves only the configured secret through its authenticated endpoint', async () => {
   const { dopplerReference, resolveDoppler } = await import('../apps/control/doppler.ts')
   const reference = dopplerReference.parse({ token: 'dp.st.readonlyexample', project: 'openborg', config: 'prod', secret: 'APP_KEY' })

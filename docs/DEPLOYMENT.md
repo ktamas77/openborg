@@ -42,6 +42,10 @@ Inside an agent’s desktop, take over and open Chromium’s Bookmark Manager. *
 
 OpenAI documents using the ChatGPT extension from ChatGPT on the web with `@Chrome`. Anthropic's documented installation uses Google Chrome and a Claude account. The default agent image uses Debian Chromium, so check the vendor’s supported browser, plan, and workspace settings before installing. Enable an extension only on profiles whose tabs and site data it should access. [ChatGPT extension setup](https://learn.chatgpt.com/docs/chrome-extension) · [Claude in Chrome setup](https://support.claude.com/en/articles/12012173-get-started-with-claude-in-chrome)
 
+## GitHub Activity
+
+Give the GitHub App **Pull requests: Read-only** permission and install it on the repositories the agent needs. In **Vault**, grant that GitHub App credential to the agent. Ask the agent to track a specific pull request by repository and number. Open the agent’s **Activity** tab for the linked title, GitHub URL, status, and last check time. Use **Refresh status** to check an open or closed pull request. [GitHub pull request endpoint](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request)
+
 ## Monitoring connectors
 
 Add the credential type in **Vault**, enter its allowed resource IDs, and choose a token, Doppler reference, or OpenBao reference. Use **Test connection** to verify the first resource, then grant access to the agents that need it. The same grants apply to interactive tasks and automations.

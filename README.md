@@ -66,6 +66,8 @@ Create a GitHub App with the read permissions you need for repository metadata, 
 
 The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. GitHub, Slack, and monitoring connections can keep their secrets in the built-in vault, Doppler, or a self-hosted OpenBao KV v2 vault. OpenBorg reads external values when a granted connector needs them. [External vault setup](docs/DEPLOYMENT.md#external-secret-stores) · [Vault security](docs/SECURITY.md)
 
+An agent can link a pull request from a granted repository to its work. **Activity** shows the latest linked requests and their open, closed, or merged status. Use **Refresh status** to check again. [GitHub Activity setup](docs/DEPLOYMENT.md#github-activity)
+
 ## Connect monitoring
 
 Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**, enter the allowed resource IDs, and grant the agents that should use it. Agents can check Droplet status and CPU counters, Cloudflare zone status, and New Relic transaction counts, error rate, and latency. [Permissions and supported reads](docs/DEPLOYMENT.md#monitoring-connectors)
