@@ -76,6 +76,14 @@ Register one or more Slack workspaces in global Settings. Keep the bot token and
 
 Web, mobile web, and desktop use the same agent timeline. The timeline includes Slack tasks and replies, and scoped MCP clients can read recent conversation runs. Extend Slack and MCP to resume the full shared timeline across clients. Keep the timeline durable and ordered by server events, with explicit source attribution, reconnection cursors, and idempotent Slack deliveries. Show the channel audience before connecting it and require a separate owner decision about publishing existing history. Keep connection credentials, approval details, and diagnostic logs outside the timeline. Verify that a task started from any client appears on the others and can be continued or stopped without submitting it twice.
 
+## Agent Activity
+
+Keep the agent list on the left and the conversation in focus. Add an Activity tab alongside the live computer and terminal. Show the selected agent’s routines, next run, pause and resume controls, and recent execution results. Reuse the existing scheduler and its time zone handling for one-time and recurring tasks.
+
+Let an agent propose a routine for its own workspace. Show the exact task, browser profile, and schedule in the conversation for owner approval before enabling it. Keep approval and routine management available without starting the agent’s desktop.
+
+Show recent pull requests linked to the agent’s runs, with open, closed, and merged status verified through a granted GitHub connection. Keep repository-wide activity separate so the panel attributes work to the correct agent.
+
 ## Native iOS and Android apps
 
 Build native clients for iOS and Android. Start with workspace sign-in, the shared agent timeline, live Linux desktop viewing, touch takeover, the soft keyboard, and reconnect. Verify both apps on physical devices. Add mobile notifications and voice once the core client flows are stable.
