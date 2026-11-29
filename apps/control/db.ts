@@ -4,7 +4,7 @@ import { providerIds } from './providers.ts'
 export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
 
-// Advance this version when the schema or provider constraints change.
+// Advance this version when the schema DDL changes.
 const schemaVersion = 1
 
 export async function migrate() {
@@ -14,11 +14,8 @@ export async function migrate() {
     await client.query('SELECT pg_advisory_xact_lock(4107200)')
     await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY)')
     const applied = await client.query('SELECT version FROM schema_migrations WHERE version=$1', [schemaVersion])
-    if (applied.rowCount) {
-      await client.query('COMMIT')
-      return
-    }
-    await client.query(`
+    if (!applied.rowCount) {
+      await client.query(`
       CREATE TABLE IF NOT EXISTS agents (
         id uuid PRIMARY KEY, name text NOT NULL, instructions text NOT NULL,
         model text NOT NULL, resolution text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
@@ -139,7 +136,9 @@ export async function migrate() {
       CREATE TABLE IF NOT EXISTS passkey_challenges (
         id uuid PRIMARY KEY, guard text NOT NULL, challenge text NOT NULL, expires_at timestamptz NOT NULL
       );
-    `)
+      `)
+      await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [schemaVersion])
+    }
     const providers = providerIds.map(provider => `'${provider}'`).join(', ')
     await client.query('INSERT INTO provider_model_catalogs (provider) SELECT unnest($1::text[]) ON CONFLICT DO NOTHING', [providerIds])
     for (const table of ['agents', 'runs', 'model_calls']) {
@@ -152,7 +151,6 @@ export async function migrate() {
       await client.query(`ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${constraint},
         ADD CONSTRAINT ${constraint} CHECK (provider IN (${providers}))`)
     }
-    await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [schemaVersion])
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK')

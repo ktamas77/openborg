@@ -28,6 +28,12 @@ node --env-file=.env tests/release-drill.mjs verify "$state"
 # Both processes start together and share one applied migration on the upgraded database.
 test "$(docker compose exec -T db psql -U openborg -Atqc 'SELECT count(*) FROM schema_migrations')" = 1
 
+# Provider metadata is reconciled even when the schema version is already applied.
+docker compose stop api dispatcher
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -U openborg -qc "DELETE FROM provider_model_catalogs WHERE provider='openrouter'"
+docker compose "${compose_args[@]}" up -d --wait api dispatcher
+test "$(docker compose exec -T db psql -U openborg -Atqc "SELECT provider FROM provider_model_catalogs WHERE provider='openrouter'")" = openrouter
+
 # Rollback is destructive only inside this disposable runner. Use the pre-upgrade data on the old code.
 docker compose stop api dispatcher runtime
 agent=$(node -p 'require(process.argv[1]).agent' "$state")
