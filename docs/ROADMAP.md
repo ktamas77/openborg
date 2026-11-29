@@ -50,7 +50,7 @@ The first vertical slice is available through Docker Compose. The checklist belo
 ## 1.0 sign-off
 
 - Fresh local ARM64 installation, full Ubuntu VM reboot, and the pinned Compose upgrade and rollback passed. A scheduled occurrence completed once after reboot and reused its original browser session and workspace.
-- A disposable Ubuntu ARM64 clone restored 77 runs and 74 agent volumes into a fresh database. The same browser session and workspace file worked after restore, and the original vault key opened the test OAuth credential.
+- The locked CLI restored 105 runs and 144 agent volumes on a disposable Ubuntu ARM64 clone. The original Chromium session, workspace report, and encrypted OAuth credential worked after restore. With that restored state, a one-time Sheets-to-Slack fixture became due while the VM was off and ran once after boot. Separate owner approvals produced both fixture receipts. [Recovery rehearsal](https://github.com/ktamas77/openborg/pull/22)
 - Claude and OpenAI fixture runs overlapped on separate Linux desktops. Each run kept its files isolated and recorded its own usage.
 - Provision a disposable Droplet and EC2 host. Verify HTTPS, a scheduled run across a host reboot, and promotion of a restored instance.
 - Run live Claude and OpenAI concurrently. Repeat Doppler and OpenBao tests with the pilot deployment, then complete the approved Sheets and Slack workflow on dedicated resources.
