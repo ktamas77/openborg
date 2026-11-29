@@ -419,8 +419,10 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   const retentionMarker = 'retention-fixture-' + sendCredential.id
   compose('exec', '-T', 'db', 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'openborg', '-c', `
     INSERT INTO vault_audit (action, credential_id, detail, created_at)
-    VALUES ('fixture_expired', '${sendCredential.id}', '${retentionMarker}', now() - interval '31 days'),
-           ('fixture_recent', '${sendCredential.id}', '${retentionMarker}', now() - interval '29 days')
+    SELECT 'fixture_expired', '${sendCredential.id}', '${retentionMarker}', now() - interval '31 days'
+    FROM generate_series(1, 1001);
+    INSERT INTO vault_audit (action, credential_id, detail, created_at)
+    VALUES ('fixture_recent', '${sendCredential.id}', '${retentionMarker}', now() - interval '29 days')
   `)
   const offlineName = 'Schedule due with the dispatcher offline'
   const schedule = await call('/api/automations', {
@@ -436,7 +438,7 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
     assert.ok(credentials.some(item => item.id === sendCredential.id))
     const markers = audit.filter(item => item.detail === retentionMarker).map(item => item.action)
     return markers.length === 1 && markers[0] === 'fixture_recent'
-  }, 'only expired Vault audit records removed after restart')
+  }, 'expired Vault audit backlog cleared after restart', 15000)
   const catchup = await until(async () => {
     const list = await call('/api/automations')
     return list.history.find(item => item.name === offlineName && item.status === 'completed')
