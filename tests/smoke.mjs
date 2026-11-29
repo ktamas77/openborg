@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHmac, generateKeyPairSync } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
 import { verifyConnectedWorkflow } from './connected-release.mjs'
@@ -372,10 +372,10 @@ assert.ok(recoveredFiles.includes('report.txt'))
 assert.ok(!recoveredFiles.includes('halt-finished'))
 assert.equal((await runPrompt(base, profilePrompt)).output, profile)
 
+const compose = (...args) => execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', ...args], {
+  encoding: 'utf8', timeout: 90000,
+})
 if (process.env.OPENBORG_TEST_RECOVERY === '1') {
-  const compose = (...args) => execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', ...args], {
-    encoding: 'utf8', timeout: 90000,
-  })
   const guestRunning = id => execFileSync('docker', [
     'inspect', '--format', '{{.State.Running}}', 'openborg-agent-' + id,
   ], { encoding: 'utf8', timeout: 12000 }).trim() === 'true'
@@ -494,6 +494,65 @@ const verifiedReport = await verifyConnectedWorkflow(call, scheduledReport.id, {
   channel: 'C0123456789', message: 'The scheduled sheet total is now 5.',
 })
 assert.equal(verifiedReport.output, 'Sheet updated and Slack confirmed.')
+
+const slackMember = 'U0123456789'
+const chatBinding = { credential: sendCredential.id, channel: 'C0123456789', users: [slackMember] }
+await call(secondPath + '/slack', chatBinding, { status: 403 })
+assert.deepEqual(await call(base + '/slack', chatBinding), { connected: true })
+await call(sendGrant, { agent: second.id, allow: true })
+await call(secondPath + '/slack', chatBinding, { status: 409 })
+const slackEvent = (eventId, text, ts, fields = {}) => ({
+  type: 'event_callback', team_id: 'T0123456789', event_id: eventId,
+  event: { type: 'app_mention', user: slackMember, channel: chatBinding.channel, text: '<@U9999999999> ' + text, ts, ...fields },
+})
+async function slackCallback(event, { stale = false, altered = false } = {}) {
+  const body = JSON.stringify(event, null, 1)
+  const timestamp = String(Math.floor(Date.now() / 1000) - (stale ? 360 : 0))
+  const signature = 'v0=' + createHmac('sha256', 'openborg-slack-fixture-signing-key')
+    .update('v0:' + timestamp + ':' + body).digest('hex')
+  return fetch(origin + '/api/slack/events', {
+    method: 'POST', body: altered ? body + ' ' : body, headers: {
+      'content-type': 'application/json', 'x-slack-request-timestamp': timestamp, 'x-slack-signature': signature,
+    },
+  })
+}
+const challenge = { type: 'url_verification', challenge: 'slack-fixture-challenge' }
+assert.equal((await slackCallback(challenge, { stale: true })).status, 401)
+assert.equal((await slackCallback(challenge, { altered: true })).status, 401)
+assert.deepEqual(await (await slackCallback(challenge)).json(), { challenge: challenge.challenge })
+const firstThread = '1795950000.000001'
+const firstSlack = slackEvent('Ev000000001', 'Slack first fixture', firstThread)
+const followSlack = slackEvent('Ev000000002', 'Slack continued fixture', '1795950000.000002', { thread_ts: firstThread })
+const separateSlack = slackEvent('Ev000000003', 'Slack isolated fixture', '1795950000.000003')
+for (const event of [
+  slackEvent('Ev000000004', 'Ignore other user', firstThread, { user: 'U9999999999' }),
+  slackEvent('Ev000000005', 'Ignore other channel', firstThread, { channel: 'C9999999999' }),
+  slackEvent('Ev000000006', 'Ignore bot', firstThread, { bot_id: 'B0123456789' }),
+  firstSlack, firstSlack,
+]) assert.equal((await slackCallback(event)).status, 200)
+await until(async () => (await call(base + '/runs')).some(run => run.slack_user && run.slack_reply === 'sent'), 'first Slack reply')
+await call(base + '/slack', { ...chatBinding, users: [slackMember, 'U2222222222'] })
+for (const event of [followSlack, separateSlack]) assert.equal((await slackCallback(event)).status, 200)
+const slackRuns = await until(async () => {
+  const runs = (await call(base + '/runs')).filter(run => run.slack_user)
+  return runs.length === 3 && runs.every(run => run.slack_reply === 'sent') && runs
+}, 'authorized Slack tasks and threaded replies', 90000)
+assert.deepEqual(slackRuns.map(run => [run.slack_user, run.status, run.output]), [
+  [slackMember, 'completed', 'Slack first reply'],
+  [slackMember, 'completed', 'Slack continued reply'],
+  [slackMember, 'completed', 'Slack isolated reply'],
+])
+if (process.env.OPENBORG_TEST_RECOVERY === '1') {
+  const prompt = 'Slack recovery fixture'
+  assert.equal((await slackCallback(slackEvent('Ev000000007', prompt, '1795950000.000004'))).status, 200)
+  const pending = await until(async () => (await call(base + '/runs')).find(run =>
+    run.prompt === prompt && run.activity.includes('shell')), 'Slack model called before restart')
+  compose('kill', '-s', 'SIGKILL', 'dispatcher')
+  compose('up', '-d', 'dispatcher')
+  await until(async () => (await getRun(pending.id))?.slack_reply === 'sent', 'Slack recovery reply sent')
+  assert.equal((await getRun(pending.id)).status, 'interrupted')
+}
+assert.deepEqual(await call(base + '/slack', { disconnect: true }), { connected: false })
 
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })
