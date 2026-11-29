@@ -59,6 +59,14 @@ export async function slackTeam(connection: SlackConnection, signal: AbortSignal
   return z.string().regex(/^T[A-Z0-9]{8,24}$/).parse(response.team_id)
 }
 
+export async function setSlackSession(connection: SlackConnection, channel: string, thread: string,
+  status: 'processing' | 'active', signal: AbortSignal, initial?: { title: string; user: string }) {
+  await slackApi(connection, channel, 'agents.sessions.setStatus', signal, {
+    channel_id: channel, thread_ts: thread, status,
+    ...(initial && { title: initial.title.slice(0, 200), initiator_user_id: initial.user }),
+  })
+}
+
 export async function replyInSlackThread(connection: SlackConnection, channel: string, thread: string, text: string, signal: AbortSignal) {
   await slackApi(connection, channel, 'chat.postMessage', signal, {
     channel, thread_ts: thread, text, mrkdwn: false, link_names: false, unfurl_links: false, unfurl_media: false,

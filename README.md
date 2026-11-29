@@ -110,7 +110,7 @@ OpenBorg currently targets a trusted, single owner. Linux deployments can cap ea
 
 **Planned** — Broader connector operations and approvals, sandboxed stdio MCP, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
-An owner can also connect an agent to a Slack channel. Allowed members mention the bot, and the agent replies in the same thread. [Slack setup](docs/DEPLOYMENT.md#talk-to-an-agent-in-slack)
+An owner can also connect an agent to a Slack channel. Allowed members mention the bot, see when it’s working, stop the current task, and receive replies in the same thread. [Slack setup](docs/DEPLOYMENT.md#talk-to-an-agent-in-slack)
 
 ## Tests
 
