@@ -4,6 +4,7 @@
 
 - Added global Slack workspace setup with a separate signed event endpoint per workspace.
 - Redacted provider API keys before storing streamed run output, including keys split across chunks.
+- Keep unapproved resource identifiers out of new denied Vault audit records.
 - Added Slack’s native working and stop controls for connected agent threads.
 - Added manual web exports of agent state and global settings.
 - Connected individual agents to Slack channels, with allowed-member mentions and threaded replies.
