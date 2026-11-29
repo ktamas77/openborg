@@ -14,7 +14,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-    paths: ['apps/desktop/**', 'bin/verify-desktop-release', 'tests/desktop-package.test.mjs', 'tests/desktop-macos-package.sh', 'tests/linux-package-signing.sh', '.github/workflows/desktop.yml']
+    paths: ['apps/desktop/**', 'bin/verify-desktop-release', 'tests/desktop-package.test.mjs', 'tests/desktop-macos-package.sh', 'tests/linux-package-signing.sh', 'tests/windows-package-signing.ps1', '.github/workflows/desktop.yml']
     tags: ['v*']
 
 permissions:
@@ -138,6 +138,14 @@ jobs:
           npm ci
           npm run build
           bash tests/desktop-macos-package.sh "${installers[0]}"
+      - name: Rehearse Authenticode signing of the Windows installer
+        timeout-minutes: 3
+        if: env.SIGNED != 'true' && runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem dist/*.exe)
+          if ($installers.Count -ne 1) { throw "Expected one Windows installer" }
+          & ../../tests/windows-package-signing.ps1 -Installer $installers[0].FullName
       - name: Install and launch Windows desktop package
         if: runner.os == 'Windows'
         shell: pwsh
