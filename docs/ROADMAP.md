@@ -68,6 +68,10 @@ Expose a Streamable HTTP endpoint over HTTPS, with Tailscale as an optional priv
 
 **Acceptance:** Connect a local MCP client, create an isolated agent from an approved template, delegate a task, disconnect, and read the result on reconnect. Verify pause, resume, and cancellation, reject cross-agent access, and confirm that repeating a submission creates one run and revoking a grant blocks the next call.
 
+## Transactional email
+
+Add agent email sends through SepiaSend and Resend. Verify their shared send contract, then use one connector flow with provider-specific endpoints and vault credentials. Preview the exact recipients, sender, message, and attachments for approval. Retain a delivery receipt and use idempotency keys where supported. Both providers expose MCP as an optional integration path. Grant only the required tool and sending permissions. [SepiaSend MCP](https://sepiasend.com/mcp-server) · [Resend MCP](https://resend.com/docs/mcp-server) · [Resend send API](https://resend.com/docs/api-reference/emails/send-email)
+
 ## Coordinating and organizing agents
 
 - Let agents send messages and delegate tasks to other agents through explicit owner grants. Keep sender attribution, task status, and limits on delegation depth and concurrency.
