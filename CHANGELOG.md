@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reduce framebuffer update delay during desktop takeover.
 - Verify the tagged commit and its post-merge checks before signing stable desktop packages.
 - Release the export lock before completing the download response.
 - Add optional Vault audit retention in the dispatcher.
