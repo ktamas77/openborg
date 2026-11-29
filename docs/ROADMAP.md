@@ -54,6 +54,7 @@ The first vertical slice is available through Docker Compose. The checklist belo
 - Claude and OpenAI fixture runs overlapped on separate Linux desktops. Each run kept its files isolated and recorded its own usage.
 - Provision a disposable Droplet and EC2 host. Verify HTTPS, a scheduled run across a host reboot, and promotion of a restored instance.
 - Run live Claude and OpenAI concurrently. Repeat Doppler and OpenBao tests with the pilot deployment, then complete the approved Sheets and Slack workflow on dedicated resources.
+- On a disposable Ubuntu ARM64 Docker worker with 80 ms of added round-trip delay, x11vnc takeover tuning reduced p95 from 250 ms to 216 ms across 30 tests that changed two frames. The single-frame test measured 152 ms before tuning and 150 ms after tuning. Repeat browser navigation and sustained CPU and memory measurements on the pilot VPS.
 - The packaged macOS preview passed watch, takeover, and desktop and terminal reconnect against a Linux worker. The iPhone simulator passed Safari sign-in, viewing, and takeover. Verify signed installers, native passkeys, and physical iOS and Android devices.
 
 ## After 1.0 — Manage agents over MCP

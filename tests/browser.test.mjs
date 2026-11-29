@@ -34,6 +34,12 @@ async function drivePhone(phone, computer) {
 
 test('the owner can use passkeys, isolated computers, and desktop takeover from a phone', { timeout: 180000 }, async t => {
   assert.ok(ownerPassword, 'Set OPENBORG_PASSWORD to run the browser test')
+  const suffix = Date.now()
+  const sheetsCredential = 'CI Google Sheets ' + suffix
+  const oauthCredential = 'CI Google OAuth ' + suffix
+  const openBaoCredential = 'CI OpenBao zone ' + suffix
+  const slackCredential = 'Browser approval fixture ' + suffix
+  const sheetsApproval = 'Browser Sheets fixture ' + suffix
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
@@ -104,7 +110,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const vault = page.getByRole('dialog', { name: 'Vault', exact: true })
   await vault.getByRole('button', { name: 'Add credential' }).click()
   await vault.getByLabel('Credential type').selectOption('google_sheets')
-  await vault.getByLabel('Name', { exact: true }).fill('CI Google Sheets')
+  await vault.getByLabel('Name', { exact: true }).fill(sheetsCredential)
   await vault.getByLabel('Spreadsheet IDs and ranges').fill('sheet_fixture|Sheet1!A1:D5')
   await vault.getByRole('button', { name: 'Use refresh token' }).click()
   await vault.getByLabel('OAuth client ID').fill('test-client-id.apps.googleusercontent.com')
@@ -112,7 +118,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await vault.getByLabel('Refresh token').fill('private-test-refresh-token')
   await vault.getByRole('checkbox', { name: /Allow granted agents/ }).check()
   await vault.getByRole('button', { name: 'Save credential' }).click()
-  await vault.getByRole('heading', { name: 'CI Google Sheets' }).waitFor()
+  await vault.getByRole('heading', { name: sheetsCredential, exact: true }).waitFor()
   const records = await page.request.get(origin + '/api/vault')
   assert.doesNotMatch(await records.text(), /private-test-refresh-token/)
 
@@ -135,11 +141,11 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   })
   await vault.getByRole('button', { name: 'Add credential' }).click()
   await vault.getByLabel('Credential type').selectOption('google_sheets')
-  await vault.getByLabel('Name', { exact: true }).fill('CI Google OAuth')
+  await vault.getByLabel('Name', { exact: true }).fill(oauthCredential)
   await vault.getByLabel('Spreadsheet IDs and ranges').fill('sheet_oauth|Sheet1!A1:B5')
   await vault.getByRole('checkbox', { name: /Allow granted agents/ }).check()
   await vault.getByRole('button', { name: 'Connect Google' }).click()
-  await vault.getByRole('heading', { name: 'CI Google OAuth' }).waitFor()
+  await vault.getByRole('heading', { name: oauthCredential, exact: true }).waitFor()
   await vault.getByRole('status').filter({ hasText: 'Google account connected' }).waitFor()
   const repeatedCallback = await fetch(callback, {
     redirect: 'manual', headers: { cookie: oauthCookie.name + '=' + oauthCookie.value },
@@ -157,13 +163,13 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await vault.getByRole('button', { name: 'Cancel', exact: true }).click()
   await vault.getByRole('button', { name: 'Add credential' }).click()
   await vault.getByLabel('Credential type').selectOption('cloudflare')
-  await vault.getByLabel('Name', { exact: true }).fill('CI OpenBao zone')
+  await vault.getByLabel('Name', { exact: true }).fill(openBaoCredential)
   await vault.getByLabel('Zone IDs').fill('1234567890abcdef1234567890abcdef')
   await vault.getByLabel('Secret source', { exact: true }).selectOption('openbao')
   await vault.getByLabel('Secret path', { exact: true }).fill('openborg/cloudflare')
   await vault.getByLabel('Field', { exact: true }).fill('token')
   await vault.getByRole('button', { name: 'Save credential' }).click()
-  await vault.getByRole('heading', { name: 'CI OpenBao zone' }).waitFor()
+  await vault.getByRole('heading', { name: openBaoCredential, exact: true }).waitFor()
   const vaultRecords = await page.request.get(origin + '/api/vault')
   assert.doesNotMatch(await vaultRecords.text(), /openborg\/cloudflare|test-openbao-token-never-used/)
   await vault.getByRole('button', { name: 'Close', exact: true }).click()
@@ -194,7 +200,6 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
     await page.getByText('Watch only', { exact: true }).waitFor()
   }
 
-  const suffix = Date.now()
   const first = 'Browser check A ' + suffix
   const second = 'Browser check B ' + suffix
   await boot(first)
@@ -202,20 +207,20 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const agentsList = await (await page.request.get(origin + '/api/agents')).json()
   const firstId = agentsList.find(agent => agent.name === first).id
   const slackResponse = await ownerPost('/api/vault', {
-    name: 'Browser approval fixture', kind: 'slack_bot',
+    name: slackCredential, kind: 'slack_bot',
     slack: { token: 'xoxb-approved-message-fixture', channels: ['C0123456789'], messages: true },
   })
   assert.equal(slackResponse.status(), 201)
   const slack = await slackResponse.json()
   await page.getByRole('button', { name: 'Vault', exact: true }).click()
-  await vault.getByRole('listitem').filter({ hasText: 'Browser approval fixture' })
+  await vault.getByRole('listitem').filter({ hasText: slackCredential })
     .getByRole('button', { name: 'Test connection', exact: true }).click()
-  await vault.getByText('Browser approval fixture authenticated.', { exact: true }).waitFor()
+  await vault.getByText(slackCredential + ' authenticated.', { exact: true }).waitFor()
   await vault.getByRole('button', { name: 'Close', exact: true }).click()
   assert.equal((await ownerPost('/api/vault/' + slack.id + '/grants', { agent: firstId, allow: true })).status(), 200)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const workspaceSettings = page.getByRole('dialog', { name: 'Slack workspaces' })
-  await workspaceSettings.getByLabel('Workspace name').fill('QA Slack workspace')
+  await workspaceSettings.getByLabel('Workspace name').fill('QA Slack workspace ' + suffix)
   await workspaceSettings.getByLabel('Bot credential').selectOption(slack.id)
   await workspaceSettings.getByLabel('Slack signing secret').fill('openborg-browser-workspace-signing-key')
   await workspaceSettings.getByRole('button', { name: 'Add workspace' }).click()
@@ -237,7 +242,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('button', { name: 'Send task' }).click()
   const approval = page.locator('.approval')
   await approval.getByText('OpenBorg approved message', { exact: true }).waitFor()
-  await approval.getByText('Browser approval fixture · C0123456789', { exact: true }).waitFor()
+  await approval.getByText(slackCredential + ' · C0123456789', { exact: true }).waitFor()
   await approval.getByRole('button', { name: 'Deny', exact: true }).click()
   await approval.getByText('Denied', { exact: true }).waitFor()
   await page.getByText('The owner denied this Slack message.', { exact: true }).waitFor()
@@ -249,7 +254,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await unconfirmed.getByRole('button', { name: 'Mark reviewed', exact: true }).click()
   await unconfirmed.getByText('Reviewed', { exact: true }).waitFor()
   const sheetsResponse = await ownerPost('/api/vault', {
-    name: 'Browser Sheets fixture', kind: 'google_sheets',
+    name: sheetsApproval, kind: 'google_sheets',
     google: {
       resources: ['sheet_workflow|Report!A1:B2'], allowWrites: true, allowModelProcessing: true,
       clientId: 'fixture-oauth-client.apps.googleusercontent.com', clientSecret: 'fixture-google-oauth-secret',
@@ -262,7 +267,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('textbox', { name: 'Message ' + first }).fill('Propose a Sheet update using ' + sheets.id + '.')
   await page.getByRole('button', { name: 'Send task' }).click()
   const sheetPreview = page.getByRole('group', { name: 'Google Sheets update' })
-  await sheetPreview.getByText('Browser Sheets fixture · sheet_workflow|Report!A1:B2', { exact: true }).waitFor()
+  await sheetPreview.getByText(sheetsApproval + ' · sheet_workflow|Report!A1:B2', { exact: true }).waitFor()
   await sheetPreview.getByText('["Total",5]', { exact: true }).waitFor()
   await sheetPreview.getByRole('button', { name: 'Allow once', exact: true }).click()
   await sheetPreview.getByText('Updated', { exact: true }).waitFor()
