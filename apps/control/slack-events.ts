@@ -4,8 +4,8 @@ import { z } from 'zod'
 import { db } from './db.ts'
 import { slackWorkspaceSigningKey, withSlackTeam } from './slack-workspaces.ts'
 import { RuntimeError } from './runtime.ts'
-import { addSlackReaction, setSlackSession, slackChannel, slackEmoji, slackTeam, slackTimestamp } from './slack.ts'
-import { grantedSlack, slackConnections } from './vault.ts'
+import { addSlackReaction, setSlackSession, slackChannel, slackEmoji, SlackRateLimit, SlackRejected, slackTeam, slackTimestamp } from './slack.ts'
+import { auditSlack, grantedSlack, slackConnections } from './vault.ts'
 
 const signingSecret = process.env.OPENBORG_SLACK_SIGNING_SECRET?.trim()
 const legacySlackEventsEnabled = !!signingSecret && signingSecret.length >= 24
@@ -232,12 +232,23 @@ export async function reactToSlackTask(run: string, input: unknown, signal: Abor
     RETURNING b.credential_id,b.channel,b.agent_id,e.message_ts
   `, [run, parsed.data.emoji])
   if (!target) return { text: 'A Slack task can react once to its triggering message.' }
-  const connection = await grantedSlack(target.credential_id, target.agent_id, target.channel, 'reply')
-  if (!connection) return { text: 'Slack access is no longer available.' }
+  const release = () => db.query('UPDATE slack_events SET reacted_with=NULL WHERE run_id=$1 AND reacted_with=$2', [run, parsed.data.emoji])
+  const connection = await grantedSlack(target.credential_id, target.agent_id, target.channel, 'reaction')
+  if (!connection) {
+    await release()
+    return { text: 'Slack access is no longer available.' }
+  }
+  let result = 'used'
   try {
     await addSlackReaction(connection, target.channel, target.message_ts, parsed.data.emoji, AbortSignal.any([signal, AbortSignal.timeout(8000)]))
-    return { text: 'Slack confirmed the reaction.' }
-  } catch { return { text: 'Slack did not confirm the reaction. Check channel access and the reactions:write scope.' } }
+  } catch (failure) {
+    result = failure instanceof SlackRejected || failure instanceof SlackRateLimit ? 'failed' : 'uncertain'
+    if (result === 'failed') await release()
+  }
+  await auditSlack(result, target.credential_id, target.agent_id, target.channel, 'reaction')
+  if (result === 'used') return { text: 'Slack confirmed the reaction.' }
+  if (result === 'failed') return { text: 'Slack rejected the reaction. Check the scope or rate limit before trying again.' }
+  return { text: 'Slack did not confirm the reaction. Check the message in Slack before trying again.' }
 }
 
 export async function slackThreadReactions(binding: string, thread: string) {

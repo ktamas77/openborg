@@ -9,6 +9,7 @@ function call(id, name, input) {
 let openaiCatalogReads = 0
 let lostSlackRequests = 0
 const slackSessions = new Map()
+let reactionAttempts = 0
 createServer(async (request, response) => {
   if (request.method === 'GET' && request.url.startsWith('/v1/models')) {
     let catalog
@@ -97,6 +98,7 @@ createServer(async (request, response) => {
   if (request.url === '/slack/reactions.add') {
     if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' || payload.channel !== 'C0123456789' ||
         payload.timestamp !== '1795950000.000006' || payload.name !== 'tada') return response.writeHead(400).end()
+    if (reactionAttempts++ === 0) return response.writeHead(429, { 'retry-after': '1' }).end()
     return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
   }
   if (request.url === '/slack/chat.postMessage') {
@@ -155,9 +157,11 @@ createServer(async (request, response) => {
   const [slackPrompt, reactions] = (messages[promptIndex]?.content ?? '').split('\n\nRecent emoji reactions from the Slack thread: ')
   if (slackPrompt === 'Slack react fixture') {
     if (!tools.some(tool => tool.name === 'slack_react')) return response.writeHead(422).end()
-    if (priorAssistantTurns && last[0].content[0].text !== 'Slack confirmed the reaction.') return response.writeHead(422).end()
-    block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
-      : call('toolu_react', 'slack_react', { emoji: 'tada' })
+    const previous = priorAssistantTurns ? last[0].content[0].text : ''
+    if (priorAssistantTurns === 1 && !previous.startsWith('Slack rejected the reaction.')) return response.writeHead(422).end()
+    if (priorAssistantTurns === 2 && previous !== 'Slack confirmed the reaction.') return response.writeHead(422).end()
+    block = priorAssistantTurns === 2 ? { type: 'text', text: previous }
+      : call('toolu_react_' + priorAssistantTurns, 'slack_react', { emoji: 'tada' })
   } else if (['Slack recovery fixture', 'Slack stop fixture'].includes(slackPrompt)) {
     if (priorAssistantTurns) return
     block = call('toolu_slack_recovery', 'shell', { command: 'true' })

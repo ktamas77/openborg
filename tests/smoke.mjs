@@ -556,7 +556,8 @@ const reactPrompt = 'Slack react fixture'
 assert.equal((await slackCallback(slackEvent('Ev000000019', reactPrompt, '1795950000.000006'))).status, 200)
 const reacted = await until(async () => (await call(base + '/runs')).find(run =>
   run.prompt === reactPrompt && run.slack_reply === 'sent'), 'agent reaction and reply')
-assert.ok(reacted.activity.includes('slack_react'))
+assert.deepEqual(reacted.activity, ['slack_react','slack_react'])
+assert.ok((await call('/api/vault')).audit.some(entry => entry.detail === 'reaction C0123456789' && entry.action === 'used'))
 assert.equal(reacted.output, 'Slack confirmed the reaction.')
 
 const stopThread = '1795950000.000005'
