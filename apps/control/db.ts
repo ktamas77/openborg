@@ -45,6 +45,10 @@ export async function migrate() {
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS available_at timestamptz NOT NULL DEFAULT now();
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS ready_attempts int NOT NULL DEFAULT 0;
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
+      CREATE TABLE IF NOT EXISTS agent_rename_proposals (
+        run_id uuid PRIMARY KEY REFERENCES runs(id), original text NOT NULL, name text NOT NULL,
+        status text NOT NULL CHECK (status IN ('pending','allowed','denied'))
+      );
       CREATE TABLE IF NOT EXISTS automation_occurrences (
         automation_id uuid NOT NULL REFERENCES automations(id), trigger_key text NOT NULL,
         source text NOT NULL, scheduled_for timestamptz NOT NULL,

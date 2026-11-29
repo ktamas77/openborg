@@ -114,7 +114,12 @@ createServer(async (request, response) => {
   const sheetOnly = /^Propose a Sheet update using ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
-  if (workflow || sheetOnly) {
+  const rename = /^Propose agent name (.+)\.$/.exec(messages[promptIndex]?.content)
+  if (rename) {
+    if (!tools.some(tool => tool.name === 'propose_agent_name')) return response.writeHead(422).end()
+    block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
+      : call('toolu_agent_rename', 'propose_agent_name', { name: rename[1] })
+  } else if (workflow || sheetOnly) {
     if (!tools.some(tool => tool.name === 'google_sheets_update')) return response.writeHead(422).end()
     const previous = priorAssistantTurns ? last[0].content[0].text : ''
     const sheet = (workflow ?? sheetOnly)[1]

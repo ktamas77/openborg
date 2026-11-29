@@ -106,6 +106,8 @@ Electron remains the desktop shell for the current release line. The published i
 
 The egress proxy can limit each public HTTP request and HTTPS CONNECT target to an operator-supplied hostname allowlist. Hostnames still resolve through the private-address rejection path. Linux operators can apply one XFS project quota to both persistent volumes without introducing a privileged agent or adding a host bind to the worker. [Deployment controls](DEPLOYMENT.md#network-and-storage-limits)
 
+Manual renames change the display name on the stable agent ID. A proposed rename belongs to one run and records the exact previous and proposed names. Approval validates the run and updates the agent in the same transaction.
+
 ## Vault, connectors, and MCP
 
 The vault stores versioned AES-GCM ciphertext, credential type, explicit per-agent grants, and an audit trail. The GitHub App connector checks the grant and repository at use time, then brokers a short-lived token for the read operation. GitHub, Slack, Cloudflare, DigitalOcean and New Relic can use encrypted references to Doppler or OpenBao KV v2. The connector broker resolves only the referenced field after checking the grant. The operator configures scoped read-only service tokens in the control plane. [Doppler service tokens](https://docs.doppler.com/docs/service-tokens) · [OpenBao KV v2](https://openbao.org/docs/secrets/kv/kv-v2/)

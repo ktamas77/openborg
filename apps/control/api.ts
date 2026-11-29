@@ -7,6 +7,7 @@ import staticFiles from '@fastify/static'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
 import { db, migrate } from './db.ts'
+import { agentName } from './agent-name.ts'
 import { passkeys } from './passkeys.ts'
 import { billing } from './billing.ts'
 import { approvalKind, approvalTables } from './write-approvals.ts'
@@ -195,7 +196,7 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/files', { bodyLimit: maxWo
 })
 app.post('/api/agents', async (request, reply) => {
   const { name, instructions, model, provider, resolution } = z.object({
-    name: z.string().trim().min(1).max(80),
+    name: agentName,
     instructions: z.string().max(4000).default(''),
     ...modelSettings,
     resolution: z.enum(['1280x800', '1600x900', '1920x1080']).default('1280x800'),
@@ -205,6 +206,33 @@ app.post('/api/agents', async (request, reply) => {
     [randomUUID(), name, instructions, provider, resolveModel(provider, model), resolution],
   )
   return reply.code(201).send(result.rows[0])
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/name', async request => {
+  const id = z.uuid().parse(request.params.id)
+  const { name } = z.object({ name: agentName }).parse(request.body)
+  const { rows: [agent] } = await db.query(
+    'UPDATE agents SET name=$2 WHERE id=$1 RETURNING id,name,provider,model,resolution', [id, name],
+  )
+  if (!agent) throw new RuntimeError(404, 'Agent not found')
+  return agent
+})
+app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/name', async request => {
+  const run = z.uuid().parse(request.params.run)
+  const { decision } = z.object({ decision: z.enum(['allowed','denied']) }).parse(request.body)
+  return lockAgent(request.params.id, async (agent, client) => {
+    const { rows: [proposal] } = await client.query<{ name: string }>(`
+      UPDATE agent_rename_proposals p SET status=$3 FROM (
+        SELECT id FROM runs WHERE id=$1 AND agent_id=$2 AND status IN ('running','completed') AND NOT cancel_requested FOR UPDATE
+      ) r
+      WHERE p.run_id=r.id AND p.status='pending' AND ($3='denied' OR p.original=$4) RETURNING p.name
+    `, [run, agent.id, decision, agent.name])
+    if (!proposal) throw new RuntimeError(409, 'This name proposal is no longer current')
+    if (decision === 'denied') return agent
+    const { rows: [updated] } = await client.query(
+      'UPDATE agents SET name=$2 WHERE id=$1 RETURNING id,name,provider,model,resolution', [agent.id, proposal.name],
+    )
+    return updated
+  })
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/model', async request => {
   const { id } = await getAgent(request.params.id)
@@ -308,6 +336,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const result = await db.query(`
     SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.cancel_requested,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
+      CASE WHEN rn.run_id IS NOT NULL THEN jsonb_build_object('name',rn.name,'original',rn.original,'status',rn.status) END AS rename_proposal,
       CASE WHEN a.run_id IS NOT NULL THEN jsonb_build_object('channel',a.channel,'message',a.message,
         'connection',c.name,'status',a.status) END AS approval,
       CASE WHEN w.run_id IS NOT NULL THEN jsonb_build_object('resource',w.resource,'rows',w.cells,
@@ -315,6 +344,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
     FROM runs r LEFT JOIN slack_approvals a ON a.run_id=r.id LEFT JOIN vault_credentials c ON c.id=a.credential_id
     LEFT JOIN sheets_approvals w ON w.run_id=r.id LEFT JOIN vault_credentials g ON g.id=w.credential_id
     LEFT JOIN run_reviews v ON v.id=r.id
+    LEFT JOIN agent_rename_proposals rn ON rn.run_id=r.id
     LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
     WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40
   `, [id])

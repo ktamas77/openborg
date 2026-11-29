@@ -32,6 +32,7 @@ export const tools = [
       value: { type: 'string', description: 'Text for fill or key combination for press' },
     }),
   },
+  { name: 'propose_agent_name', description: 'When asked to rename yourself, propose your new display name. OpenBorg requires its owner to approve the exact name.', input_schema: schema({ name: { type: 'string', maxLength: 80 } }, ['name']) },
   { name: 'screenshot', description: 'See the full Linux desktop. Screenshot size matches the desktop. Coordinates start at top left.', input_schema: schema() },
   { name: 'click', description: 'Click a coordinate in the visible Linux desktop.', input_schema: schema({ x: { type: 'integer' }, y: { type: 'integer' } }, ['x', 'y']) },
   { name: 'type', description: 'Type text into the focused application.', input_schema: schema({ text: { type: 'string' } }, ['text']) },

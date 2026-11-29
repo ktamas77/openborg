@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added manual agent renaming and owner approval for names agents propose in conversations.
 - Added a read-only Slack bot authentication check in Vault, including Doppler and OpenBao references.
 - Added a read-only sign-off check for the scheduled Sheets-to-Slack pilot.
 - Added required pull request checks for lint, TypeScript, unit tests, integration, deployment rehearsals, and desktop packages.

@@ -13,6 +13,7 @@ import { isServiceKind } from './service-kinds.ts'
 import { scheduleDue } from './automations.ts'
 import { proposeSheetUpdate, proposeSlackMessage, recoverApprovals } from './write-approvals.ts'
 import { deliverNotification } from './notifications.ts'
+import { proposeAgentName } from './agent-name.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
@@ -104,6 +105,7 @@ async function execute(run: Run) {
         )
         if (!rowCount) abort.abort()
         signal.throwIfAborted()
+        if (name === 'propose_agent_name') return proposeAgentName(run.id, input)
         if (name === 'github') return useGitHub(run.agent_id, input, signal)
         if (name === 'google_sheets_update') return proposeSheetUpdate(run.id, run.agent_id, input, signal)
         if (name === 'slack_send') return proposeSlackMessage(run.id, run.agent_id, input, signal)

@@ -23,6 +23,7 @@ const approvalStatus: Record<string, string> = {
   failed: 'Could not send', uncertain: 'Delivery unconfirmed',
 }
 type Run = {
+  rename_proposal: { name: string; original: string; status: string } | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
   approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
 type Computer = {
@@ -178,6 +179,29 @@ function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; s
   </dialog>
 }
 
+function RenameAgent({ agent, close, saved }: { agent: Agent; close: () => void; saved: (agent: Agent) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog ref={dialog} onCancel={close} aria-labelledby="rename-title">
+    <form className="create-form" onSubmit={async event => {
+      event.preventDefault()
+      const name = new FormData(event.currentTarget).get('name')
+      setPending(true)
+      setError('')
+      try { saved(await api<Agent>('/agents/' + agent.id + '/name', { name })) }
+      catch (failure) { setError((failure as Error).message) }
+      finally { setPending(false) }
+    }}>
+      <h2 id="rename-title">Rename agent</h2>
+      <label>Name<input name="name" defaultValue={agent.name} required maxLength={80} autoFocus /></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={pending}>Save name</button></div>
+    </form>
+  </dialog>
+}
+
 function BrowserProfiles({ agent, canSwitch, close }: { agent: Agent; canSwitch: boolean; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [list, setList] = useState<{ active: string; profiles: { id: string; name: string }[] }>()
@@ -259,7 +283,7 @@ const reviewDescription = {
 
 function ApprovalCard({ label, destination, status, canDecide, disabled, onDecision, children }: {
   label: string; destination: string; status: string; canDecide: boolean; disabled: boolean;
-  onDecision: (decision: 'allow' | 'deny') => void; children: React.ReactNode
+  onDecision: (decision: 'allow' | 'deny') => void; children?: React.ReactNode
 }) {
   return <div className="approval" role="group" aria-label={label}>
     <strong>{label}</strong>
@@ -274,6 +298,7 @@ function ApprovalCard({ label, destination, status, canDecide, disabled, onDecis
 
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
   const [editingModel, setEditingModel] = useState(false)
+  const [renaming, setRenaming] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
   const [files, setFiles] = useState(false)
@@ -389,6 +414,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       <div><div className="breadcrumb">Agents / Workspace</div><h1>{agent.name}</h1><p>{agent.model}</p></div>
       <div className="actions">
         <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
+        <button onClick={() => setRenaming(true)}>Rename</button>
         <button onClick={() => setEditingModel(true)}>Model</button>
         <span className={'status ' + computer.status} role="status"><i />
           {computer.haltState === 'stopping' ? 'Stopping agent…' : halted ? 'Agent halted' : computer.status}
@@ -403,6 +429,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     </header>
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
+    {renaming && <RenameAgent agent={agent} close={() => setRenaming(false)} saved={updated => { onUpdate(updated); setRenaming(false) }} />}
     {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
@@ -419,6 +446,15 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
+              {run.rename_proposal && <ApprovalCard label="Proposed agent name" destination={run.rename_proposal.name}
+                status={run.rename_proposal.status === 'pending' ? 'expired' : run.rename_proposal.status}
+                canDecide={run.rename_proposal.status === 'pending' && run.rename_proposal.original === agent.name &&
+                  !run.cancel_requested && ['running', 'completed'].includes(run.status)}
+                disabled={!!pending} onDecision={decision => void action('rename', async () => {
+                  const updated = await api<Agent>(base + '/runs/' + run.id + '/name', { decision: decision === 'allow' ? 'allowed' : 'denied' })
+                  onUpdate(updated)
+                  setRuns(await api<Run[]>(base + '/runs'))
+                })} />}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
                 destination={run.approval.connection + ' · ' + run.approval.channel}
                 canDecide={waitingApproval === 'slack' && running?.id === run.id} disabled={!!pending}

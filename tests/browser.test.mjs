@@ -195,12 +195,35 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   }
 
   const suffix = Date.now()
-  const first = 'Browser check A ' + suffix
+  const originalFirst = 'Browser check A ' + suffix
+  const manualFirst = 'Renamed Browser A ' + suffix
+  const first = 'Proposed Browser A ' + suffix
   const second = 'Browser check B ' + suffix
-  await boot(first)
+  await boot(originalFirst)
+  const originalAgents = await (await page.request.get(origin + '/api/agents')).json()
+  const originalId = originalAgents.find(agent => agent.name === originalFirst).id
+  await page.getByRole('button', { name: 'Rename', exact: true }).click()
+  const rename = page.getByRole('dialog', { name: 'Rename agent' })
+  await rename.getByLabel('Name', { exact: true }).fill(manualFirst)
+  await rename.getByRole('button', { name: 'Save name' }).click()
+  await page.getByRole('heading', { name: manualFirst, exact: true }).waitFor()
+  const renamedAgents = await (await page.request.get(origin + '/api/agents')).json()
+  assert.equal(renamedAgents.find(agent => agent.name === manualFirst).id, originalId)
+  assert.equal((await page.request.post(origin + '/api/agents/' + originalId + '/name', {
+    data: { name: '  ' }, headers: { origin },
+  })).status(), 400)
+  await page.getByRole('textbox', { name: 'Message ' + manualFirst }).fill('Propose agent name ' + first + '.')
+  await page.getByRole('button', { name: 'Send task' }).click()
+  const proposal = page.getByRole('group', { name: 'Proposed agent name' })
+  await proposal.getByText(first, { exact: true }).waitFor()
+  assert.equal(await page.getByRole('heading', { name: manualFirst, exact: true }).count(), 1)
+  await proposal.getByRole('button', { name: 'Allow once' }).click()
+  await page.getByRole('heading', { name: first, exact: true }).waitFor()
+  await page.getByText('The owner can review it in the OpenBorg conversation.', { exact: false }).waitFor()
   const ownerPost = (path, data) => page.request.post(origin + path, { data, headers: { origin } })
   const agentsList = await (await page.request.get(origin + '/api/agents')).json()
   const firstId = agentsList.find(agent => agent.name === first).id
+  assert.equal(firstId, originalId)
   const slackResponse = await ownerPost('/api/vault', {
     name: 'Browser approval fixture', kind: 'slack_bot',
     slack: { token: 'xoxb-approved-message-fixture', channels: ['C0123456789'], messages: true },
