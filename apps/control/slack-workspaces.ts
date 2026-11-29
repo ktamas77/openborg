@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
+import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { db } from './db.ts'
 import { RuntimeError } from './runtime.ts'
@@ -8,6 +9,20 @@ import { seal, unseal, vaultKey } from './vault-crypto.ts'
 
 const key = vaultKey()
 const credentials = "kind='slack_bot' AND revoked_at IS NULL"
+
+export async function withSlackTeam<T>(team: string, action: (client: PoolClient) => Promise<T>) {
+  const client = await db.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query('SELECT pg_advisory_xact_lock(4107202, hashtext($1))', [team])
+    const result = await action(client)
+    await client.query('COMMIT')
+    return result
+  } catch (failure) {
+    await client.query('ROLLBACK')
+    throw failure
+  } finally { client.release() }
+}
 
 export function slackWorkspaceRoutes(app: FastifyInstance) {
   app.get('/api/settings/slack', async () => {
@@ -37,8 +52,13 @@ export function slackWorkspaceRoutes(app: FastifyInstance) {
     } catch { throw new RuntimeError(422, 'Could not verify the Slack workspace for this bot token') }
     const id = randomUUID()
     try {
-      await db.query('INSERT INTO slack_workspaces (id,name,team_id,credential_id,signing_secret) VALUES ($1,$2,$3,$4,$5)',
-        [id, input.name, team, input.credential, seal(key, id, 'slack_signing_secret', input.secret)])
+      await withSlackTeam(team, async client => {
+        if ((await client.query('SELECT 1 FROM slack_bindings WHERE team_id=$1 AND credential_id<>$2', [team, input.credential])).rowCount) {
+          throw new RuntimeError(409, 'Disconnect agents using a different bot credential for this workspace before registering it')
+        }
+        await client.query('INSERT INTO slack_workspaces (id,name,team_id,credential_id,signing_secret) VALUES ($1,$2,$3,$4,$5)',
+          [id, input.name, team, input.credential, seal(key, id, 'slack_signing_secret', input.secret)])
+      })
     } catch (failure) {
       if ((failure as { code?: string }).code === '23505') throw new RuntimeError(409, 'This Slack workspace is already connected')
       throw failure
@@ -48,10 +68,11 @@ export function slackWorkspaceRoutes(app: FastifyInstance) {
 
   app.post<{ Params: { id: string } }>('/api/settings/slack/:id/disconnect', async (request, reply) => {
     const id = z.uuid().parse(request.params.id)
-    await db.query(`
-      WITH workspace AS (DELETE FROM slack_workspaces WHERE id=$1 RETURNING team_id,credential_id)
-      DELETE FROM slack_bindings b USING workspace w WHERE b.team_id=w.team_id AND b.credential_id=w.credential_id
-    `, [id])
+    const { rows: [workspace] } = await db.query<{ team_id: string }>('SELECT team_id FROM slack_workspaces WHERE id=$1', [id])
+    if (workspace) await withSlackTeam(workspace.team_id, client => client.query(`
+      WITH removed AS (DELETE FROM slack_workspaces WHERE id=$1 RETURNING team_id,credential_id)
+      DELETE FROM slack_bindings b USING removed w WHERE b.team_id=w.team_id AND b.credential_id=w.credential_id
+    `, [id]))
     return reply.code(204).send()
   })
 }

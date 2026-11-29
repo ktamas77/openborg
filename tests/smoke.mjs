@@ -588,6 +588,12 @@ const otherSlack = await call('/api/vault', {
   slack: { token: 'xoxb-second-workspace-fixture', channels: ['C0123456789'], messages: true },
 }, { status: 201 })
 await call('/api/vault/' + otherSlack.id + '/grants', { agent: second.id, allow: true })
+const alternateSlack = await call('/api/vault', {
+  name: 'Alternate first workspace credential', kind: 'slack_bot',
+  slack: { token: 'xoxb-approved-message-fixture', channels: ['C0123456789'] },
+}, { status: 201 })
+await call(base + '/slack', chatBinding)
+await call(settingsPath, { name: 'Wrong legacy credential', credential: alternateSlack.id, secret: firstSecret }, { status: 409 })
 const workspaceA = await call(settingsPath, { name: 'First workspace', credential: sendCredential.id, secret: firstSecret }, { status: 201 })
 const workspaceB = await call(settingsPath, { name: 'Second workspace', credential: otherSlack.id, secret: secondSecret }, { status: 201 })
 assert.equal(workspaceA.team_id, 'T0123456789')

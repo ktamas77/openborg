@@ -2,7 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { db } from './db.ts'
-import { slackWorkspaceSigningKey } from './slack-workspaces.ts'
+import { slackWorkspaceSigningKey, withSlackTeam } from './slack-workspaces.ts'
 import { RuntimeError } from './runtime.ts'
 import { setSlackSession, slackChannel, slackTeam } from './slack.ts'
 import { grantedSlack, slackConnections } from './vault.ts'
@@ -57,21 +57,22 @@ export function slackRoutes(app: FastifyInstance) {
       await db.query('DELETE FROM slack_bindings WHERE agent_id=$1', [agent])
       return { connected: false }
     }
-    const { rows: [registry] } = await db.query<{ managed: boolean; team: string | null }>(`
-      SELECT EXISTS (SELECT 1 FROM slack_workspaces) AS managed,
-        (SELECT team_id FROM slack_workspaces WHERE credential_id=$1) AS team
-    `, [input.credential])
-    if (!registry.team && (registry.managed || !legacySlackEventsEnabled)) {
-      throw new RuntimeError(422, 'Connect a Slack workspace in Settings first')
-    }
     const connection = await grantedSlack(input.credential, agent, input.channel, 'reply')
     if (!connection) throw new RuntimeError(403, 'Choose a Slack credential and channel granted to this agent')
     let team
     try { team = await slackTeam(connection, AbortSignal.timeout(12000)) }
     catch { throw new RuntimeError(422, 'Could not verify the Slack workspace for this token') }
-    if (registry.team && registry.team !== team) throw new RuntimeError(422, 'The bot token belongs to a different Slack workspace')
     try {
-      await db.query(`
+      await withSlackTeam(team, async client => {
+        const { rows: [registry] } = await client.query<{ managed: boolean; team: string | null }>(`
+          SELECT EXISTS (SELECT 1 FROM slack_workspaces) AS managed,
+            (SELECT team_id FROM slack_workspaces WHERE credential_id=$1) AS team
+        `, [input.credential])
+        if (!registry.team && (registry.managed || !legacySlackEventsEnabled)) {
+          throw new RuntimeError(422, 'Connect a Slack workspace in Settings first')
+        }
+        if (registry.team && registry.team !== team) throw new RuntimeError(422, 'The bot token belongs to a different Slack workspace')
+        await client.query(`
         INSERT INTO slack_bindings (agent_id,id,credential_id,team_id,channel,allowed_users)
         VALUES ($1,$2,$3,$4,$5,$6)
         ON CONFLICT (agent_id) DO UPDATE SET id=CASE
@@ -81,7 +82,8 @@ export function slackRoutes(app: FastifyInstance) {
           team_id=EXCLUDED.team_id,channel=EXCLUDED.channel,allowed_users=EXCLUDED.allowed_users
         WHERE (slack_bindings.credential_id,slack_bindings.team_id,slack_bindings.channel,slack_bindings.allowed_users)
           IS DISTINCT FROM (EXCLUDED.credential_id,EXCLUDED.team_id,EXCLUDED.channel,EXCLUDED.allowed_users)
-      `, [agent, randomUUID(), input.credential, team, input.channel, input.users])
+        `, [agent, randomUUID(), input.credential, team, input.channel, input.users])
+      })
     } catch (error) {
       if ((error as { code?: string }).code === '23505') throw new RuntimeError(409, 'This Slack channel already belongs to an agent')
       throw error
