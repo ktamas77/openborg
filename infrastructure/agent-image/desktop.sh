@@ -14,5 +14,6 @@ done
 xdotool getdisplaygeometry >/dev/null
 dbus-launch --exit-with-session xfce4-session &
 x11vnc -quiet -display "$DISPLAY" -rfbport 0 -unixsock "$XDG_RUNTIME_DIR/watch.sock" -forever -shared -viewonly -noclipboard -nopw &
-x11vnc -quiet -display "$DISPLAY" -rfbport 0 -unixsock "$XDG_RUNTIME_DIR/control.sock" -forever -shared -noclipboard -nopw &
+# Keep the shorter polling and update delay on the interactive socket.
+x11vnc -quiet -wait 8 -defer 4 -setdefer -2 -display "$DISPLAY" -rfbport 0 -unixsock "$XDG_RUNTIME_DIR/control.sock" -forever -shared -noclipboard -nopw &
 exec node /opt/openborg/browser.mjs

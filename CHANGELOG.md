@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Reduce framebuffer update delay during desktop takeover.
 - Serialize backup, restore, and quota changes on the same Docker daemon.
 - Verify the tagged commit and its post-merge checks before signing stable desktop packages.
 - Release the export lock before completing the download response.
