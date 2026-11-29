@@ -122,6 +122,18 @@ quiesced() {
   printf '%s\n' "$active" | grep -qx db || fail 'Start the db Compose service.'
 }
 
+maintenance() {
+  need docker
+  maintenance_image=$(docker compose images -q db)
+  [[ -n "$maintenance_image" ]] || fail 'Could not resolve the installed PostgreSQL image.'
+  # Container names reserve the same lock across checkouts that share a Docker daemon.
+  maintenance_lock=$(docker create --name openborg-maintenance-lock --network none --read-only \
+    --entrypoint /bin/false "$maintenance_image") ||
+    fail 'Could not acquire the OpenBorg maintenance lock. Wait for the active command to finish.'
+  trap 'docker rm -v -- "$maintenance_lock" >/dev/null || printf "Could not release the OpenBorg maintenance lock.\n" >&2' EXIT
+  quiesced
+}
+
 volume_name() {
   [[ "$1" =~ ^openborg-(home|workspace)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
 }
@@ -133,16 +145,13 @@ set_quota() {
   [[ "$gib" =~ ^[1-9][0-9]{0,2}$ ]] || fail 'Enter a quota from 1 to 999 GiB.'
   [[ "$EUID" == 0 && "$(uname -s)" == Linux ]] || fail 'Run this command as root on the Linux Docker host.'
   need findmnt
-  need flock
   need xfs_quota
   need xfs_io
-  quiesced
   [[ "${DOCKER_HOST:-}" == '' && "${DOCKER_CONTEXT:-}" == '' ]] || fail 'Run against the local default Docker daemon.'
   [[ "$(docker context inspect --format '{{.Endpoints.docker.Host}}')" == unix:///var/run/docker.sock ]] ||
     fail 'Run against the local default Docker daemon.'
+  maintenance
   root=$(docker info --format '{{.DockerRootDir}}')
-  exec 9>"$root/openborg-quota.lock"
-  flock -x 9
   for volume in "openborg-home-$id" "openborg-workspace-$id"; do
     docker volume create "$volume" >/dev/null
     path=$(docker volume inspect --format '{{.Driver}}:{{len .Options}}:{{.Mountpoint}}' "$volume")
@@ -162,10 +171,8 @@ checksum() {
 
 backup() {
   [[ $# == 1 ]] || fail 'Specify a new backup directory.'
-  quiesced
-  local dest=$1 volume archive database_image volumes
-  database_image=$(docker compose images -q db)
-  [[ -n "$database_image" ]] || fail 'Could not resolve the installed PostgreSQL image.'
+  maintenance
+  local dest=$1 volume archive volumes
   volumes=$(docker volume ls --format '{{.Name}}') || fail 'Could not list agent volumes for backup.'
   umask 077
   mkdir -m 700 -- "$dest"
@@ -175,7 +182,7 @@ backup() {
     volume_name "$volume" || continue
     archive="$volume.tar.gz"
     docker run --rm --network none --read-only --entrypoint tar \
-      --mount "type=volume,src=$volume,dst=/volume,readonly" "$database_image" -czf - -C /volume . > "$dest/$archive"
+      --mount "type=volume,src=$volume,dst=/volume,readonly" "$maintenance_image" -czf - -C /volume . > "$dest/$archive"
     files+=("$archive")
   done <<< "$volumes"
   (cd "$dest" && checksum "${files[@]}" > SHA256SUMS)
@@ -184,10 +191,8 @@ backup() {
 
 restore() {
   [[ $# == 1 ]] || fail 'Specify a backup directory.'
-  quiesced
-  local dest=$1 report digest file volume database_image
-  database_image=$(docker compose images -q db)
-  [[ -n "$database_image" ]] || fail 'Could not resolve the installed PostgreSQL image.'
+  maintenance
+  local dest=$1 report digest file volume
   [[ -f "$dest/SHA256SUMS" && ! -L "$dest/SHA256SUMS" ]] || fail 'This backup is missing a checksum manifest.'
   report=$(docker compose exec -T db psql -U openborg -d openborg -tAc "SELECT count(*) FROM pg_tables WHERE schemaname='public'")
   [[ "$report" == 0 ]] || fail 'Restore requires a fresh database with no OpenBorg tables.'
@@ -212,7 +217,7 @@ restore() {
     if docker volume create "$volume" >/dev/null; then
       restored+=("$volume")
       if docker run --rm -i --network none --read-only --entrypoint tar \
-        --mount "type=volume,src=$volume,dst=/volume" "$database_image" -xzf - -C /volume < "$dest/$volume.tar.gz"; then
+        --mount "type=volume,src=$volume,dst=/volume" "$maintenance_image" -xzf - -C /volume < "$dest/$volume.tar.gz"; then
         continue
       fi
     fi
