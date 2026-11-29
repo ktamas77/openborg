@@ -136,7 +136,7 @@ In the web workspace, open **MCP keys**. Name the key and choose one agent, sele
 
 Copy the key when issued. Configure your MCP client for Streamable HTTP with the displayed endpoint and an `Authorization: Bearer <key>` header. Use HTTPS or the local development URL. To revoke access, return to **MCP keys** and choose **Revoke**.
 
-A client can call `list_agents`, `read_conversation`, and the operations granted to its key. Reuse the same `request_id` if the transport retries `send_message`. The task keeps running when the client disconnects. [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+A client can call `list_agents`, `read_conversation`, and the operations granted to its key. Use `read_conversation` to read the latest 20 conversation runs or look up a specific run by ID. Scheduled executions stay in the automation history. Use the same `request_id` when retrying an identical `send_message` call. The task keeps running when the client disconnects. [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 ## Custom MCP
 
