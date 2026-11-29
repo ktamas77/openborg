@@ -92,6 +92,8 @@ Use **Test connection** to verify that Slack accepts the token, including tokens
 3. Save the matching bot token in Vault, set the allowed channel IDs, and grant the credential to an agent. On the agent's workspace, choose **Slack**, select its channel, and enter the Slack member IDs allowed to talk to it.
 4. Mention the bot with a task. Mention it again in the same thread to continue the conversation. Each channel routes to one agent. Check the OpenBorg conversation for task status and any separate tool approvals.
 
+For Slack's native **Working…** and **Stop** controls, enable Agent View for the Slack app, subscribe to the `agent_session_stopped` bot event, and reinstall the app. Approved Slack members can stop the current task in that thread. The agent posts a cancellation reply when the task has stopped. [Slack agent sessions](https://docs.slack.dev/ai/agent-sessions/)
+
 The agent's replies are visible to everyone in the selected channel. Choose a channel and agent permissions appropriate for that audience. The owner can disconnect the channel in the workspace. [Slack Events API](https://docs.slack.dev/apis/events-api/) · [App mentions](https://docs.slack.dev/reference/events/app_mention/) · [Slack request verification](https://docs.slack.dev/authentication/verifying-requests-from-slack/)
 
 ## Google connectors
