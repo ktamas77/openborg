@@ -28,6 +28,7 @@ const approvalStatus: Record<string, string> = {
 }
 type Run = {
   mcp_source?: string | null
+  routine_proposal: { name: string; prompt: string; kind: 'once' | 'cron'; when?: string; cron?: string; timezone: string; status: string } | null
   rename_proposal: { name: string; original: string; status: string } | null
   slack_user?: string | null; slack_reply?: string | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
@@ -344,9 +345,9 @@ const reviewDescription = {
   interrupted: 'Check the workspace and any external changes before repeating this task.',
 }
 
-function ApprovalCard({ label, destination, status, canDecide, disabled, onDecision, children }: {
+function ApprovalCard({ label, destination, status, canDecide, disabled, onDecision, children, allowLabel = 'Allow once' }: {
   label: string; destination: string; status: string; canDecide: boolean; disabled: boolean;
-  onDecision: (decision: 'allow' | 'deny') => void; children?: React.ReactNode
+  onDecision: (decision: 'allow' | 'deny') => void; children?: React.ReactNode; allowLabel?: string
 }) {
   return <div className="approval" role="group" aria-label={label}>
     <strong>{label}</strong>
@@ -354,7 +355,7 @@ function ApprovalCard({ label, destination, status, canDecide, disabled, onDecis
     {children}
     {canDecide ? <div className="actions">
       <button disabled={disabled} onClick={() => onDecision('deny')}>Deny</button>
-      <button className="primary" disabled={disabled} onClick={() => onDecision('allow')}>Allow once</button>
+      <button className="primary" disabled={disabled} onClick={() => onDecision('allow')}>{allowLabel}</button>
     </div> : <small>{status === 'sent' && label === 'Google Sheets update' ? 'Updated' : approvalStatus[status] ?? 'Approval unavailable'}</small>}
   </div>
 }
@@ -530,6 +531,18 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
                   onUpdate(updated)
                   setRuns(await api<Run[]>(base + '/runs'))
                 })} />}
+              {run.routine_proposal && <ApprovalCard label="Proposed routine" destination={run.routine_proposal.name}
+                status={run.routine_proposal.status === 'pending' ? 'expired' : run.routine_proposal.status}
+                canDecide={run.routine_proposal.status === 'pending' && !run.cancel_requested &&
+                  ['running', 'completed'].includes(run.status)}
+                disabled={!!pending} allowLabel="Enable routine" onDecision={decision => void action('routine', async () => {
+                  await api(base + '/runs/' + run.id + '/routine', { decision: decision === 'allow' ? 'allowed' : 'denied' })
+                  setRuns(await api<Run[]>(base + '/runs'))
+                })}>
+                <p className="approval-message">{run.routine_proposal.prompt}</p>
+                <p>{run.routine_proposal.kind === 'once' ? 'One time · ' + run.routine_proposal.when
+                  : 'Recurring · ' + run.routine_proposal.cron + ' · ' + run.routine_proposal.timezone} · {run.profile}</p>
+              </ApprovalCard>}
               {run.slack_reply && <small>Slack reply · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
                 destination={run.approval.connection + ' · ' + run.approval.channel}
@@ -563,8 +576,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       <section className={'panel desktop' + (expanded ? ' desktop-expanded' : '')} aria-label="Agent computer">
         <div className="panel-title desktop-title">
           <div className="tabs" aria-label="Workspace panels">
-            <button className={tab === 'desktop' ? 'active' : ''} onClick={() => setTab('desktop')}>Live desktop</button>
-            <button className={tab === 'terminal' ? 'active' : ''} disabled={!online || !!pending || !!running || (computer.ownerControl && !lease)} onClick={() => takeOver('terminal')}>Terminal</button>
+            <button className={tab === 'desktop' ? 'active' : ''} aria-pressed={tab === 'desktop'} onClick={() => setTab('desktop')}>Live desktop</button>
+            <button className={tab === 'terminal' ? 'active' : ''} aria-pressed={tab === 'terminal'} disabled={!online || !!pending || !!running || (computer.ownerControl && !lease)} onClick={() => takeOver('terminal')}>Terminal</button>
             <button className={tab === 'activity' ? 'active' : ''} aria-pressed={tab === 'activity'} disabled={!!lease || expanded}
               onClick={() => setTab('activity')}>Activity</button>
           </div>

@@ -81,7 +81,7 @@ On Linux Docker hosts with Docker's volume storage already on an XFS filesystem 
 
 ## Agent routines
 
-Open **Activity → Manage routines** in an agent’s workspace. Set one local date and time, pick a daily time and time zone, or enter a five-field cron schedule with its IANA time zone. Choose the browser profile the routine should use. The Activity tab shows the next occurrence and recent execution history. Pausing prevents future triggers. To cancel a run already in progress, use the conversation or execution history.
+Open **Activity → Manage routines** in an agent’s workspace. Set one local date and time, pick a daily time and time zone, or enter a five-field cron schedule with its IANA time zone. Choose the browser profile the routine should use. The Activity tab shows the next occurrence and recent execution history. To have an agent draft a schedule, ask in the conversation and check the task, schedule, and profile before choosing **Enable routine**. Pausing prevents future triggers. To cancel a run already in progress, use the conversation or execution history.
 
 ## Review interrupted work
 

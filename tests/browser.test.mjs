@@ -473,7 +473,10 @@ test('the agent Activity tab summarizes and controls only its own routines', { t
   const suffix = Date.now()
   const first = await request('/api/agents', { name: 'Activity A ' + suffix }, 201)
   const second = await request('/api/agents', { name: 'Activity B ' + suffix }, 201)
-  t.after(async () => { await request('/api/agents/' + second.id + '/halt', {}) })
+  t.after(async () => {
+    await request('/api/agents/' + first.id + '/halt', {})
+    await request('/api/agents/' + second.id + '/halt', {})
+  })
   const hour = (new Date().getUTCHours() + 2) % 24
   const routine = 'Daily activity ' + suffix
   const other = 'Other routine ' + suffix
@@ -524,4 +527,23 @@ test('the agent Activity tab summarizes and controls only its own routines', { t
   const otherHistory = await request('/api/automations?agent=' + second.id)
   assert.deepEqual(otherHistory.history.map(item => item.agent_id), [second.id])
   assert.deepEqual((await request('/api/automations?agent=' + first.id)).history, [])
+
+  await agents.getByRole('button', { name: first.name }).click()
+  await page.getByRole('button', { name: 'Start computer', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Message ' + first.name }).fill('Propose a background routine.')
+  await page.getByRole('button', { name: 'Send task', exact: true }).click({ timeout: 60000 })
+  const proposal = page.getByRole('group', { name: 'Proposed routine' })
+  await proposal.getByText('Read the workspace report.', { exact: true }).waitFor()
+  await proposal.getByText('Recurring · 30 4 * * * · UTC · Default', { exact: true }).waitFor()
+  const [run] = await request('/api/agents/' + first.id + '/runs')
+  assert.equal((await request('/api/automations?agent=' + first.id)).automations.length, 1)
+  await request('/api/agents/' + second.id + '/runs/' + run.id + '/routine', { decision: 'allowed' }, 409)
+  await proposal.getByRole('button', { name: 'Enable routine', exact: true }).click()
+  await proposal.getByText('Approved', { exact: true }).waitFor()
+  await request('/api/agents/' + first.id + '/runs/' + run.id + '/routine', { decision: 'allowed' }, 409)
+  await activity.click()
+  await panel.getByText('Proposed morning review', { exact: true }).waitFor()
+  const approved = (await request('/api/automations?agent=' + first.id)).automations
+    .filter(item => item.name === 'Proposed morning review')
+  assert.deepEqual(approved.map(item => [item.agent_id, item.cron]), [[first.id, '30 4 * * *']])
 })

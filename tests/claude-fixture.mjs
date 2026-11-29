@@ -164,6 +164,11 @@ createServer(async (request, response) => {
   if (keyEcho) {
     if (echoedKey !== 'test-only') return response.writeHead(401).end()
     block = { type: 'text', text: '' }
+  } else if (slackPrompt === 'Propose a background routine.') {
+    block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
+      : call('toolu_routine', 'propose_routine', {
+        name: 'Proposed morning review', prompt: 'Read the workspace report.', kind: 'cron', cron: '30 4 * * *', timezone: 'UTC',
+      })
   } else if (rename) {
     if (!tools.some(tool => tool.name === 'propose_agent_name')) return response.writeHead(422).end()
     block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
