@@ -1,10 +1,11 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { db } from './db.ts'
 import { slackWorkspaceSigningKey, withSlackTeam } from './slack-workspaces.ts'
-import { RuntimeError } from './runtime.ts'
-import { addSlackReaction, setSlackSession, slackChannel, slackEmoji, SlackRateLimit, SlackRejected, slackTeam, slackTimestamp } from './slack.ts'
+import { runtime, RuntimeError } from './runtime.ts'
+import { addSlackReaction, downloadSlackAttachment, setSlackSession, slackChannel, slackEmoji, slackFileId, SlackRateLimit, SlackRejected, slackTeam, slackTimestamp, uploadSlackAttachment } from './slack.ts'
+import { maxWorkspaceBytes, workspaceName } from './workspace-files.ts'
 import { auditSlack, grantedSlack, slackConnections } from './vault.ts'
 
 const signingSecret = process.env.OPENBORG_SLACK_SIGNING_SECRET?.trim()
@@ -22,7 +23,8 @@ const envelope = z.object({
 const mention = z.object({
   type: z.literal('app_mention'), channel: slackChannel, user: slackUser, ts: slackTimestamp, thread_ts: slackTimestamp.optional(),
   text: z.string().max(8000), bot_id: z.undefined().optional(), bot_profile: z.undefined().optional(),
-  subtype: z.undefined().optional(),
+  subtype: z.literal('file_share').optional(),
+  files: z.array(z.object({ id: slackFileId })).max(20).optional(),
 })
 
 const stop = z.object({
@@ -95,6 +97,41 @@ export function slackRoutes(app: FastifyInstance) {
     return { connected: true }
   })
 
+  app.post<{ Params: { id: string; run: string } }>('/api/agents/:id/runs/:run/slack-file', async request => {
+    const agent = z.uuid().parse(request.params.id)
+    const run = z.uuid().parse(request.params.run)
+    const input = z.object({ name: workspaceName, digest: z.string().regex(/^[a-f0-9]{64}$/).optional() }).parse(request.body)
+    const { rows: [target] } = await db.query<{ credential_id: string; channel: string; thread_ts: string }>(`
+      SELECT b.credential_id,b.channel,e.thread_ts FROM slack_events e
+      JOIN slack_bindings b ON b.id=e.binding_id JOIN runs r ON r.id=e.run_id AND r.agent_id=b.agent_id
+      WHERE r.id=$1 AND r.agent_id=$2
+    `, [run, agent])
+    if (!target) throw new RuntimeError(404, 'Slack thread unavailable')
+    const connection = await grantedSlack(target.credential_id, agent, target.channel, 'attachment')
+    if (!connection) throw new RuntimeError(403, 'Slack access is no longer available')
+    const file = await runtime<{ data: string }>('/agents/' + agent + '/files/' + encodeURIComponent(input.name))
+    const bytes = Buffer.from(file.data, 'base64')
+    if (bytes.length > maxWorkspaceBytes) throw new RuntimeError(413, 'This file is larger than 4 MiB')
+    const digest = createHash('sha256').update(bytes).digest('hex')
+    if (!input.digest) return { name: input.name, digest, size: bytes.length, channel: target.channel }
+    if (input.digest !== digest) throw new RuntimeError(409, 'The file changed. Review it again before sharing.')
+    const claim = await db.query(`
+      INSERT INTO slack_file_shares (run_id,filename,digest,status)
+      VALUES ($1,$2,$3,'sending') ON CONFLICT (run_id,filename,digest) DO UPDATE SET status='sending'
+        WHERE slack_file_shares.status='failed'
+    `, [run, input.name, digest])
+    if (!claim.rowCount) throw new RuntimeError(409, 'This file already has a delivery record. Check this thread in Slack.')
+    let status = 'sent'
+    try {
+      await uploadSlackAttachment(connection, target.channel, target.thread_ts, input.name, bytes, AbortSignal.timeout(25000))
+    } catch (failure) {
+      status = failure instanceof SlackRejected || failure instanceof SlackRateLimit ? 'failed' : 'uncertain'
+    }
+    await db.query('UPDATE slack_file_shares SET status=$4 WHERE run_id=$1 AND filename=$2 AND digest=$3', [run, input.name, digest, status])
+    await auditSlack(status === 'sent' ? 'used' : status, target.credential_id, agent, target.channel, 'attachment')
+    return { status }
+  })
+
   void app.register(async events => {
     events.removeContentTypeParser('application/json')
     events.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_request, body, done) => done(null, body))
@@ -152,11 +189,12 @@ export function slackRoutes(app: FastifyInstance) {
       const message = mention.safeParse(payload)
       if (!message.success) return { ok: true }
       const { channel, user, text, ts, thread_ts: thread } = message.data
-      const prompt = text.replace(/^<@[A-Z0-9]+>\s*/, '').trim()
+      const files = [...new Set(message.data.files?.map(file => file.id) ?? [])].slice(0, 3)
+      const prompt = text.replace(/^<@[A-Z0-9]+>\s*/, '').trim() || (files.length ? 'Inspect the attached Slack files.' : '')
       if (!prompt) return { ok: true }
       await db.query(`
-        INSERT INTO slack_events (event_id,binding_id,thread_ts,prompt,user_id,message_ts)
-        SELECT $1,b.id,$2,$3,$6,$8 FROM slack_bindings b JOIN agents a ON a.id=b.agent_id
+        INSERT INTO slack_events (event_id,binding_id,thread_ts,prompt,user_id,message_ts,file_ids)
+        SELECT $1,b.id,$2,$3,$6,$8,$9 FROM slack_bindings b JOIN agents a ON a.id=b.agent_id
         JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
         JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
         WHERE b.team_id=$4 AND b.channel=$5 AND $6=ANY(b.allowed_users) AND a.halt_state='enabled'
@@ -164,7 +202,7 @@ export function slackRoutes(app: FastifyInstance) {
             ELSE EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.id=$7 AND w.team_id=b.team_id AND w.credential_id=b.credential_id) END
           AND (SELECT count(*) FROM slack_events e WHERE e.binding_id=b.id AND e.run_id IS NULL AND e.user_id=ANY(b.allowed_users)) < 30
         ON CONFLICT (event_id) DO NOTHING
-      `, [id, thread ?? ts, prompt, team, channel, user, installation, ts])
+      `, [id, thread ?? ts, prompt, team, channel, user, installation, ts, files])
       return { ok: true }
     })
   })
@@ -259,4 +297,28 @@ export async function slackThreadReactions(binding: string, thread: string) {
     ORDER BY r.occurred DESC LIMIT 12
   `, [binding, thread])
   return rows.map(({ emoji }) => ':' + emoji + ':').join(' ')
+}
+
+export async function importSlackAttachments(run: string, lease: string, signal: AbortSignal) {
+  const { rows: [thread] } = await db.query<{ file_ids: string[]; credential_id: string; channel: string; agent_id: string }>(`
+    SELECT e.file_ids,b.credential_id,b.channel,b.agent_id FROM slack_events e JOIN slack_bindings b ON b.id=e.binding_id
+    WHERE e.run_id=$1 AND cardinality(e.file_ids)>0 AND e.user_id=ANY(b.allowed_users)
+  `, [run])
+  if (!thread) return ''
+  const connection = await grantedSlack(thread.credential_id, thread.agent_id, thread.channel, 'attachment')
+  if (!connection) return ''
+  const stored: string[] = []
+  for (const id of thread.file_ids) {
+    signal.throwIfAborted()
+    try {
+      const file = await downloadSlackAttachment(connection, thread.channel, id, AbortSignal.any([signal, AbortSignal.timeout(12000)]))
+      await runtime('/agents/' + thread.agent_id + '/import/' + lease, 'POST', { name: file.filename, data: file.data })
+      stored.push('/workspace/' + file.filename)
+      await auditSlack('used', thread.credential_id, thread.agent_id, thread.channel, 'attachment')
+    } catch {
+      await auditSlack('failed', thread.credential_id, thread.agent_id, thread.channel, 'attachment')
+    }
+  }
+  return (stored.length ? '\nSlack attachments saved to the workspace: ' + stored.join(', ') : '') +
+    (stored.length < thread.file_ids.length ? '\nSome attachments could not be imported.' : '')
 }

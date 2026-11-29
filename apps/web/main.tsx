@@ -6,6 +6,7 @@ import {
 } from '@simplewebauthn/browser'
 import './style.css'
 import { Billing } from './billing.tsx'
+import { SlackFileShare } from './slack-file-share.tsx'
 import { SlackWorkspaces } from './slack-workspaces.tsx'
 import { Vault } from './vault.tsx'
 import { Automations } from './automations.tsx'
@@ -333,6 +334,7 @@ function ApprovalCard({ label, destination, status, canDecide, disabled, onDecis
 
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
   const [editingModel, setEditingModel] = useState(false)
+  const [sharingFile, setSharingFile] = useState<string>()
   const [editingSlack, setEditingSlack] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
@@ -465,6 +467,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
     {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
+    {sharingFile && <SlackFileShare agent={agent.id} run={sharingFile} close={() => setSharingFile(undefined)} request={api} />}
     {editingSlack && <SlackChannelSettings agent={agent} close={() => setEditingSlack(false)} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
@@ -481,6 +484,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
+              {run.slack_user && online && <button onClick={() => setSharingFile(run.id)}>Share file in Slack</button>}
               {run.slack_reply && <small>Slack reply · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
                 destination={run.approval.connection + ' · ' + run.approval.channel}

@@ -16,7 +16,7 @@ import { deliverNotification } from './notifications.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
-import { queueSlackRun, reactToSlackTask, slackTaskAllowed, slackThreadReactions, updateSlackRunSession } from './slack-events.ts'
+import { importSlackAttachments, queueSlackRun, reactToSlackTask, slackTaskAllowed, slackThreadReactions, updateSlackRunSession } from './slack-events.ts'
 
 type Run = {
   id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
@@ -78,6 +78,7 @@ async function execute(run: Run) {
         AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END)
       ORDER BY r.created_at DESC LIMIT 8
     `, [run.agent_id, run.browser_profile, run.slack_binding, run.slack_thread])
+    const attachments = run.slack_thread ? await importSlackAttachments(run.id, key, signal) : ''
     const reactions = run.slack_binding && run.slack_thread ? await slackThreadReactions(run.slack_binding, run.slack_thread) : ''
     await runModel[run.provider]({
       model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
@@ -88,7 +89,7 @@ async function execute(run: Run) {
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
-      ]), { role: 'user', content: reactions ? run.prompt + '\n\nRecent emoji reactions from the Slack thread: ' + reactions : run.prompt }],
+      ]), { role: 'user', content: run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
       output: delta => { output += delta },
       beginCall: async round => {
         const { rowCount } = await db.query(`
