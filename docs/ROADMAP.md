@@ -80,7 +80,7 @@ Web, mobile web, and desktop use the same agent timeline. The timeline includes 
 
 The Activity tab sits alongside the live computer and terminal. It shows the selected agent’s routines, next run, pause and resume controls, and recent execution results. One-time and daily scheduling use the existing scheduler and its time zone handling.
 
-An agent can propose a routine from a conversation. The owner reviews the task, browser profile, and schedule before enabling it. Approval and routine management are available with the agent’s desktop stopped.
+An agent can propose a routine from a conversation. The owner reviews the task, browser profile, and schedule before enabling it. Approval and routine management are available with the agent’s desktop stopped. Extend chat scheduling so an agent can find, reschedule, rename, pause, and resume its own routines, including weekday and weekend repeats. Show the proposed change before the owner approves it.
 
 Activity lists recent pull requests linked to the agent’s runs. GitHub verifies the open, closed, or merged status at link time and on owner refresh, through the same scoped repository grant.
 
