@@ -1,6 +1,12 @@
 export function providerOutputFilter(secret?: string) {
   let pending = ''
-  const replacement = secret && '[redacted]'.includes(secret) ? '' : '[redacted]'
+  let replacement = '[redacted]'
+  if (secret && (replacement.includes(secret) || secret.includes('[') || secret.includes(']'))) {
+    // Keep a character outside the credential between the surrounding output fragments.
+    let marker = 0x2588
+    while (secret.includes(String.fromCodePoint(marker))) marker++
+    replacement = String.fromCodePoint(marker)
+  }
   const redact = (value: string) => secret ? value.replaceAll(secret, replacement) : value
   return {
     redact,

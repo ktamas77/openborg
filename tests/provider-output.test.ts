@@ -20,6 +20,15 @@ test('overlapping matches cannot leak through the next streaming boundary', () =
   assert.equal(filter.finish(), '')
 })
 
+test('the replacement cannot recreate a configured key when it joins adjacent output', () => {
+  const key = 'redacted'
+  const filter = providerOutputFilter(key)
+  const text = 'reredacteddacted'
+  assert.ok(!filter.redact(text).includes(key))
+  const streamed = filter.write(text.slice(0, 6)) + filter.write(text.slice(6)) + filter.finish()
+  assert.ok(!streamed.includes(key))
+})
+
 test('the provider output filter releases normal text and retains possible credential prefixes', () => {
   const filter = providerOutputFilter('fixture-secret')
   assert.equal(filter.write('Plain text. '), 'Plain text. ')
