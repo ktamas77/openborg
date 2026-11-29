@@ -11,7 +11,7 @@ import { slackChannel } from './slack.ts'
 type Automation = {
   id: string; agent_id: string; name: string; prompt: string; kind: 'once' | 'cron' | 'webhook'
   browser_profile: string; cron: string | null; timezone: string; next_run_at: Date | null
-  paused: boolean; condition: 'always' | 'previous_completed'; webhook_hash: string | null
+  paused: boolean; revision: number; condition: 'always' | 'previous_completed'; webhook_hash: string | null
 }
 const profileId = z.union([z.literal('default'), z.uuid()])
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -24,6 +24,19 @@ const routineFields = {
   timezone: z.string().trim().max(80).default('UTC'),
 }
 const routineProposal = z.object({ ...routineFields, kind: z.enum(['once', 'cron']) })
+const routineTiming = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('once'), when: z.iso.datetime() }),
+  z.object({ kind: z.literal('cron'), cron: routineFields.cron.unwrap(), timezone: routineFields.timezone }),
+])
+const routineChanges = z.object({
+  routine: z.uuid(), name: routineFields.name.optional(), prompt: routineFields.prompt.optional(),
+  schedule: routineTiming.optional(), paused: z.boolean().optional(),
+}).refine(value => value.name !== undefined || value.prompt !== undefined ||
+  value.schedule !== undefined || value.paused !== undefined)
+const routineUpdate = z.object({
+  action: z.literal('update'), revision: z.number().int().positive(), changes: routineChanges,
+})
+
 const automationInput = z.object({
   ...routineFields, kind: z.enum(['cron', 'once', 'webhook']),
   agent: z.uuid(), profile: profileId.default('default'),
@@ -31,13 +44,13 @@ const automationInput = z.object({
   notification: z.object({ credential: z.uuid(), channel: slackChannel }).optional(),
 })
 
-function triggerTime(body: Pick<z.infer<typeof automationInput>, 'kind' | 'when' | 'cron' | 'timezone'>) {
+function triggerTime(body: Pick<z.infer<typeof automationInput>, 'kind' | 'when' | 'cron'> & { timezone?: string }) {
   if (body.kind === 'once') {
     if (!body.when || Date.parse(body.when) <= Date.now()) throw new RuntimeError(400, 'Choose a future time')
     return new Date(body.when)
   }
   if (body.kind === 'cron') {
-    try { return nextCron(body.cron ?? '', body.timezone, new Date()) }
+    try { return nextCron(body.cron ?? '', body.timezone ?? 'UTC', new Date()) }
     catch { throw new RuntimeError(400, 'Enter a valid five-field cron expression and IANA time zone') }
   }
   return null
@@ -61,12 +74,71 @@ export async function proposeRoutine(run: string, input: unknown) {
   const spec = parsed.data
   try { triggerTime(spec) }
   catch (failure) { return { text: (failure as Error).message } }
+  return saveRoutineProposal(run, spec)
+}
+
+async function saveRoutineProposal(run: string, spec: object) {
   const { rowCount } = await db.query(`
     UPDATE runs r SET routine_proposal=$2::jsonb
     FROM agents a WHERE r.id=$1 AND r.agent_id=a.id AND r.status='running' AND NOT r.cancel_requested
       AND r.automation_id IS NULL AND a.halt_state='enabled' AND r.routine_proposal IS NULL
   `, [run, JSON.stringify({ ...spec, status: 'pending' })])
   return { text: rowCount ? 'Routine proposed. The owner can approve the task and schedule in OpenBorg.' : 'No new routine was proposed.' }
+}
+
+export async function listRoutines(agent: string, input: unknown) {
+  const parsed = z.object({ name: routineFields.name.optional(), routine: z.uuid().optional() }).safeParse(input)
+  if (!parsed.success) return { text: 'Use a routine name or ID to filter the list.' }
+  const { name, routine } = parsed.data
+  const { rows } = await db.query(`
+    SELECT a.id,a.name,a.kind,a.cron,a.timezone,a.paused,a.next_run_at,
+      COALESCE(p.name,'Default') AS profile, CASE WHEN $3::uuid IS NOT NULL THEN a.prompt END AS task
+    FROM automations a LEFT JOIN browser_profiles p ON p.id::text=a.browser_profile AND p.agent_id=a.agent_id
+    WHERE a.agent_id=$1 AND ($2::text IS NULL OR strpos(lower(a.name),lower($2))>0)
+      AND ($3::uuid IS NULL OR a.id=$3)
+    ORDER BY a.name,a.id LIMIT 31
+  `, [agent, name ?? null, routine ?? null])
+  return { text: JSON.stringify({ now: new Date().toISOString(), routines: rows.slice(0, 30), more: rows.length > 30 }) }
+}
+
+export async function proposeRoutineUpdate(run: string, agent: string, input: unknown) {
+  const parsed = routineChanges.safeParse(input)
+  if (!parsed.success) return { text: 'Choose a routine and supply at least one change.' }
+  const changes = parsed.data
+  const { rows: [item] } = await db.query<Automation & { profile_name: string }>(`
+    SELECT a.*,COALESCE(p.name,'Default') AS profile_name
+    FROM automations a LEFT JOIN browser_profiles p ON p.id::text=a.browser_profile AND p.agent_id=a.agent_id
+    WHERE a.id=$1 AND a.agent_id=$2
+  `, [changes.routine, agent])
+  if (!item) return { text: 'Routine unavailable for this agent.' }
+  if (item.kind === 'webhook' && changes.schedule) return { text: 'Webhook routines keep their webhook trigger.' }
+  const schedule = changes.schedule
+  try { if (schedule) triggerTime(schedule) }
+  catch (failure) { return { text: (failure as Error).message } }
+  return saveRoutineProposal(run, {
+    action: 'update', changes, revision: item.revision, name: changes.name ?? item.name, original: item.name,
+    prompt: changes.prompt, schedule, paused: changes.paused, profile: item.profile_name,
+  })
+}
+
+async function applyRoutineUpdate(client: PoolClient, agent: string, proposal: z.infer<typeof routineUpdate>) {
+  const { changes, revision } = proposal
+  const { rows: [item] } = await client.query<Automation>(`
+    SELECT * FROM automations WHERE id=$1 AND agent_id=$2 AND revision=$3 FOR UPDATE
+  `, [changes.routine, agent, revision])
+  if (!item) throw new RuntimeError(409, 'This routine changed. Ask the agent for a new proposal.')
+  const schedule = changes.schedule
+  if (schedule && item.kind === 'webhook') throw new RuntimeError(409, 'Webhook routines keep their webhook trigger.')
+  const paused = changes.paused ?? item.paused
+  const next = schedule ? triggerTime(schedule)
+    : !paused && item.paused && item.kind === 'cron' ? nextCron(item.cron!, item.timezone, new Date()) : item.next_run_at
+  await client.query(`
+    UPDATE automations SET name=$2,prompt=$3,kind=$4,cron=$5,timezone=$6,next_run_at=$7,paused=$8,revision=revision+1
+    WHERE id=$1
+  `, [item.id, changes.name ?? item.name, changes.prompt ?? item.prompt, schedule?.kind ?? item.kind,
+    schedule ? (schedule.kind === 'cron' ? schedule.cron : null) : item.cron,
+    schedule ? (schedule.kind === 'cron' ? schedule.timezone : 'UTC') : item.timezone, next, paused])
+  return item.id
 }
 
 async function inTransaction<T>(work: (client: PoolClient) => Promise<T>) {
@@ -203,14 +275,21 @@ export function automations(app: FastifyInstance) {
           AND status IN ('running','completed') AND NOT cancel_requested FOR UPDATE
       `, [run, agent])
       if (!record) throw new RuntimeError(409, 'This routine proposal is no longer available')
-      const proposal = routineProposal.parse(record.routine_proposal)
-      const created = decision === 'allowed' ? await createAutomation(client, {
-        ...proposal, agent, profile: record.browser_profile, condition: 'always',
-      }) : undefined
+      let automation: string | undefined
+      if (decision === 'allowed') {
+        const { action } = z.object({ action: z.literal('update').optional() }).parse(record.routine_proposal)
+        if (action === 'update') automation = await applyRoutineUpdate(client, agent, routineUpdate.parse(record.routine_proposal))
+        else {
+          const proposal = routineProposal.parse(record.routine_proposal)
+          automation = (await createAutomation(client, {
+            ...proposal, agent, profile: record.browser_profile, condition: 'always',
+          })).id
+        }
+      }
       await client.query(`
         UPDATE runs SET routine_proposal=routine_proposal || $2::jsonb WHERE id=$1
-      `, [run, JSON.stringify({ status: decision, automation: created?.id })])
-      return { status: decision, automation: created?.id }
+      `, [run, JSON.stringify({ status: decision, automation })])
+      return { status: decision, automation }
     })
   })
 
@@ -220,9 +299,10 @@ export function automations(app: FastifyInstance) {
     return inTransaction(async client => {
       const { rows: [item] } = await client.query<Automation>('SELECT * FROM automations WHERE id = $1 FOR UPDATE', [id])
       if (!item) throw new RuntimeError(404, 'Automation not found')
-      const next = !paused && item.paused && item.kind === 'cron'
+      if (paused === item.paused) return { paused }
+      const next = !paused && item.kind === 'cron'
         ? nextCron(item.cron!, item.timezone, new Date()) : item.next_run_at
-      await client.query('UPDATE automations SET paused = $2, next_run_at = $3 WHERE id = $1', [id, paused, next])
+      await client.query('UPDATE automations SET paused = $2, next_run_at = $3, revision=revision+1 WHERE id = $1', [id, paused, next])
       return { paused }
     })
   })

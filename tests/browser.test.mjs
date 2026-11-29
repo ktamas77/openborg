@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHmac, generateKeyPairSync } from 'node:crypto'
 import { test } from 'node:test'
 import { chromium, devices, webkit } from 'playwright-core'
-import { ownerClient } from './owner-client.mjs'
+import { ownerClient, waitFor } from './owner-client.mjs'
 
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const ownerPassword = process.env.OPENBORG_PASSWORD
@@ -576,4 +576,87 @@ test('the agent Activity tab shows only its own routines and linked pull request
   assert.equal((await request(pullList))[0].status, 'merged')
   await request(credentialPath + '/grants', { agent: first.id, allow: false })
   await request(pullList + '/' + pull.id + '/refresh', {}, 422)
+})
+
+test('chat can reschedule an agent’s routine without replacing it', { timeout: 150000 }, async t => {
+  const { login, request } = ownerClient(origin)
+  await login()
+  const suffix = Date.now()
+  const agent = await request('/api/agents', { name: 'Routine editor ' + suffix }, 201)
+  const other = await request('/api/agents', { name: 'Other editor ' + suffix }, 201)
+  const oldName = 'Team digest ' + suffix
+  const newName = 'Weekend digest ' + suffix
+  const outside = 'Private digest ' + suffix
+  const scheduled = { kind: 'cron', cron: '1 1 * * *', condition: 'previous_completed', prompt: 'Summarize the report.' }
+  const routine = await request('/api/automations', { ...scheduled, agent: agent.id, name: oldName }, 201)
+  await request('/api/automations', { ...scheduled, agent: other.id, name: outside }, 201)
+  const base = '/api/agents/' + agent.id
+  const routines = '/api/automations?agent=' + agent.id
+  t.after(() => request(base + '/halt', {}))
+
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await page.goto(origin)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: agent.name }).click()
+  await page.getByRole('button', { name: 'Start computer', exact: true }).click()
+  const promptBox = page.getByRole('textbox', { name: 'Message ' + agent.name })
+
+  async function send(prompt) {
+    await promptBox.fill(prompt)
+    await page.getByRole('button', { name: 'Send task', exact: true }).click({ timeout: 60000 })
+    return page.locator('.run').filter({ has: page.getByText(prompt, { exact: true }) })
+  }
+  async function approve(prompt, preview) {
+    const run = await send(prompt)
+    const card = run.getByRole('group', { name: 'Proposed routine change' })
+    await card.getByText(preview, { exact: typeof preview === 'string' }).waitFor()
+    await card.getByRole('button', { name: 'Apply change', exact: true }).click()
+    await card.getByText('Approved', { exact: true }).waitFor()
+  }
+
+  const inaccessible = await send('Please move "' + outside + '" to weekdays at 9 AM New York time.')
+  await inaccessible.getByText('I could not find that routine.', { exact: true }).waitFor()
+  assert.equal(await inaccessible.getByRole('group', { name: 'Proposed routine change' }).count(), 0)
+
+  const weekdayPrompt = 'Please move "' + oldName + '" to weekdays at 9 AM New York time.'
+  const pending = (await send(weekdayPrompt)).getByRole('group', { name: 'Proposed routine change' })
+  await pending.getByText('Weekdays · 09:00 · America/New_York', { exact: true }).waitFor()
+  const [before] = (await request(routines)).automations
+  assert.equal(before.cron, scheduled.cron)
+  await pending.getByRole('button', { name: 'Apply change', exact: true }).click()
+  await pending.getByText('Approved', { exact: true }).waitFor()
+  const [weekday] = (await request(routines)).automations
+  assert.deepEqual([weekday.id, weekday.cron, weekday.timezone, weekday.condition],
+    [routine.id, '0 9 * * 1-5', 'America/New_York', 'previous_completed'])
+
+  await approve('Please move "' + oldName + '" to weekends at 10:30 AM New York time, and call it "' + newName + '".',
+    'Weekends · 10:30 · America/New_York')
+  const [weekend] = (await request(routines)).automations
+  assert.deepEqual([weekend.id, weekend.name, weekend.cron], [routine.id, newName, '30 10 * * 0,6'])
+
+  await approve('Please pause "' + newName + '" for me.', 'Pause routine')
+  assert.equal((await request(routines)).automations[0].paused, true)
+  await approve('Please resume "' + newName + '" for me.', 'Resume routine')
+  assert.equal((await request(routines)).automations[0].paused, false)
+
+  const oneTime = 'Please make "' + newName + '" run just once in seven days.'
+  const stale = (await send(oneTime)).getByRole('group', { name: 'Proposed routine change' })
+  await stale.getByText(/^One time · .*Z$/).waitFor()
+  await request('/api/automations/' + routine.id + '/pause', { paused: true })
+  const oldRun = await waitFor(async () => (await request(base + '/runs')).find(run => run.prompt === oneTime && run.status === 'completed'), 'stale proposal run')
+  await request(base + '/runs/' + oldRun.id + '/routine', { decision: 'allowed' }, 409)
+  await stale.getByRole('button', { name: 'Deny', exact: true }).click()
+  await stale.getByText('Denied', { exact: true }).waitFor()
+  assert.equal((await request(routines)).automations[0].kind, 'cron')
+
+  const retried = 'Please make "' + newName + '" run just once next Monday at 1 PM UTC.'
+  await approve(retried, /^One time · .*Z$/)
+  const [once] = (await request(routines)).automations
+  assert.deepEqual([once.id, once.kind, once.cron, once.paused, once.condition], [routine.id, 'once', null, true, 'previous_completed'])
+  assert.ok(Date.parse(once.next_run_at) > Date.now())
+  assert.equal(new Date(once.next_run_at).getUTCDay(), 1)
+  assert.equal(new Date(once.next_run_at).getUTCHours(), 13)
 })

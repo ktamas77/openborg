@@ -12,7 +12,7 @@ import { providerOutputFilter } from './provider-output.ts'
 import { serviceConnections, githubConnections, slackConnections, mcpConnections, useService, useSlack, useMCP } from './vault.ts'
 import { githubRunTool } from './github-activity.ts'
 import { isServiceKind } from './service-kinds.ts'
-import { proposeRoutine, scheduleDue } from './automations.ts'
+import { listRoutines, proposeRoutine, proposeRoutineUpdate, scheduleDue } from './automations.ts'
 import { proposeSheetUpdate, proposeSlackMessage, recoverApprovals } from './write-approvals.ts'
 import { deliverNotification } from './notifications.ts'
 import { proposeAgentName } from './agent-name.ts'
@@ -122,10 +122,14 @@ async function execute(run: Run) {
         )
         if (!rowCount) abort.abort()
         signal.throwIfAborted()
-        if (name === 'propose_routine') return proposeRoutine(run.id, {
-          ...input, name: typeof input.name === 'string' ? filter.redact(input.name) : input.name,
-          prompt: typeof input.prompt === 'string' ? filter.redact(input.prompt) : input.prompt,
-        })
+        if (name === 'list_routines') return listRoutines(run.agent_id, input)
+        if (name === 'propose_routine' || name === 'propose_routine_update') {
+          const proposal = { ...input,
+            name: typeof input.name === 'string' ? filter.redact(input.name) : input.name,
+            prompt: typeof input.prompt === 'string' ? filter.redact(input.prompt) : input.prompt,
+          }
+          return name === 'propose_routine' ? proposeRoutine(run.id, proposal) : proposeRoutineUpdate(run.id, run.agent_id, proposal)
+        }
         if (name === 'propose_agent_name') return proposeAgentName(run.id, input)
         if (name === 'github') return githubRunTool(run.id, run.agent_id, input, signal)
         if (name === 'google_sheets_update') return proposeSheetUpdate(run.id, run.agent_id, input, signal)

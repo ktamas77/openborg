@@ -5,7 +5,7 @@ export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
 
 // Advance this version when the schema DDL changes.
-const schemaVersion = 9
+const schemaVersion = 10
 
 export async function migrate() {
   const client = await db.connect()
@@ -36,6 +36,7 @@ export async function migrate() {
         condition text NOT NULL CHECK (condition IN ('always','previous_completed')), webhook_hash text,
         created_at timestamptz NOT NULL DEFAULT now()
       );
+      ALTER TABLE automations ADD COLUMN IF NOT EXISTS revision int NOT NULL DEFAULT 1;
       CREATE INDEX IF NOT EXISTS automations_due ON automations (next_run_at) WHERE NOT paused;
       CREATE TABLE IF NOT EXISTS mcp_access_keys (
         id uuid PRIMARY KEY, name text NOT NULL, digest text NOT NULL UNIQUE, agents uuid[],

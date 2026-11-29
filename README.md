@@ -92,7 +92,7 @@ Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, an
 
 ## Run work in the background
 
-Open **Activity** next to an agent’s live desktop to see its routines, pause or resume them, and check recent runs. Choose **Manage routines** to add a one-time or daily task for that agent. You can also ask the agent to propose a routine and approve the exact task and schedule in the conversation.
+Open **Activity** next to an agent’s live desktop to see its routines, pause or resume them, and check recent runs. Choose **Manage routines** to add a one-time or daily task for that agent. You can also ask the agent to manage its routines in chat. Try “Run this on weekdays at 9 AM in New York” or “Pause my weekend digest.” Review the task and timing in the conversation, then approve the change.
 
 Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model. If a task is interrupted or a Slack send is unconfirmed, **Needs review** holds that automation until you check the result.
 

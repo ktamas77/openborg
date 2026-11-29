@@ -158,6 +158,7 @@ createServer(async (request, response) => {
   let block
   const [slackPrompt, reactions] = (messages[promptIndex]?.content ?? '').split('\n\nRecent emoji reactions from the Slack thread: ')
   const pull = /^Track example\/openborg-fixture #42 with ([a-f0-9-]{36})\.$/.exec(slackPrompt)
+  const reschedule = /^Please (move|make|pause|resume) "([^"]+)" (.+)\.$/.exec(slackPrompt)
   const rename = /^Propose agent name (.+)\.$/.exec(slackPrompt)
   const keyEcho = slackPrompt === 'Run the split provider key fixture.'
   const echoedKey = keyEcho && (request.headers['x-api-key'] ||
@@ -171,6 +172,30 @@ createServer(async (request, response) => {
       : call('toolu_pull', 'github', {
         connection: pull[1], repository: 'example/openborg-fixture', operation: 'track_pull_request', number: 42,
       })
+  } else if (reschedule) {
+    const [, verb, name, request] = reschedule
+    if (!tools.some(tool => tool.name === 'list_routines') || !tools.some(tool => tool.name === 'propose_routine_update')) {
+      return response.writeHead(422).end()
+    }
+    if (!priorAssistantTurns) block = call('toolu_routines', 'list_routines', { name })
+    else if (priorAssistantTurns === 1) {
+      const { now, routines } = JSON.parse(last[0].content[0].text)
+      const item = routines.find(routine => routine.name === name)
+      if (!item) block = { type: 'text', text: 'I could not find that routine.' }
+      else {
+        const edit = /^to weekends at 10:30 AM New York time, and call it "([^"]+)"$/.exec(request)
+        const when = new Date(now)
+        if (request.endsWith('next Monday at 1 PM UTC')) {
+          when.setUTCDate(when.getUTCDate() + ((8 - when.getUTCDay()) % 7 || 7))
+          when.setUTCHours(13, 0, 0, 0)
+        } else when.setUTCDate(when.getUTCDate() + 7)
+        const changes = verb === 'pause' || verb === 'resume' ? { paused: verb === 'pause' }
+          : verb === 'make' ? { schedule: { kind: 'once', when: when.toISOString() } }
+          : edit ? { name: edit[1], schedule: { kind: 'cron', cron: '30 10 * * 0,6', timezone: 'America/New_York' } }
+          : { schedule: { kind: 'cron', cron: '0 9 * * 1-5', timezone: 'America/New_York' } }
+        block = call('toolu_routine_edit', 'propose_routine_update', { routine: item.id, ...changes })
+      }
+    } else block = { type: 'text', text: last[0].content[0].text }
   } else if (slackPrompt === 'Propose a background routine.') {
     block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
       : call('toolu_routine', 'propose_routine', {

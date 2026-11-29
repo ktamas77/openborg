@@ -26,9 +26,14 @@ const approvalStatus: Record<string, string> = {
   allowed: 'Approved', denied: 'Denied', expired: 'Expired', sending: 'Sending…', sent: 'Sent',
   failed: 'Could not send', uncertain: 'Delivery unconfirmed',
 }
+type RoutineTiming = { kind: 'once' | 'cron'; when?: string; cron?: string; timezone?: string }
+type RoutineProposal = { name: string; status: string } & (
+  (RoutineTiming & { action?: undefined; prompt: string }) |
+  { action: 'update'; original: string; prompt?: string; schedule?: RoutineTiming; paused?: boolean; profile: string }
+)
 type Run = {
   mcp_source?: string | null
-  routine_proposal: { name: string; prompt: string; kind: 'once' | 'cron'; when?: string; cron?: string; timezone: string; status: string } | null
+  routine_proposal: RoutineProposal | null
   rename_proposal: { name: string; original: string; status: string } | null
   slack_user?: string | null; slack_reply?: string | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
@@ -360,6 +365,17 @@ function ApprovalCard({ label, destination, status, canDecide, disabled, onDecis
   </div>
 }
 
+function routineTimingText(schedule: RoutineTiming) {
+  if (schedule.kind === 'once') return 'One time · ' + schedule.when
+  const [minute, hour, monthDay, month, weekDay] = (schedule.cron ?? '').trim().toUpperCase().split(/\s+/)
+  const time = hour?.padStart(2, '0') + ':' + minute?.padStart(2, '0')
+  if (/^\d{1,2}$/.test(minute) && /^\d{1,2}$/.test(hour) && monthDay === '*' && month === '*') {
+    if (['1-5', 'MON-FRI'].includes(weekDay)) return 'Weekdays · ' + time + ' · ' + schedule.timezone
+    if (['0,6', '6,0', '6,7', '7,6', 'SAT,SUN', 'SUN,SAT'].includes(weekDay)) return 'Weekends · ' + time + ' · ' + schedule.timezone
+  }
+  return 'Recurring · ' + schedule.cron + ' · ' + schedule.timezone
+}
+
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
   const [exporting, setExporting] = useState(false)
   const [editingModel, setEditingModel] = useState(false)
@@ -531,17 +547,23 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
                   onUpdate(updated)
                   setRuns(await api<Run[]>(base + '/runs'))
                 })} />}
-              {run.routine_proposal && <ApprovalCard label="Proposed routine" destination={run.routine_proposal.name}
+              {run.routine_proposal && <ApprovalCard label={run.routine_proposal.action === 'update' ? 'Proposed routine change' : 'Proposed routine'}
+                destination={run.routine_proposal.name}
                 status={run.routine_proposal.status === 'pending' ? 'expired' : run.routine_proposal.status}
                 canDecide={run.routine_proposal.status === 'pending' && !run.cancel_requested &&
                   ['running', 'completed'].includes(run.status)}
-                disabled={!!pending} allowLabel="Enable routine" onDecision={decision => void action('routine', async () => {
+                disabled={!!pending} allowLabel={run.routine_proposal.action === 'update' ? 'Apply change' : 'Enable routine'}
+                onDecision={decision => void action('routine', async () => {
                   await api(base + '/runs/' + run.id + '/routine', { decision: decision === 'allow' ? 'allowed' : 'denied' })
                   setRuns(await api<Run[]>(base + '/runs'))
                 })}>
-                <p className="approval-message">{run.routine_proposal.prompt}</p>
-                <p>{run.routine_proposal.kind === 'once' ? 'One time · ' + run.routine_proposal.when
-                  : 'Recurring · ' + run.routine_proposal.cron + ' · ' + run.routine_proposal.timezone} · {run.profile}</p>
+                {run.routine_proposal.prompt && <p className="approval-message">{run.routine_proposal.prompt}</p>}
+                {run.routine_proposal.action === 'update' ? <>
+                  {run.routine_proposal.original !== run.routine_proposal.name && <p>Rename from {run.routine_proposal.original}</p>}
+                  {run.routine_proposal.schedule && <p>{routineTimingText(run.routine_proposal.schedule)}</p>}
+                  {run.routine_proposal.paused !== undefined && <p>{run.routine_proposal.paused ? 'Pause routine' : 'Resume routine'}</p>}
+                  <p>Browser profile · {run.routine_proposal.profile}</p>
+                </> : <p>{routineTimingText(run.routine_proposal)} · {run.profile}</p>}
               </ApprovalCard>}
               {run.slack_reply && <small>Slack reply · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Let agents find, reschedule, rename, pause, and resume their own routines from chat, with owner approval.
 - Show linked GitHub pull requests and their verified open, closed, or merged status in each agent’s Activity tab.
 - Added an agent Activity tab for routines and recent runs, a daily schedule picker, and owner approval for agent-proposed routines.
 - Added optional inbound MCP access with revocable, agent-scoped keys.
