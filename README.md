@@ -66,6 +66,8 @@ Create a GitHub App with the read permissions you need for repository metadata, 
 
 The vault works when the server has a 32-byte hex `OPENBORG_VAULT_KEY`. If you’re upgrading an existing installation, generate one with `openssl rand -hex 32`, save it in `.env`, and recreate the API and dispatcher. Back up that key separately from the database. GitHub, Slack, and monitoring connections can keep their secrets in the built-in vault, Doppler, or a self-hosted OpenBao KV v2 vault. OpenBorg reads external values when a granted connector needs them. [External vault setup](docs/DEPLOYMENT.md#external-secret-stores) · [Vault security](docs/SECURITY.md)
 
+Operators can verify configured Doppler and OpenBao test credentials with the standalone vault check. It needs an owner session and the test credential IDs. [Live release checks](docs/DEPLOYMENT.md#live-release-checks)
+
 An agent can link a pull request from a granted repository to its work. **Activity** shows the latest linked requests and their open, closed, or merged status. Use **Refresh status** to check again. [GitHub Activity setup](docs/DEPLOYMENT.md#github-activity)
 
 ## Connect monitoring
@@ -122,7 +124,7 @@ OpenBorg currently targets a trusted, single owner. Linux deployments can cap ea
 
 **Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude, OpenAI, Grok, Gemini, and OpenRouter, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler and OpenBao references for supported connector credentials, and Slack status notifications.
 
-**Planned** — Broader connector operations and approvals, sandboxed stdio MCP, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
+**Planned** — Broader connector operations and approvals, sandboxed stdio MCP, production-signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
 ## Tests
 
