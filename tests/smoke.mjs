@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHmac, generateKeyPairSync } from 'node:crypto'
+import { createHash, createHmac, generateKeyPairSync } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
 import { verifyConnectedWorkflow } from './connected-release.mjs'
@@ -559,6 +559,15 @@ const reacted = await until(async () => (await call(base + '/runs')).find(run =>
 assert.deepEqual(reacted.activity, ['slack_react','slack_react'])
 assert.ok((await call('/api/vault')).audit.some(entry => entry.detail === 'reaction C0123456789' && entry.action === 'used'))
 assert.equal(reacted.output, 'Slack confirmed the reaction.')
+
+const sharePath = base + '/runs/' + reacted.id + '/slack-file'
+const fileForShare = Buffer.from(upload.data, 'base64')
+assert.deepEqual(await call(sharePath, { name: upload.name }), {
+  name: upload.name, size: fileForShare.length, channel: chatBinding.channel,
+  digest: createHash('sha256').update(fileForShare).digest('hex'),
+})
+await call(sharePath, { name: upload.name, digest: '0'.repeat(64) }, { status: 409 })
+await call(secondPath + '/runs/' + reacted.id + '/slack-file', { name: upload.name }, { status: 404 })
 
 const stopThread = '1795950000.000005'
 const livePrompt = 'Slack stop fixture'
