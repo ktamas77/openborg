@@ -8,6 +8,7 @@ function call(id, name, input) {
 }
 let openaiCatalogReads = 0
 let lostSlackRequests = 0
+const slackSessions = new Map()
 createServer(async (request, response) => {
   if (request.method === 'GET' && request.url.startsWith('/v1/models')) {
     let catalog
@@ -77,10 +78,19 @@ createServer(async (request, response) => {
       ? { ok, team_id: 'T0123456789' }
       : { ok, error: 'invalid_auth' }))
   }
-  if (!gemini && !['/v1/messages', '/v1/responses', '/slack/chat.postMessage'].includes(request.url)) return response.writeHead(404).end()
+  if (!gemini && !['/v1/messages', '/v1/responses', '/slack/chat.postMessage', '/slack/agents.sessions.setStatus'].includes(request.url)) return response.writeHead(404).end()
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const payload = JSON.parse(Buffer.concat(chunks).toString())
+  if (request.url === '/slack/agents.sessions.setStatus') {
+    const { channel_id, thread_ts, status, title, initiator_user_id } = payload
+    if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' || channel_id !== 'C0123456789' ||
+        typeof thread_ts !== 'string' || !['processing', 'active'].includes(status) ||
+        (status === 'processing' && (initiator_user_id !== 'U0123456789' || !title))) return response.writeHead(400).end()
+    const previous = slackSessions.get(thread_ts)
+    slackSessions.set(thread_ts, { status, processed: status === 'processing' || previous?.processed === true })
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+  }
   if (request.url === '/slack/chat.postMessage') {
     const { channel, text, mrkdwn, link_names, unfurl_links, unfurl_media } = payload
     if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' ||
@@ -88,7 +98,10 @@ createServer(async (request, response) => {
         [mrkdwn, link_names, unfurl_links, unfurl_media].some(value => value !== false)) {
       return response.writeHead(400).end()
     }
-    if (payload.thread_ts === '1795950000.000004' && text.endsWith(' interrupted.')) {
+    if ((payload.thread_ts === '1795950000.000005' && text.endsWith(' cancelled.')) ||
+        (payload.thread_ts === '1795950000.000004' && text.endsWith(' interrupted.'))) {
+      const state = slackSessions.get(payload.thread_ts)
+      if (!state?.processed || state.status !== 'active') return response.writeHead(400).end()
       return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
     }
     if (payload.thread_ts) {
@@ -127,7 +140,7 @@ createServer(async (request, response) => {
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
   const slackPrompt = messages[promptIndex]?.content
-  if (slackPrompt === 'Slack recovery fixture') {
+  if (['Slack recovery fixture', 'Slack stop fixture'].includes(slackPrompt)) {
     if (priorAssistantTurns) return
     block = call('toolu_slack_recovery', 'shell', { command: 'true' })
   } else if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {

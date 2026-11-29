@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { db } from './db.ts'
 import { RuntimeError } from './runtime.ts'
-import { slackChannel, slackTeam } from './slack.ts'
+import { setSlackSession, slackChannel, slackTeam } from './slack.ts'
 import { grantedSlack, slackConnections } from './vault.ts'
 
 const signingSecret = process.env.OPENBORG_SLACK_SIGNING_SECRET?.trim()
@@ -23,6 +23,11 @@ const mention = z.object({
   type: z.literal('app_mention'), channel: slackChannel, user: slackUser, ts: slackTime, thread_ts: slackTime.optional(),
   text: z.string().max(8000), bot_id: z.undefined().optional(), bot_profile: z.undefined().optional(),
   subtype: z.undefined().optional(),
+})
+
+const stop = z.object({
+  type: z.literal('agent_session_stopped'), channel: slackChannel, user: slackUser,
+  thread_ts: slackTime, event_ts: slackTime,
 })
 
 export function verifySlackRequest(secret: string, raw: Buffer, timestamp: unknown, signature: unknown, now = Date.now()) {
@@ -85,9 +90,24 @@ export function slackRoutes(app: FastifyInstance) {
       const challenge = z.object({ type: z.literal('url_verification'), challenge: z.string().max(512) }).safeParse(body)
       if (challenge.success) return { challenge: challenge.data.challenge }
       const event = envelope.safeParse(body)
-      const message = mention.safeParse(event.data?.event)
-      if (!event.success || !message.success) return { ok: true }
-      const { team_id: team, event_id: id } = event.data
+      if (!event.success) return { ok: true }
+      const { team_id: team, event_id: id, event: payload } = event.data
+      const stopped = stop.safeParse(payload)
+      if (stopped.success) {
+        const { channel, user, thread_ts: thread, event_ts: occurred } = stopped.data
+        await db.query(`
+          UPDATE runs r SET cancel_requested=true
+          FROM slack_events e JOIN slack_bindings b ON b.id=e.binding_id
+          JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
+          JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
+          WHERE r.id=e.run_id AND r.agent_id=b.agent_id AND r.status='running' AND NOT r.cancel_requested
+            AND b.team_id=$1 AND b.channel=$2 AND e.thread_ts=$3 AND $4=ANY(b.allowed_users)
+            AND r.created_at <= to_timestamp($5::double precision)
+        `, [team, channel, thread, user, occurred])
+        return { ok: true }
+      }
+      const message = mention.safeParse(payload)
+      if (!message.success) return { ok: true }
       const { channel, user, text, ts, thread_ts: thread } = message.data
       const prompt = text.replace(/^<@[A-Z0-9]+>\s*/, '').trim()
       if (!prompt) return { ok: true }
@@ -135,4 +155,25 @@ export async function slackTaskAllowed(id: string, agent: string, run: string) {
     WHERE b.id=$1 AND b.agent_id=$2 AND e.user_id=ANY(b.allowed_users)
   `, [id, agent, run])
   return !!result.rowCount
+}
+
+export async function updateSlackRunSession(run: string, status: 'processing' | 'active', signal: AbortSignal) {
+  if (!slackEventsEnabled) return
+  try {
+    const { rows: [thread] } = await db.query<{
+      credential_id: string; channel: string; thread_ts: string; user_id: string; agent_id: string; name: string
+    }>(`
+      SELECT b.credential_id,b.channel,e.thread_ts,e.user_id,b.agent_id,a.name
+      FROM slack_events e JOIN slack_bindings b ON b.id=e.binding_id JOIN agents a ON a.id=b.agent_id
+      WHERE e.run_id=$1 AND ($2 <> 'processing' OR e.user_id=ANY(b.allowed_users))
+    `, [run, status])
+    if (!thread) return
+    const connection = await grantedSlack(thread.credential_id, thread.agent_id, thread.channel, 'reply')
+    if (!connection) return
+    await setSlackSession(connection, thread.channel, thread.thread_ts, status,
+      AbortSignal.any([signal, AbortSignal.timeout(4000)]),
+      status === 'processing' ? { title: thread.name, user: thread.user_id } : undefined)
+  } catch {
+    // Conventional Slack bots can still receive tasks and replies without Agent View.
+  }
 }

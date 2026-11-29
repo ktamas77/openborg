@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Keep unapproved resource identifiers out of new denied Vault audit records.
+- Added Slack’s native working and stop controls for connected agent threads.
 - Added manual web exports of agent state and global settings.
 - Connected individual agents to Slack channels, with allowed-member mentions and threaded replies.
 - Prevented concurrent API and dispatcher startup from rerunning a completed database migration.
