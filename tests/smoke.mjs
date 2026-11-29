@@ -549,6 +549,16 @@ for (const event of [
 ]) assert.equal((await slackCallback(event)).status, 200)
 await until(async () => (await call(base + '/runs')).some(run => run.slack_user && run.slack_reply === 'sent'), 'first Slack reply')
 await call(base + '/slack', { ...chatBinding, users: [slackMember, 'U2222222222'] })
+const reactEvent = (id, type, reaction, ts, event_ts) => ({
+  type: 'event_callback', event_id: id, team_id: 'T0123456789',
+  event: { type, user: slackMember, reaction, item: { type: 'message', channel: chatBinding.channel, ts }, event_ts },
+})
+for (const event of [
+  reactEvent('Ev000000015', 'reaction_added', 'thumbsup', '1795951000.000001', '1795951000.000010'),
+  reactEvent('Ev000000016', 'reaction_removed', 'heart', firstThread, '1795951000.000012'),
+  reactEvent('Ev000000017', 'reaction_added', 'heart', firstThread, '1795951000.000011'),
+  reactEvent('Ev000000018', 'reaction_added', 'eyes', '1795951000.000003', '1795951000.000011'),
+]) assert.equal((await slackCallback(event)).status, 200)
 for (const event of [followSlack, separateSlack]) assert.equal((await slackCallback(event)).status, 200)
 const slackRuns = await until(async () => {
   const runs = (await call(base + '/runs')).filter(run => run.slack_user)
@@ -559,6 +569,14 @@ assert.deepEqual(slackRuns.map(run => [run.slack_user, run.status, run.output]),
   [slackMember, 'completed', 'Slack continued reply'],
   [slackMember, 'completed', 'Slack isolated reply'],
 ])
+const reactPrompt = 'Slack react fixture'
+assert.equal((await slackCallback(slackEvent('Ev000000019', reactPrompt, '1795950000.000006'))).status, 200)
+const reacted = await until(async () => (await call(base + '/runs')).find(run =>
+  run.prompt === reactPrompt && run.slack_reply === 'sent'), 'agent reaction and reply')
+assert.deepEqual(reacted.activity, ['slack_react','slack_react'])
+assert.ok((await call('/api/vault')).audit.some(entry => entry.detail === 'reaction C0123456789' && entry.action === 'used'))
+assert.equal(reacted.output, 'Slack confirmed the reaction.')
+
 const stopThread = '1795950000.000005'
 const livePrompt = 'Slack stop fixture'
 assert.equal((await slackCallback(slackEvent('Ev000000008', livePrompt, stopThread))).status, 200)

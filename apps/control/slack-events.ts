@@ -4,13 +4,12 @@ import { z } from 'zod'
 import { db } from './db.ts'
 import { slackWorkspaceSigningKey, withSlackTeam } from './slack-workspaces.ts'
 import { RuntimeError } from './runtime.ts'
-import { setSlackSession, slackChannel, slackTeam } from './slack.ts'
-import { grantedSlack, slackConnections } from './vault.ts'
+import { addSlackReaction, setSlackSession, slackChannel, slackEmoji, SlackRateLimit, SlackRejected, slackTeam, slackTimestamp } from './slack.ts'
+import { auditSlack, grantedSlack, slackConnections } from './vault.ts'
 
 const signingSecret = process.env.OPENBORG_SLACK_SIGNING_SECRET?.trim()
 const legacySlackEventsEnabled = !!signingSecret && signingSecret.length >= 24
 const slackUser = z.string().trim().regex(/^[UW][A-Z0-9]{8,24}$/)
-const slackTime = z.string().regex(/^\d{10,16}\.\d{6}$/)
 const bindingInput = z.union([
   z.object({ disconnect: z.literal(true) }),
   z.object({ credential: z.uuid(), channel: slackChannel,
@@ -21,14 +20,19 @@ const envelope = z.object({
   event_id: z.string().regex(/^Ev[A-Z0-9]{8,50}$/), event: z.unknown(),
 })
 const mention = z.object({
-  type: z.literal('app_mention'), channel: slackChannel, user: slackUser, ts: slackTime, thread_ts: slackTime.optional(),
+  type: z.literal('app_mention'), channel: slackChannel, user: slackUser, ts: slackTimestamp, thread_ts: slackTimestamp.optional(),
   text: z.string().max(8000), bot_id: z.undefined().optional(), bot_profile: z.undefined().optional(),
   subtype: z.undefined().optional(),
 })
 
 const stop = z.object({
   type: z.literal('agent_session_stopped'), channel: slackChannel, user: slackUser,
-  thread_ts: slackTime, event_ts: slackTime,
+  thread_ts: slackTimestamp, event_ts: slackTimestamp,
+})
+
+const reaction = z.object({
+  type: z.enum(['reaction_added','reaction_removed']), user: slackUser, reaction: slackEmoji,
+  event_ts: slackTimestamp, item: z.object({ type: z.literal('message'), channel: slackChannel, ts: slackTimestamp }),
 })
 
 export function verifySlackRequest(secret: string, raw: Buffer, timestamp: unknown, signature: unknown, now = Date.now()) {
@@ -113,6 +117,22 @@ export function slackRoutes(app: FastifyInstance) {
       const { team_id: team, event_id: id, event: payload } = event.data
       if (workspace && workspace.team_id !== team) return { ok: true }
       const installation = workspaceId ?? null
+      const reacted = reaction.safeParse(payload)
+      if (reacted.success) {
+        const { type, user, reaction: emoji, event_ts: occurred, item } = reacted.data
+        await db.query(`
+          INSERT INTO slack_reactions (event_id,target_ts,user_id,emoji,occurred,active)
+          SELECT e.event_id,$3,$4,$5,$6,$7 FROM slack_events e JOIN slack_bindings b ON b.id=e.binding_id
+          JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
+          JOIN vault_grants g ON g.credential_id=c.id AND g.agent_id=b.agent_id
+          WHERE b.team_id=$1 AND b.channel=$2 AND $4=ANY(b.allowed_users) AND $3 IN (e.message_ts,e.reply_ts)
+            AND CASE WHEN $8::uuid IS NULL THEN NOT EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.team_id=b.team_id)
+              ELSE EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.id=$8 AND w.team_id=b.team_id AND w.credential_id=b.credential_id) END
+          ON CONFLICT (event_id,target_ts,user_id,emoji) DO UPDATE SET occurred=EXCLUDED.occurred,active=EXCLUDED.active
+            WHERE slack_reactions.occurred < EXCLUDED.occurred
+        `, [team, item.channel, item.ts, user, emoji, occurred, type === 'reaction_added', installation])
+        return { ok: true }
+      }
       const stopped = stop.safeParse(payload)
       if (stopped.success) {
         const { channel, user, thread_ts: thread, event_ts: occurred } = stopped.data
@@ -135,8 +155,8 @@ export function slackRoutes(app: FastifyInstance) {
       const prompt = text.replace(/^<@[A-Z0-9]+>\s*/, '').trim()
       if (!prompt) return { ok: true }
       await db.query(`
-        INSERT INTO slack_events (event_id,binding_id,thread_ts,prompt,user_id)
-        SELECT $1,b.id,$2,$3,$6 FROM slack_bindings b JOIN agents a ON a.id=b.agent_id
+        INSERT INTO slack_events (event_id,binding_id,thread_ts,prompt,user_id,message_ts)
+        SELECT $1,b.id,$2,$3,$6,$8 FROM slack_bindings b JOIN agents a ON a.id=b.agent_id
         JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
         JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
         WHERE b.team_id=$4 AND b.channel=$5 AND $6=ANY(b.allowed_users) AND a.halt_state='enabled'
@@ -144,7 +164,7 @@ export function slackRoutes(app: FastifyInstance) {
             ELSE EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.id=$7 AND w.team_id=b.team_id AND w.credential_id=b.credential_id) END
           AND (SELECT count(*) FROM slack_events e WHERE e.binding_id=b.id AND e.run_id IS NULL AND e.user_id=ANY(b.allowed_users)) < 30
         ON CONFLICT (event_id) DO NOTHING
-      `, [id, thread ?? ts, prompt, team, channel, user, installation])
+      `, [id, thread ?? ts, prompt, team, channel, user, installation, ts])
       return { ok: true }
     })
   })
@@ -198,4 +218,45 @@ export async function updateSlackRunSession(run: string, status: 'processing' | 
   } catch {
     // Conventional Slack bots can still receive tasks and replies without Agent View.
   }
+}
+
+export async function reactToSlackTask(run: string, input: unknown, signal: AbortSignal) {
+  const parsed = z.object({ emoji: slackEmoji }).safeParse(input)
+  if (!parsed.success) return { text: 'Use an emoji name such as thumbsup.' }
+  const { rows: [target] } = await db.query<{ credential_id: string; channel: string; agent_id: string; message_ts: string }>(`
+    UPDATE slack_events e SET reacted_with=$2
+    FROM slack_bindings b, runs r
+    WHERE e.binding_id=b.id AND e.run_id=r.id AND r.id=$1 AND r.agent_id=b.agent_id
+      AND r.status='running' AND NOT r.cancel_requested AND e.reacted_with IS NULL AND e.message_ts IS NOT NULL
+      AND e.user_id=ANY(b.allowed_users)
+    RETURNING b.credential_id,b.channel,b.agent_id,e.message_ts
+  `, [run, parsed.data.emoji])
+  if (!target) return { text: 'A Slack task can react once to its triggering message.' }
+  const release = () => db.query('UPDATE slack_events SET reacted_with=NULL WHERE run_id=$1 AND reacted_with=$2', [run, parsed.data.emoji])
+  const connection = await grantedSlack(target.credential_id, target.agent_id, target.channel, 'reaction')
+  if (!connection) {
+    await release()
+    return { text: 'Slack access is no longer available.' }
+  }
+  let result = 'used'
+  try {
+    await addSlackReaction(connection, target.channel, target.message_ts, parsed.data.emoji, AbortSignal.any([signal, AbortSignal.timeout(8000)]))
+  } catch (failure) {
+    result = failure instanceof SlackRejected || failure instanceof SlackRateLimit ? 'failed' : 'uncertain'
+    if (result === 'failed') await release()
+  }
+  await auditSlack(result, target.credential_id, target.agent_id, target.channel, 'reaction')
+  if (result === 'used') return { text: 'Slack confirmed the reaction.' }
+  if (result === 'failed') return { text: 'Slack rejected the reaction. Check the scope or rate limit before trying again.' }
+  return { text: 'Slack did not confirm the reaction. Check the message in Slack before trying again.' }
+}
+
+export async function slackThreadReactions(binding: string, thread: string) {
+  const { rows } = await db.query<{ emoji: string }>(`
+    SELECT r.emoji FROM slack_reactions r JOIN slack_events e USING (event_id)
+      JOIN slack_bindings b ON b.id=e.binding_id
+    WHERE e.binding_id=$1 AND e.thread_ts=$2 AND r.active AND r.user_id=ANY(b.allowed_users)
+    ORDER BY r.occurred DESC LIMIT 12
+  `, [binding, thread])
+  return rows.map(({ emoji }) => ':' + emoji + ':').join(' ')
 }

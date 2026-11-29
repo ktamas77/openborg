@@ -96,6 +96,8 @@ Existing installations can keep their environment-based event URL until they reg
 
 For Slack's native **Working…** and **Stop** controls, enable Agent View for the Slack app, subscribe to the `agent_session_stopped` bot event, and reinstall the app. Approved Slack members can stop the current task in that thread. The agent posts a cancellation reply when the task has stopped. [Slack agent sessions](https://docs.slack.dev/ai/agent-sessions/)
 
+To exchange emoji reactions, grant the bot `reactions:read` and `reactions:write`, subscribe to `reaction_added` and `reaction_removed`, and reinstall the app. The agent sees recent reactions on known messages in that thread on its next turn. Ask it to react to your current message. [Slack reaction events](https://docs.slack.dev/reference/events/reaction_added/)
+
 The agent's replies are visible to everyone in the selected channel. Choose a channel and agent permissions appropriate for that audience. The owner can disconnect the channel in the workspace. [Slack Events API](https://docs.slack.dev/apis/events-api/) · [App mentions](https://docs.slack.dev/reference/events/app_mention/) · [Slack request verification](https://docs.slack.dev/authentication/verifying-requests-from-slack/)
 
 ## Google connectors
