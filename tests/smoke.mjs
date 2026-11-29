@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash, createHmac, generateKeyPairSync } from 'node:crypto'
+import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
 import { verifyConnectedWorkflow } from './connected-release.mjs'
@@ -71,12 +72,25 @@ await call(base + '/computer', { action: 'start' })
 await until(async () => (await call(base + '/computer')).status === 'running', 'computer readiness', 75000)
 console.log('Computer booted')
 const sockets = '/ws/agents/' + agent.id
-await websocket(sockets + '/watch', 'RFB 003.')
-const owner = await call(base + '/takeover', {})
+const watcher = new WebSocket(origin.replace(/^http/, 'ws') + sockets + '/watch', { headers: { origin, cookie } })
+let owner
+try {
+  const [banner] = await once(watcher, 'message', { signal: AbortSignal.timeout(10000) })
+  assert.match(banner.toString(), /^RFB 003\./)
+  const [lease] = await Promise.all([
+    call(base + '/takeover', {}),
+    once(watcher, 'close', { signal: AbortSignal.timeout(10000) }),
+  ])
+  owner = lease
+} finally {
+  watcher.terminate()
+}
 await assert.rejects(websocket(sockets + '/watch', 'RFB 003.'), /403/)
 await websocket(sockets + '/control?lease=' + owner.key, 'RFB 003.')
 await websocket(sockets + '/terminal?lease=' + owner.key, 'terminal-ok', "printf 'terminal-%s\n' ok\r")
 await call(base + '/release', { key: owner.key }, { status: 204 })
+await assert.rejects(websocket(sockets + '/control?lease=' + owner.key, 'RFB 003.'), /403/)
+await websocket(sockets + '/watch', 'RFB 003.')
 async function runPrompt(agentPath, prompt) {
   const run = await call(agentPath + '/runs', { prompt }, { status: 201 })
   const result = await until(async () => {
