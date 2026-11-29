@@ -14,7 +14,7 @@ Launch the app, enter your server's HTTPS address or the local Docker URL (`http
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
-CI installs the Linux `.deb` and tests desktop viewing, takeover, reconnect, and sign-in with a virtual passkey authenticator against a Linux worker. The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
+CI installs the Linux `.deb` and tests desktop viewing, takeover, reconnect, and sign-in with a virtual passkey authenticator against a Linux worker. On Apple Silicon and Intel, the package workflow copies the app from the generated DMG, confirms its architecture, and signs in to a local test workspace. The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
 
 ## Signed desktop releases
 
@@ -22,7 +22,7 @@ The **Desktop packages** workflow can build and verify signed installers from `m
 
 - macOS signing needs `MAC_CSC_LINK` (the base64 Developer ID Application certificate with its private key) and `MAC_CSC_KEY_PASSWORD`. For notarization, set either `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_SPECIFIC_PASSWORD`, or `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` for an App Store Connect team API key. The account holder must keep the required Apple agreements current. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/) · [Electron signing](https://www.electron.build/v26/docs/mac/)
 - Windows uses Azure Artifact Signing. Set `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET` as secrets. Set `OPENBORG_WIN_PUBLISHER`, `OPENBORG_WIN_ENDPOINT`, `OPENBORG_WIN_SIGNING_ACCOUNT`, and `OPENBORG_WIN_CERTIFICATE_PROFILE` as repository variables. Give the service principal permission on the relevant signing profile. [Electron Azure signing options](https://www.electron.build/v26/docs/features/code-signing/code-signing-win/)
-- Linux uses the base64 OpenPGP private key in `OPENBORG_LINUX_SIGNING_KEY`, its passphrase in `OPENBORG_LINUX_SIGNING_PASSPHRASE`, and the expected fingerprint in the `OPENBORG_LINUX_FINGERPRINT` variable. The release carries the detached `.deb.asc` and public key. Verify the fingerprint against the maintainer’s trusted copy before verifying the signature.
+- Linux uses the base64 OpenPGP private key in `OPENBORG_LINUX_SIGNING_KEY`, its passphrase in `OPENBORG_LINUX_SIGNING_PASSPHRASE`, and the expected fingerprint in the `OPENBORG_LINUX_FINGERPRINT` variable. Package CI rehearses detached signing against a disposable key on the generated `.deb` and rejects a modified copy. The release carries the detached `.deb.asc` and public key. Verify the fingerprint against the maintainer’s trusted copy before verifying the signature.
 
 ## OpenRouter
 
