@@ -89,3 +89,31 @@ test('Slack notification scopes the channel, waits on 429, and sends plain statu
     failure => failure instanceof SlackRateLimit && failure.seconds === 15)
   assert.equal(called, true)
 })
+
+test('Slack connection testing resolves the current Doppler token without reading or writing a channel', async () => {
+  const { slackConnection, testSlackConnection } = await import('../apps/control/slack.ts')
+  const connection = slackConnection.parse({
+    channels: ['C0123456789'],
+    doppler: { token: 'dp.st.readonlyexample', project: 'openborg', config: 'pilot', secret: 'SLACK_TOKEN' },
+  })
+  const signal = AbortSignal.timeout(1000)
+  let token = 'xoxb-pilot-old-example'
+  const requests: string[] = []
+  const send: typeof fetch = async (url, init) => {
+    const destination = new URL(String(url))
+    if (destination.hostname === 'api.doppler.com') {
+      assert.equal(destination.searchParams.get('name'), 'SLACK_TOKEN')
+      return Response.json({ name: 'SLACK_TOKEN', value: { computed: token } })
+    }
+    assert.equal(destination.href, 'https://slack.com/api/auth.test')
+    assert.equal(init?.method, 'POST')
+    assert.equal(init?.body, '{}')
+    assert.equal(init?.redirect, 'error')
+    requests.push(new Headers(init?.headers).get('authorization') ?? '')
+    return Response.json({ ok: token.includes('-old-'), team_id: 'T0123456789' })
+  }
+  assert.equal(await testSlackConnection(connection, signal, send), undefined)
+  token = 'xoxb-pilot-new-example'
+  await assert.rejects(testSlackConnection(connection, signal, send), /rejected/)
+  assert.deepEqual(requests, ['Bearer xoxb-pilot-old-example', 'Bearer xoxb-pilot-new-example'])
+})

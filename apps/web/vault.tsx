@@ -225,11 +225,11 @@ export function Vault({ agents, close, request, googleResult }: {
           {item.metadata.channels?.length ? <p>{item.metadata.channels.join(', ')}</p> : null}
           {item.metadata.resources?.length ? <p>{item.metadata.resources.join(', ')}</p> : null}
           {item.metadata.tool && <p>{item.metadata.tool}</p>}
-          {(item.kind === 'github_app' || isServiceKind(item.kind)) && !item.revoked_at && <div><button disabled={busy} onClick={() => {
+          {(item.kind === 'github_app' || item.kind === 'slack_bot' || isServiceKind(item.kind)) && !item.revoked_at && <div><button disabled={busy} onClick={() => {
             setVerified('')
             void update(async () => {
               await request('/vault/' + item.id + '/test', {})
-              setVerified(item.name + ' connected.')
+              setVerified(item.name + (item.kind === 'slack_bot' ? ' authenticated.' : ' connected.'))
             })
           }}>Test connection</button></div>}
           {!item.revoked_at && <details>

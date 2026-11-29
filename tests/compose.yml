@@ -34,6 +34,7 @@ services:
         condition: service_started
   api:
     environment:
+      SLACK_BASE_URL: http://claude-fixture:8080/slack/
       OPENBORG_GOOGLE_CLIENT_ID: fixture-oauth-client.apps.googleusercontent.com
       OPENBORG_GOOGLE_CLIENT_SECRET: fixture-google-oauth-secret
       GOOGLE_OAUTH_TOKEN_URL: http://claude-fixture:8080/google/token

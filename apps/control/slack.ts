@@ -50,6 +50,10 @@ export async function slackHistory(connection: SlackConnection, channel: string,
     .parse(response.messages).map(item => ({ ...item, text: item.text.slice(0, 1000) })))
 }
 
+export async function testSlackConnection(connection: SlackConnection, signal: AbortSignal, send = fetch) {
+  await slackApi(connection, connection.channels[0], 'auth.test', signal, {}, send)
+}
+
 export async function slackNotify(connection: SlackConnection, channel: string, text: string, signal: AbortSignal, send = fetch) {
   if (!connection.notifications) throw new SlackRejected('Notifications are disabled for this credential')
   await postSlackMessage(connection, channel, text, signal, send)

@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { db } from './db.ts'
 import { RuntimeError } from './runtime.ts'
 import { credentialKinds, seal, unseal, vaultKey, type CredentialKind } from './vault-crypto.ts'
-import { slackConnection, slackHistory, slackRequest, type SlackConnection } from './slack.ts'
+import { slackConnection, slackHistory, slackRequest, testSlackConnection, type SlackConnection } from './slack.ts'
 import { githubConnection, githubRead, githubRequest, resolvedGitHubApp, validateGitHubKey } from './github.ts'
 import { cloudConnection, cloudRead, validCloudResource } from './cloud.ts'
 import { isCloudKind } from './cloud-kinds.ts'
@@ -157,13 +157,16 @@ export function vault(app: FastifyInstance, googleOAuth: boolean) {
     const encryption = requireKey()
     const id = idSchema.parse(request.params.id)
     const { rows: [item] } = await db.query<{ kind: CredentialKind; sealed: Buffer }>(
-      'SELECT kind, sealed FROM vault_credentials WHERE id = $1 AND kind = ANY($2) AND revoked_at IS NULL', [id, ['github_app', ...serviceKinds]],
+      'SELECT kind, sealed FROM vault_credentials WHERE id = $1 AND kind = ANY($2) AND revoked_at IS NULL',
+      [id, ['github_app', 'slack_bot', ...serviceKinds]],
     )
     if (!item) throw new RuntimeError(404, 'Connection unavailable')
     const signal = AbortSignal.timeout(15000)
     try {
       const secret = JSON.parse(unseal(encryption, id, item.kind, item.sealed))
-      if (isCloudKind(item.kind)) {
+      if (item.kind === 'slack_bot') {
+        await testSlackConnection(slackConnection.parse(secret), signal)
+      } else if (isCloudKind(item.kind)) {
         const connection = cloudConnection.parse(secret)
         await cloudRead(item.kind, connection, connection.resources[0], services[item.kind].operations[0], signal)
       } else if (isGoogleKind(item.kind)) {

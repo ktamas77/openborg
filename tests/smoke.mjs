@@ -308,6 +308,7 @@ const sendCredential = await call('/api/vault', {
   name: 'Approval smoke', kind: 'slack_bot',
   slack: { token: 'xoxb-approved-message-fixture', channels: ['C0123456789'], messages: true },
 }, { status: 201 })
+assert.deepEqual(await call('/api/vault/' + sendCredential.id + '/test', {}), { ready: true })
 const sendGrant = '/api/vault/' + sendCredential.id + '/grants'
 const sendPrompt = 'Propose a Slack message using ' + sendCredential.id + '.'
 assert.equal((await runPrompt(base, sendPrompt)).output, 'Slack send is unavailable.')
