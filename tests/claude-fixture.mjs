@@ -11,6 +11,8 @@ let lostSlackRequests = 0
 const slackSessions = new Map()
 let reactionAttempts = 0
 createServer(async (request, response) => {
+  const browserWorkspace = /^Bearer xoxb-browser-workspace-([0-9]{13})$/.exec(request.headers.authorization ?? '')
+  const primarySlack = request.headers.authorization === 'Bearer xoxb-approved-message-fixture' || browserWorkspace !== null
   if (request.method === 'GET' && request.url.startsWith('/v1/models')) {
     let catalog
     if (request.headers['x-api-key']) {
@@ -74,7 +76,7 @@ createServer(async (request, response) => {
   }
   const gemini = request.url.startsWith('/v1/models/gemini-3.8-flash:streamGenerateContent?')
   if (request.url === '/slack/auth.test' && request.method === 'POST') {
-    const team = {
+    const team = browserWorkspace ? 'T' + browserWorkspace[1] : {
       'Bearer xoxb-approved-message-fixture': 'T0123456789',
       'Bearer xoxb-second-workspace-fixture': 'T2222222222',
     }[request.headers.authorization]
@@ -88,7 +90,7 @@ createServer(async (request, response) => {
   const payload = JSON.parse(Buffer.concat(chunks).toString())
   if (request.url === '/slack/agents.sessions.setStatus') {
     const { channel_id, thread_ts, status, title, initiator_user_id } = payload
-    if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' || channel_id !== 'C0123456789' ||
+    if (!primarySlack || channel_id !== 'C0123456789' ||
         typeof thread_ts !== 'string' || !['processing', 'active'].includes(status) ||
         (status === 'processing' && (initiator_user_id !== 'U0123456789' || !title))) return response.writeHead(400).end()
     const previous = slackSessions.get(thread_ts)
@@ -96,14 +98,14 @@ createServer(async (request, response) => {
     return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
   }
   if (request.url === '/slack/reactions.add') {
-    if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' || payload.channel !== 'C0123456789' ||
+    if (!primarySlack || payload.channel !== 'C0123456789' ||
         payload.timestamp !== '1795950000.000006' || payload.name !== 'tada') return response.writeHead(400).end()
     if (reactionAttempts++ === 0) return response.writeHead(429, { 'retry-after': '1' }).end()
     return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
   }
   if (request.url === '/slack/chat.postMessage') {
     const { channel, text, mrkdwn, link_names, unfurl_links, unfurl_media } = payload
-    if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' ||
+    if (!primarySlack ||
         channel !== 'C0123456789' ||
         [mrkdwn, link_names, unfurl_links, unfurl_media].some(value => value !== false)) {
       return response.writeHead(400).end()
