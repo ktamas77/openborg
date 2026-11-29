@@ -33,7 +33,8 @@ export function billing(app: FastifyInstance) {
         GROUP BY GROUPING SETS ((a.id, a.name), ()) ORDER BY a.name NULLS FIRST
       `, params),
       db.query(`
-        SELECT r.id, a.name, c.provider, c.model, max(c.created_at) AS "lastCallAt", ${sums} ${scope}
+        SELECT r.id, a.name, c.provider, c.model, min(c.created_at) AS "firstCallAt",
+          max(c.created_at) AS "lastCallAt", ${sums} ${scope}
         GROUP BY r.id, a.name, c.provider, c.model ORDER BY max(c.created_at) DESC LIMIT 50
       `, params),
     ])

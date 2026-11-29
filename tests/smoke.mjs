@@ -150,6 +150,10 @@ assert.deepEqual(openai.activity, ['screenshot', 'shell'])
 const ledger = await call('/api/billing?days=7&provider=openai&model=gpt-6.2-sol')
 assert.equal(ledger.agents[0].id, second.id)
 assert.equal(ledger.runs[0].id, openai.id)
+const firstOpenAICall = Date.parse(ledger.runs[0].firstCallAt)
+const lastOpenAICall = Date.parse(ledger.runs[0].lastCallAt)
+assert.ok(firstOpenAICall < lastOpenAICall && lastOpenAICall <= Date.parse(openai.finished_at),
+  'Billing and run history record the execution interval')
 for (const summary of [ledger.total, ledger.agents[0], ledger.runs[0]]) {
   assert.equal(summary.calls, 3)
   assert.equal(summary.inputTokens, 420)
