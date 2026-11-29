@@ -21,6 +21,7 @@ import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload 
 import { readCatalog, requestCatalogRefresh } from './catalog-store.ts'
 import { desktopDownloads } from './desktop-downloads.ts'
 import { slackRoutes } from './slack-events.ts'
+import { slackWorkspaceRoutes } from './slack-workspaces.ts'
 
 const app = Fastify({ bodyLimit: 32 * 1024 })
 const publicOrigin = new URL(process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080').origin
@@ -124,7 +125,7 @@ app.addHook('onRequest', async (request, reply) => {
   const path = request.url.split('?')[0]
   if (!path.startsWith('/api/')) return
   reply.header('Cache-Control', 'no-store')
-  if (request.method === 'POST' && (path === '/api/slack/events' || /^\/api\/hooks\/[0-9a-f-]+$/.test(path))) return
+  if (request.method === 'POST' && (/^\/api\/slack\/events(?:\/[0-9a-f-]{36})?$/.test(path) || /^\/api\/hooks\/[0-9a-f-]+$/.test(path))) return
   if (request.method !== 'GET' && request.headers.origin !== publicOrigin) {
     return reply.code(403).send({ error: 'Request origin rejected' })
   }
@@ -155,6 +156,7 @@ billing(app)
 backupRoutes(app)
 vault(app, googleAuthorization(app, publicOrigin, hashSession))
 automations(app)
+slackWorkspaceRoutes(app)
 slackRoutes(app)
 app.post('/api/logout', async (request, reply) => {
   const hash = hashSession(request.headers.cookie)

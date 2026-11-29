@@ -9,6 +9,7 @@ function call(id, name, input) {
 let openaiCatalogReads = 0
 let lostSlackRequests = 0
 const slackSessions = new Map()
+let reactionAttempts = 0
 createServer(async (request, response) => {
   if (request.method === 'GET' && request.url.startsWith('/v1/models')) {
     let catalog
@@ -73,12 +74,15 @@ createServer(async (request, response) => {
   }
   const gemini = request.url.startsWith('/v1/models/gemini-3.8-flash:streamGenerateContent?')
   if (request.url === '/slack/auth.test' && request.method === 'POST') {
-    const ok = request.headers.authorization === 'Bearer xoxb-approved-message-fixture'
-    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(ok
-      ? { ok, team_id: 'T0123456789' }
-      : { ok, error: 'invalid_auth' }))
+    const team = {
+      'Bearer xoxb-approved-message-fixture': 'T0123456789',
+      'Bearer xoxb-second-workspace-fixture': 'T2222222222',
+    }[request.headers.authorization]
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(team
+      ? { ok: true, team_id: team }
+      : { ok: false, error: 'invalid_auth' }))
   }
-  if (!gemini && !['/v1/messages', '/v1/responses', '/slack/chat.postMessage', '/slack/agents.sessions.setStatus'].includes(request.url)) return response.writeHead(404).end()
+  if (!gemini && !['/v1/messages', '/v1/responses', '/slack/chat.postMessage', '/slack/agents.sessions.setStatus', '/slack/reactions.add'].includes(request.url)) return response.writeHead(404).end()
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const payload = JSON.parse(Buffer.concat(chunks).toString())
@@ -89,6 +93,12 @@ createServer(async (request, response) => {
         (status === 'processing' && (initiator_user_id !== 'U0123456789' || !title))) return response.writeHead(400).end()
     const previous = slackSessions.get(thread_ts)
     slackSessions.set(thread_ts, { status, processed: status === 'processing' || previous?.processed === true })
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+  }
+  if (request.url === '/slack/reactions.add') {
+    if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' || payload.channel !== 'C0123456789' ||
+        payload.timestamp !== '1795950000.000006' || payload.name !== 'tada') return response.writeHead(400).end()
+    if (reactionAttempts++ === 0) return response.writeHead(429, { 'retry-after': '1' }).end()
     return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
   }
   if (request.url === '/slack/chat.postMessage') {
@@ -104,11 +114,16 @@ createServer(async (request, response) => {
       if (!state?.processed || state.status !== 'active') return response.writeHead(400).end()
       return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
     }
+    if (payload.thread_ts === '1795950000.000006' && text === 'Slack confirmed the reaction.') {
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, ts: '1795951000.000006' }))
+    }
     if (payload.thread_ts) {
       const expectedThread = text === 'Slack isolated reply' ? '1795950000.000003' : '1795950000.000001'
       if (!['Slack first reply', 'Slack continued reply', 'Slack isolated reply'].includes(text) ||
           payload.thread_ts !== expectedThread) return response.writeHead(400).end()
-      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        ok: true, ts: text === 'Slack first reply' ? '1795951000.000001' : '1795951000.000002',
+      }))
     }
     if (!['OpenBorg approved message', 'OpenBorg lost Slack receipt', 'OpenBorg unconfirmed message', 'The scheduled sheet total is now 5.'].includes(text)) {
       return response.writeHead(400).end()
@@ -139,19 +154,27 @@ createServer(async (request, response) => {
   const sheetOnly = /^Propose a Sheet update using ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
-  const slackPrompt = messages[promptIndex]?.content
-  const rename = /^Propose agent name (.+)\.$/.exec(messages[promptIndex]?.content)
+  const [slackPrompt, reactions] = (messages[promptIndex]?.content ?? '').split('\n\nRecent emoji reactions from the Slack thread: ')
+  const rename = /^Propose agent name (.+)\.$/.exec(slackPrompt)
   if (rename) {
     if (!tools.some(tool => tool.name === 'propose_agent_name')) return response.writeHead(422).end()
     block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
       : call('toolu_agent_rename', 'propose_agent_name', { name: rename[1] })
+  } else if (slackPrompt === 'Slack react fixture') {
+    if (!tools.some(tool => tool.name === 'slack_react')) return response.writeHead(422).end()
+    const previous = priorAssistantTurns ? last[0].content[0].text : ''
+    if (priorAssistantTurns === 1 && !previous.startsWith('Slack rejected the reaction.')) return response.writeHead(422).end()
+    if (priorAssistantTurns === 2 && previous !== 'Slack confirmed the reaction.') return response.writeHead(422).end()
+    block = priorAssistantTurns === 2 ? { type: 'text', text: previous }
+      : call('toolu_react_' + priorAssistantTurns, 'slack_react', { emoji: 'tada' })
   } else if (['Slack recovery fixture', 'Slack stop fixture'].includes(slackPrompt)) {
     if (priorAssistantTurns) return
     block = call('toolu_slack_recovery', 'shell', { command: 'true' })
   } else if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {
     const earlier = messages.slice(0, promptIndex).map(item => item.content)
     const hasThread = earlier.includes('Slack first fixture') && earlier.includes('Slack first reply')
-    if (hasThread !== (slackPrompt === 'Slack continued fixture') ||
+    if ((slackPrompt === 'Slack continued fixture' ? reactions !== ':thumbsup:' : !!reactions) ||
+        hasThread !== (slackPrompt === 'Slack continued fixture') ||
         earlier.some(item => typeof item === 'string' && !item.startsWith('Slack '))) return response.writeHead(422).end()
     block = { type: 'text', text: slackPrompt.replace('fixture', 'reply') }
   } else if (workflow || sheetOnly) {
