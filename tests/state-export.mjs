@@ -58,6 +58,18 @@ try {
   await writeFile(workspace, exported.get('openborg-workspace-' + agent.id + '.tar.gz'), { mode: 0o600 })
   assert.equal(execFileSync('tar', ['-xOzf', workspace, './report.txt'], { encoding: 'utf8' }), 'workspace export fixture\n')
 
+  const login = await owner.response('/api/login', { password: process.env.OPENBORG_PASSWORD })
+  const cookie = login.headers.get('set-cookie').split(';')[0]
+  const cancelled = await fetch(origin + settings, { headers: { cookie } })
+  assert.equal(cancelled.status, 200)
+  await cancelled.body.cancel()
+  await waitFor(async () => {
+    const next = await fetch(origin + settings, { headers: { cookie } })
+    if (next.status === 409) { await next.body.cancel(); return false }
+    assert.equal(next.status, 200)
+    await next.arrayBuffer()
+    return true
+  }, 'another export after cancelling a download')
   const global = await download(settings, 'settings.tar.gz')
   assert.equal(global.manifest.length, 1)
   const dump = global.get('database.dump')
