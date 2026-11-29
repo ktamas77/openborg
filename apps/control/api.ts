@@ -7,6 +7,7 @@ import staticFiles from '@fastify/static'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
 import { db, migrate } from './db.ts'
+import { backupRoutes } from './backup.ts'
 import { passkeys } from './passkeys.ts'
 import { billing } from './billing.ts'
 import { approvalKind, approvalTables } from './write-approvals.ts'
@@ -151,6 +152,7 @@ async function issueSession(reply: FastifyReply) {
 }
 passkeys(app, publicOrigin, hashSession, issueSession)
 billing(app)
+backupRoutes(app)
 vault(app, googleAuthorization(app, publicOrigin, hashSession))
 automations(app)
 slackWorkspaceRoutes(app)
