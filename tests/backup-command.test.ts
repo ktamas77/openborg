@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { test, type TestContext } from 'node:test'
 
 const id = '12345678-1234-1234-1234-123456789abc'
@@ -16,6 +17,15 @@ function fixture(t: TestContext) {
   writeFileSync(join(directory, 'docker'), `#!/usr/bin/env bash
 set -eu
 case "$1 $2" in
+  'create --name')
+    [[ "$3" == 'openborg-maintenance-lock' ]]
+    mkdir "$TEST_DOCKER_DIR/maintenance"
+    printf 'fixture-lock\\n'
+    ;;
+  'rm -v')
+    [[ "$3" == '--' && "$4" == 'fixture-lock' ]]
+    rmdir "$TEST_DOCKER_DIR/maintenance"
+    ;;
   'compose ps') printf 'db\\n' ;;
   'compose images') printf 'pg-fixture\\n' ;;
   'ps --filter') [[ "$TEST_DOCKER_ERROR" != 'guests' ]] ;;
@@ -23,6 +33,10 @@ case "$1 $2" in
   'volume inspect') test -e "$TEST_DOCKER_DIR/$3" ;;
   'volume create')
     [[ "$TEST_DOCKER_ERROR" != 'create' || "$3" != '${workspace}' ]]
+    if [[ "$TEST_DOCKER_ERROR" == 'block-create' && "$3" == '${home}' ]]; then
+      touch "$TEST_DOCKER_DIR/restore-entered"
+      until [[ -e "$TEST_DOCKER_DIR/continue" ]]; do sleep 0.02; done
+    fi
     touch "$TEST_DOCKER_DIR/$3"
     ;;
   'volume rm')
@@ -42,13 +56,25 @@ case "$1 $2" in
 esac
 `, { mode: 0o700 })
   const snapshot = join(directory, 'snapshot')
+  const args = (command: string) => ['bin/openborg', command, snapshot]
+  const env = (error = '') => ({
+    ...process.env, PATH: directory + ':' + (process.env.PATH ?? '/usr/bin:/bin'),
+    TEST_DOCKER_DIR: directory, TEST_DOCKER_ERROR: error,
+  })
   function run(command: string, error = '') {
-    return spawnSync('bash', ['bin/openborg', command, snapshot], {
-      env: { ...process.env, PATH: directory + ':' + (process.env.PATH ?? '/usr/bin:/bin'),
-        TEST_DOCKER_DIR: directory, TEST_DOCKER_ERROR: error }, encoding: 'utf8',
-    })
+    return spawnSync('bash', args(command), { env: env(error), encoding: 'utf8' })
   }
-  return { directory, snapshot, run }
+  return { directory, snapshot, run, args, env }
+}
+
+function makeSnapshot(snapshot: string) {
+  mkdirSync(snapshot)
+  const files = ['database.dump', home + '.tar.gz', workspace + '.tar.gz']
+  const manifest = files.map(file => {
+    writeFileSync(join(snapshot, file), file)
+    return createHash('sha256').update(file).digest('hex') + '  ' + file
+  })
+  writeFileSync(join(snapshot, 'SHA256SUMS'), manifest.join('\n') + '\n')
 }
 
 test('backup fails if Docker cannot confirm agent state or enumerate volumes', t => {
@@ -62,13 +88,7 @@ test('backup fails if Docker cannot confirm agent state or enumerate volumes', t
 
 test('restore rolls back earlier volumes when a later volume fails to create', t => {
   const { directory, snapshot, run } = fixture(t)
-  mkdirSync(snapshot)
-  const files = ['database.dump', home + '.tar.gz', workspace + '.tar.gz']
-  const manifest = files.map(file => {
-    writeFileSync(join(snapshot, file), file)
-    return createHash('sha256').update(file).digest('hex') + '  ' + file
-  })
-  writeFileSync(join(snapshot, 'SHA256SUMS'), manifest.join('\n') + '\n')
+  makeSnapshot(snapshot)
   const failure = run('restore', 'create')
   assert.equal(failure.status, 1, failure.stdout)
   assert.equal(existsSync(join(directory, home)), false)
@@ -76,4 +96,30 @@ test('restore rolls back earlier volumes when a later volume fails to create', t
   assert.equal(retry.status, 0, retry.stderr)
   assert.ok(existsSync(join(directory, home)))
   assert.ok(existsSync(join(directory, workspace)))
+})
+
+test('only one maintenance operation can run while a restore creates volumes', { timeout: 12000 }, async t => {
+  const { directory, snapshot, run, args, env } = fixture(t)
+  makeSnapshot(snapshot)
+  const first = spawn('bash', args('restore'), { env: env('block-create'), stdio: 'ignore' })
+  const finished = new Promise<number | null>((resolve, reject) => {
+    first.once('exit', resolve)
+    first.once('error', reject)
+  })
+  try {
+    const marker = join(directory, 'restore-entered')
+    const deadline = Date.now() + 5000
+    while (!existsSync(marker) && Date.now() < deadline) await sleep(20)
+    assert.ok(existsSync(marker), 'The first restore reached volume creation')
+    const second = run('restore')
+    assert.equal(second.status, 1, second.stdout)
+    assert.match(second.stderr, /maintenance lock/)
+    assert.equal(existsSync(join(directory, home)), false)
+  } finally {
+    writeFileSync(join(directory, 'continue'), '')
+    assert.equal(await finished, 0)
+  }
+  assert.ok(existsSync(join(directory, home)))
+  assert.ok(existsSync(join(directory, workspace)))
+  assert.equal(existsSync(join(directory, 'maintenance')), false)
 })
