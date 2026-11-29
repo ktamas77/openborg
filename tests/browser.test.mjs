@@ -351,3 +351,32 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
   const computer = phone.getByRole('region', { name: 'Agent computer' })
   await drivePhone(phone, computer)
 })
+
+test('the owner can download agent state and global settings from the workspace', { timeout: 60000 }, async t => {
+  const owner = ownerClient(origin)
+  await owner.login()
+  const agent = await owner.request('/api/agents', { name: 'Browser export fixture ' + Date.now() }, 201)
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await page.goto(origin)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(agent.name) }).click()
+  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  const agentDialog = page.getByRole('dialog', { name: 'Export agent' })
+  const agentDownload = page.waitForEvent('download')
+  await agentDialog.getByRole('button', { name: 'Download .tar.gz' }).click()
+  const archive = await agentDownload
+  assert.equal(archive.suggestedFilename(), 'openborg-agent-' + agent.id + '.tar.gz')
+  assert.equal(await archive.failure(), null)
+  await agentDialog.getByRole('button', { name: 'Close' }).click()
+
+  await page.getByRole('button', { name: 'Export settings', exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Export settings' })
+  const settingsDownload = page.waitForEvent('download')
+  await settings.getByRole('button', { name: 'Download .tar.gz' }).click()
+  const dump = await settingsDownload
+  assert.equal(dump.suggestedFilename(), 'openborg-settings.tar.gz')
+  assert.equal(await dump.failure(), null)
+})
