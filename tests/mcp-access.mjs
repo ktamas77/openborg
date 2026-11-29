@@ -64,6 +64,12 @@ try {
   assert.equal(web.filter(item => item.id === run.id).length, 1)
   assert.equal(web.find(item => item.id === run.id).mcp_source, 'One fixture agent')
 
+  const lease = await owner.request('/api/agents/' + alpha + '/takeover', {})
+  const blocked = await call(one.client, 'send_message', { ...turn, request_id: randomUUID() })
+  assert.ok(blocked.isError)
+  assert.match(blocked.content[0].text, /Release desktop takeover/)
+  await owner.response('/api/agents/' + alpha + '/release', { key: lease.key }, 204)
+
   const issuedKeys = JSON.stringify(await owner.request(keys))
   assert.ok(!issuedKeys.includes(one.token) && !issuedKeys.includes('digest'))
   const headers = {

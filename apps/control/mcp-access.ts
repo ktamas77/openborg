@@ -6,7 +6,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import { z } from 'zod'
 import { agentName } from './agent-name.ts'
 import { db } from './db.ts'
-import { RuntimeError } from './runtime.ts'
+import { runtime, RuntimeError } from './runtime.ts'
 
 const scope = z.enum(['chat', 'rename', 'cancel'])
 type Access = { id: string; agents: string[] | null; scopes: string[] }
@@ -67,6 +67,8 @@ function mcpTools(hash: string, access: Access) {
       return { id: prior.id, status: prior.status }
     }
     if (agent.halt_state !== 'enabled') throw new RuntimeError(409, 'Resume the agent before starting work')
+    const computer = await runtime<{ ownerControl: boolean }>('/agents/' + agent_id)
+    if (computer.ownerControl) throw new RuntimeError(409, 'Release desktop takeover before sending work')
     const { rows: [run] } = await client.query(`
       INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile,mcp_key_id,mcp_request_id)
       VALUES ($1,$2,$3,'queued',$4,$5,$6,$7,$8) RETURNING id,status
