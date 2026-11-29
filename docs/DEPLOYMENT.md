@@ -205,6 +205,8 @@ bin/openborg restore /absolute/path/to/backup
 docker compose up -d --build
 ```
 
+Backup, restore, and quota changes take an exclusive lock on the Docker daemon. If a host crash leaves the stopped `openborg-maintenance-lock` container behind, confirm that no maintenance command is active before removing the lock with `docker rm -v openborg-maintenance-lock` and trying again. An interrupted restore may also leave partially restored volumes. Restart the restore on a clean target with the original backup.
+
 Backup requires Docker to confirm that agents are stopped and list their volumes. Restore validates checksums before writing and requires an empty application database and absent agent volumes. If Docker reports a volume creation or extraction failure, OpenBorg removes the volumes it confirmed creating in that attempt. Set the intended HTTPS origin and use the relevant ingress Compose overlay when restarting a server deployment. The Linux CI job exercises this flow on a disposable stack and starts the restored agent to verify an existing Chromium session, workspace file, and an encrypted vault credential.
 
 ## Upgrade a VM
