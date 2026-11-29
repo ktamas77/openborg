@@ -4,11 +4,20 @@ import { providerIds } from './providers.ts'
 export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
 
+// Advance this version when the schema or provider constraints change.
+const schemaVersion = 1
+
 export async function migrate() {
   const client = await db.connect()
   try {
     await client.query('BEGIN')
     await client.query('SELECT pg_advisory_xact_lock(4107200)')
+    await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY)')
+    const applied = await client.query('SELECT version FROM schema_migrations WHERE version=$1', [schemaVersion])
+    if (applied.rowCount) {
+      await client.query('COMMIT')
+      return
+    }
     await client.query(`
       CREATE TABLE IF NOT EXISTS agents (
         id uuid PRIMARY KEY, name text NOT NULL, instructions text NOT NULL,
@@ -143,6 +152,7 @@ export async function migrate() {
       await client.query(`ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS ${constraint},
         ADD CONSTRAINT ${constraint} CHECK (provider IN (${providers}))`)
     }
+    await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [schemaVersion])
     await client.query('COMMIT')
   } catch (error) {
     await client.query('ROLLBACK')
