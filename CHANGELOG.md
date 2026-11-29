@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Serialize backup, restore, and quota changes on the same Docker daemon.
 - Release the export lock before completing the download response.
 - Add optional Vault audit retention in the dispatcher.
 - Added emoji reactions for Slack agent conversations.
