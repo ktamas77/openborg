@@ -77,27 +77,38 @@ export async function setSlackSession(connection: SlackConnection, channel: stri
 }
 
 export async function uploadSlackAttachment(connection: SlackConnection, channel: string, thread: string,
-  name: string, bytes: Buffer, signal: AbortSignal, send = fetch) {
-  workspaceName.parse(name)
-  if (bytes.length > maxWorkspaceBytes) throw new SlackRejected('Slack file exceeds 4 MiB')
+  name: string, bytes: Buffer, signal: AbortSignal, send = fetch): Promise<'sent' | 'failed' | 'uncertain'> {
+  let authorized: SlackConnection
   let id: string
+  let threadTs: string
   try {
-    const reserved = await slackApi(connection, channel, 'files.getUploadURLExternal', signal, new URLSearchParams({ filename: name, length: String(bytes.length) }), send)
+    workspaceName.parse(name)
+    threadTs = slackTimestamp.parse(thread)
+    if (bytes.length > maxWorkspaceBytes) return 'failed'
+    const token = botToken.parse(await resolveExternalSecret(connection, signal, send) ?? connection.token)
+    authorized = { ...connection, token, doppler: undefined, openbao: undefined }
+    const reserved = await slackApi(authorized, channel, 'files.getUploadURLExternal', signal, new URLSearchParams({ filename: name, length: String(bytes.length) }), send)
     id = slackFileId.parse(reserved.file_id)
     const url = new URL(z.url().parse(reserved.upload_url))
     if (url.origin !== 'https://files.slack.com' || url.username || url.password ||
-        !url.pathname.startsWith('/upload/')) throw new SlackRejected('Unrecognized Slack upload URL')
+        !url.pathname.startsWith('/upload/')) return 'failed'
     const transfer = await send(url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' },
       body: new Uint8Array(bytes), redirect: 'error', signal })
     await transfer.body?.cancel()
-    if (!transfer.ok) throw new SlackRejected('Slack did not accept the file bytes')
-  } catch (failure) {
-    if (failure instanceof SlackRejected || failure instanceof SlackRateLimit) throw failure
-    throw new SlackRejected('Slack did not reserve or receive the file for sharing')
+    if (!transfer.ok) return 'failed'
+    signal.throwIfAborted()
+  } catch {
+    return 'failed'
   }
-  await slackApi(connection, channel, 'files.completeUploadExternal', signal, {
-    files: [{ id, title: name }], channel_id: channel, thread_ts: slackTimestamp.parse(thread),
-  }, send)
+  // Only the completion request can publish the reserved file to the thread.
+  try {
+    await slackApi(authorized, channel, 'files.completeUploadExternal', signal, {
+      files: [{ id, title: name }], channel_id: channel, thread_ts: threadTs,
+    }, send)
+    return 'sent'
+  } catch (failure) {
+    return failure instanceof SlackRejected || failure instanceof SlackRateLimit ? 'failed' : 'uncertain'
+  }
 }
 
 export async function downloadSlackAttachment(connection: SlackConnection, channel: string, fileId: string, signal: AbortSignal, send = fetch) {

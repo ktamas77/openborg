@@ -121,12 +121,7 @@ export function slackRoutes(app: FastifyInstance) {
         WHERE slack_file_shares.status='failed'
     `, [run, input.name, digest])
     if (!claim.rowCount) throw new RuntimeError(409, 'This file already has a delivery record. Check this thread in Slack.')
-    let status = 'sent'
-    try {
-      await uploadSlackAttachment(connection, target.channel, target.thread_ts, input.name, bytes, AbortSignal.timeout(25000))
-    } catch (failure) {
-      status = failure instanceof SlackRejected || failure instanceof SlackRateLimit ? 'failed' : 'uncertain'
-    }
+    const status = await uploadSlackAttachment(connection, target.channel, target.thread_ts, input.name, bytes, AbortSignal.timeout(25000))
     await db.query('UPDATE slack_file_shares SET status=$4 WHERE run_id=$1 AND filename=$2 AND digest=$3', [run, input.name, digest, status])
     await auditSlack(status === 'sent' ? 'used' : status, target.credential_id, agent, target.channel, 'attachment')
     return { status }
