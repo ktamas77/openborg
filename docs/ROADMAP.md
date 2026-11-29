@@ -78,6 +78,8 @@ Web, mobile web, and desktop use the same agent timeline. The timeline includes 
 
 ## Agent Activity
 
+Show which agents are working from the agent list, using a subtle avatar animation and a static state for reduced-motion settings.
+
 The Activity tab sits alongside the live computer and terminal. It shows the selected agent’s routines, next run, pause and resume controls, and recent execution results. One-time and daily scheduling use the existing scheduler and its time zone handling.
 
 An agent can propose a routine from a conversation. The owner reviews the task, browser profile, and schedule before enabling it. Approval and routine management are available with the agent’s desktop stopped. Chat scheduling lets an agent find and propose edits to its own routines, including a one-off date, a recurring schedule, weekday or weekend timing, renaming, task changes, and pause or resume. The owner reviews each proposal.
