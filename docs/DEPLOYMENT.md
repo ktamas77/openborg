@@ -14,7 +14,7 @@ Launch the app, enter your server's HTTPS address or the local Docker URL (`http
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
-The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
+CI installs the Linux `.deb` and tests desktop viewing, takeover, reconnect, and sign-in with a virtual passkey authenticator against a Linux worker. The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
 
 ## Signed desktop releases
 
@@ -179,6 +179,10 @@ node --env-file=.env tests/connected-release.mjs "$AUTOMATION_ID" \
 ```
 
 ## Back up and restore
+
+In the web workspace, stop an agent’s computer and choose **Export → Download .tar.gz**. This produces its settings, profiles, automation and run history in JSON, plus archives of its persistent home and workspace. An agent that has never started has no volume archives.
+
+Choose **Export settings → Download .tar.gz** for the global PostgreSQL dump. It includes settings, account state, schedules, and encrypted vault records. It does not contain agent home or workspace volumes or the deployment’s `.env`. Extract the outer archive into a fresh directory and use the global dump with the restore command below. Use the full CLI backup to restore the database and all volumes together on a fresh host. Per-agent JSON and volume imports through the web UI remain planned.
 
 Stop agent computers in the app and stop the API, dispatcher, and runtime services. Keep the database up.
 

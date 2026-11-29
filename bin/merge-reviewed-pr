@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+command -v jq >/dev/null || fail 'Install jq to verify the CodeMouse review.'
+[[ $# == 1 && "$1" =~ ^[1-9][0-9]*$ ]] || fail 'Usage: bin/merge-reviewed-pr PR_NUMBER'
+pr=$1
+gate='CodeMouse approval'
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+metadata=$(gh pr view "$pr" --repo "$repo" --json headRefOid,baseRefName,isDraft,state \
+  --jq '[.headRefOid,.baseRefName,.state,.isDraft] | @tsv')
+IFS=$'\t' read -r head branch state draft <<< "$metadata"
+[[ "$head" =~ ^[a-f0-9]{40}$ && "$branch" == main && "$state" == OPEN && "$draft" == false ]] ||
+  fail 'Select a ready, open pull request targeting main.'
+
+approval=$(gh api --paginate --slurp "repos/$repo/pulls/$pr/reviews?per_page=100" \
+  | jq -r '[.[][] | select(.user.login == "codemouseai[bot]" and .user.type == "Bot" and .submitted_at != null)] |
+    sort_by(.submitted_at, .id) | last | select(.state == "APPROVED") | [.commit_id,.html_url] | @tsv')
+IFS=$'\t' read -r approved_head review_url <<< "$approval"
+[[ "$approved_head" == "$head" && "$review_url" == "https://github.com/$repo/pull/$pr#pullrequestreview-"* ]] ||
+  fail 'Waiting for CodeMouse approval of the current commit.'
+
+rules=$(gh api "repos/$repo/branches/main/protection")
+required=$(jq -ce --arg gate "$gate" '
+  select(.required_conversation_resolution.enabled and .required_status_checks.strict)
+  | .required_status_checks.contexts | select(index($gate)) - [$gate]
+' <<< "$rules") || fail 'Require resolved review conversations, strict CI, and the CodeMouse approval status on main.'
+results=$(gh pr checks "$pr" --repo "$repo" --required --json name,bucket) ||
+  fail 'Wait for the required CI checks to pass.'
+jq -e --argjson required "$required" '
+  . as $checks | all($required[]; . as $name | any($checks[]; .name == $name and .bucket == "pass"))
+' <<< "$results" >/dev/null || fail 'Wait for every required CI check to report success.'
+
+# CodeMouse waits for green CI before approving. Publish this status only after the review.
+gh api --method POST "repos/$repo/statuses/$head" -f context="$gate" -f state=success \
+  -f description='CodeMouse approved this pull request head' -f target_url="$review_url" --silent
+
+[[ "$(gh pr view "$pr" --repo "$repo" --json mergeStateStatus --jq .mergeStateStatus)" == CLEAN ]] ||
+  fail 'Wait for GitHub to recognize the status, resolve every review thread, and update the branch if needed.'
+gh pr merge "$pr" --repo "$repo" --auto --squash --match-head-commit "$head"

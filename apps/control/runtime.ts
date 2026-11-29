@@ -9,6 +9,13 @@ export class RuntimeError extends Error {
     this.status = status
   }
 }
+export async function runtimeArchive(path: string, signal: AbortSignal) {
+  const result = await fetch(new URL(path, endpoint), { headers: runtimeAuthorization, signal })
+  if (result.status === 204) return null
+  if (result.status === 409) throw new RuntimeError(409, 'Stop the computer before exporting its state')
+  if (!result.ok || !result.body) throw new RuntimeError(503, 'Could not read the state archive')
+  return result.body
+}
 export const runtimeAuthorization = { authorization: 'Bearer ' + secret }
 export const runtimeWs = (path: string) => new URL(path, endpoint.replace(/^http/, 'ws'))
 
