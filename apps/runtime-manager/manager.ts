@@ -41,6 +41,7 @@ const tools = z.discriminatedUnion('name', [
   }).refine(tool => !tool.action || (!tool.url && !!tool.selector && (tool.action === 'click' || tool.value !== undefined))),
   z.object({ name: z.literal('screenshot') }),
   z.object({ name: z.literal('click'), x: z.int().min(0).max(1919), y: z.int().min(0).max(1079) }),
+  // oxlint-disable-next-line no-control-regex -- Control keys use the separate key tool.
   z.object({ name: z.literal('type'), text: z.string().min(1).max(1500).regex(/^[^\u0000-\u001f\u007f]*$/u) }),
   z.object({ name: z.literal('key'), key: z.enum(['Return', 'Escape', 'Tab', 'BackSpace', 'Up', 'Down', 'Left', 'Right', 'ctrl+l', 'ctrl+s', 'ctrl+t', 'ctrl+w', 'alt+F4']) }),
   z.object({ name: z.literal('shell'), command: z.string().min(1).max(6000).refine(s => !s.includes('\0')) }),

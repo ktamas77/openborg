@@ -1,9 +1,34 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
 permissions:
   contents: read
 jobs:
+  quality:
+    name: Code quality
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          cache: npm
+      - run: npm ci
+      - name: Lint TypeScript and JavaScript
+        run: npm run lint
+      - name: Type-check TypeScript
+        run: npm run check
+      - name: Run unit tests
+        run: npm test
+      - name: Build the web app
+        run: npm run build
+
   slice:
+    needs: quality
     runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
@@ -13,7 +38,6 @@ jobs:
           node-version: "24"
           cache: npm
       - run: npm ci
-      - run: npm run check && npm test && npm run build
       - name: Verify the broker against OpenBao over TLS
         run: bash tests/openbao-live.sh
       - name: Test combined agent quotas on XFS

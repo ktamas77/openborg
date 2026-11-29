@@ -1,6 +1,8 @@
 name: Install, upgrade and rollback rehearsal
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
     paths: ['.github/workflows/release-rehearsal.yml', 'tests/release-drill.*', 'tests/owner-client.mjs', 'tests/tls-ingress.mjs', 'bin/openborg', 'docker-compose.yml', 'Dockerfile', 'infrastructure/deployment/**', 'infrastructure/agent-image/**']

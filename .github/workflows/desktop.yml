@@ -11,7 +11,7 @@ on:
         type: boolean
         default: false
   pull_request:
-    paths: ['apps/desktop/**', 'tests/desktop-package.test.mjs', '.github/workflows/desktop.yml']
+    branches: [main]
   push:
     branches: [main]
     paths: ['apps/desktop/**', 'tests/desktop-package.test.mjs', '.github/workflows/desktop.yml']

@@ -110,9 +110,11 @@ OpenBorg currently targets a trusted, single owner. Linux deployments can cap ea
 
 ## Tests
 
-CI runs type checks, unit tests, the Compose task smoke test, and Chromium checks for passkeys, desktop takeover, and per-agent workspace isolation. Chromium and WebKit exercise takeover and remote input in phone-sized viewports. The Compose smoke test uses local Anthropic, OpenAI, xAI, Gemini, and OpenRouter fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
+Changes to `main` go through a pull request. GitHub auto-merge waits for lint, TypeScript checks, unit tests, web and desktop builds, the Compose integration suite, and the install, upgrade, and rollback rehearsal. GitHub deletes the source branch after merge. Run `npm run lint`, `npm run check`, `npm test`, and `npm run build` locally.
 
-With a disposable local instance running, use `npm ci`, `npm exec -- playwright-core install chromium`, and `node --env-file=.env --test tests/browser.test.mjs` to run the browser check. It creates two demo agents.
+Chromium checks passkeys and desktop takeover. Chromium and WebKit both exercise takeover and remote input in phone-sized viewports. The Compose smoke test uses local Anthropic, OpenAI, xAI, Gemini, and OpenRouter fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
+
+With a disposable local instance running, use `npm ci`, `npm exec -- playwright-core install chromium webkit`, and `node --env-file=.env --test tests/browser.test.mjs` to run the browser checks. They create demo agents.
 
 ## Project docs
 
