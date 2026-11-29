@@ -40,6 +40,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const oauthCredential = 'CI Google OAuth ' + suffix
   const openBaoCredential = 'CI OpenBao zone ' + suffix
   const slackCredential = 'Browser approval fixture ' + suffix
+  const slackTeam = 'T' + suffix
   const sheetsApproval = 'Browser Sheets fixture ' + suffix
   const browser = await chromium.launch()
   t.after(() => browser.close())
@@ -209,7 +210,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const firstId = agentsList.find(agent => agent.name === first).id
   const slackResponse = await ownerPost('/api/vault', {
     name: slackCredential, kind: 'slack_bot',
-    slack: { token: 'xoxb-approved-message-fixture', channels: ['C0123456789'], messages: true },
+    slack: { token: 'xoxb-browser-workspace-' + suffix, channels: ['C0123456789'], messages: true },
   })
   assert.equal(slackResponse.status(), 201)
   const slack = await slackResponse.json()
@@ -241,7 +242,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await slackSettings.waitFor({ state: 'hidden' })
 
   const event = JSON.stringify({
-    type: 'event_callback', event_id: 'EvWeb' + suffix, team_id: 'T0123456789',
+    type: 'event_callback', event_id: 'EvWeb' + suffix, team_id: slackTeam,
     event: { type: 'app_mention', channel: 'C0123456789', ts: '1795950000.000001',
       user: 'U0123456789', text: '<@U9999999999> Slack first fixture' },
   })
@@ -281,6 +282,8 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('button', { name: 'Slack', exact: true }).click()
   await slackSettings.getByRole('button', { name: 'Disconnect' }).click()
   await slackSettings.waitFor({ state: 'hidden' })
+  const workspaceId = new URL(slackEventsUrl).pathname.split('/').at(-1)
+  assert.equal((await ownerPost('/api/settings/slack/' + workspaceId + '/disconnect', {})).status(), 204)
   await page.getByRole('textbox', { name: 'Message ' + first }).fill('Propose a Slack message using ' + slack.id + '.')
   await page.getByRole('button', { name: 'Send task' }).click()
   const approval = page.locator('.approval')
