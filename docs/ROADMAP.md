@@ -11,6 +11,8 @@ The first vertical slice is available through Docker Compose. The checklist belo
 
 **Acceptance:** On local Docker and a fresh Linux VPS, create a computer, use the desktop and terminal, create a file and sign in to a controlled website, and verify both survive stop, restart and host reboot. Reject unauthenticated streams and unexpected WebSocket origins. Exercise the image on Linux amd64 and Docker Desktop arm64, including Chromium sandbox behavior. CI covers live viewing, takeover, terminal commands, passkey sign-in with single-use challenges, and isolated workspaces in Chromium. The Compose checks verify browser sessions survive restarts and remain isolated between agents. CI also drives a guest browser through the touch keyboard in phone-sized Chromium and WebKit viewports. Verify iOS Safari and Android Chrome on physical phones. Record connection time, input-to-frame latency, CPU and memory with one and two viewers on the pilot host. Start with a provisional p95 input-to-frame target of 250 ms at 80 ms round-trip network latency for routine browser and terminal interactions. Compare Selkies on the same workload if noVNC misses the target.
 
+The Compose smoke test verifies that private takeover disconnects existing viewers, rejects new viewers, and permits watching again after release. A released control lease cannot reconnect.
+
 ## 2. Claude vertical slice
 
 1. The first slice uses the direct Anthropic Messages API with a fixed tool list and no provider key inside the guest. Keep the Agent SDK as an adapter candidate and evaluate its native tool isolation before adding it.
