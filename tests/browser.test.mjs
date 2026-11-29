@@ -20,7 +20,10 @@ async function drivePhone(phone, computer) {
   await computer.getByRole('button', { name: 'Terminal', exact: true }).tap()
   const mobileTerminal = phone.getByLabel('Agent terminal')
   await mobileTerminal.getByText(/borgdesk@/).first().waitFor()
-  await phone.keyboard.type("printf '{}' | socat - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down")
+  await mobileTerminal.locator('.xterm-helper-textarea').focus()
+  // The remote Chromium navigation can finish after the terminal tab opens.
+  const browserState = "state=$(printf '{}' | socat -T 1 - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down)"
+  await phone.keyboard.type(`for attempt in {1..40}; do ${browserState}; if [[ "$state" == *"OpenBorg Fixture"* ]]; then printf '%s\\n' "$state"; break; fi; sleep 0.5; done`)
   await phone.keyboard.press('Enter')
   await mobileTerminal.getByText(/"title":"OpenBorg Fixture"/).waitFor()
   await computer.getByRole('button', { name: 'Release control' }).tap()
