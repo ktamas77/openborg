@@ -143,7 +143,13 @@ createServer(async (request, response) => {
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
   const slackPrompt = messages[promptIndex]?.content
-  if (['Slack recovery fixture', 'Slack stop fixture'].includes(slackPrompt)) {
+  const keyEcho = slackPrompt === 'Run the split provider key fixture.'
+  const echoedKey = keyEcho && (request.headers['x-api-key'] ||
+    /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1])
+  if (keyEcho) {
+    if (echoedKey !== 'test-only') return response.writeHead(401).end()
+    block = { type: 'text', text: '' }
+  } else if (['Slack recovery fixture', 'Slack stop fixture'].includes(slackPrompt)) {
     if (priorAssistantTurns) return
     block = call('toolu_slack_recovery', 'shell', { command: 'true' })
   } else if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {
@@ -210,7 +216,13 @@ createServer(async (request, response) => {
   response.writeHead(200, { 'content-type': 'text/event-stream' })
   event('message_start', { message: { id: 'msg_smoke', type: 'message', role: 'assistant', content: [], stop_reason: null, stop_sequence: null, model, usage: { input_tokens: 1, output_tokens: 0 } } })
   event('content_block_start', { index: 0, content_block: { ...block, ...(tool ? { input: {} } : { text: '' }) } })
-  event('content_block_delta', { index: 0, delta: tool ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } : { type: 'text_delta', text: block.text } })
+  if (echoedKey) {
+    for (const text of ['Before ' + echoedKey.slice(0, 4), echoedKey.slice(4) + ' after.']) {
+      event('content_block_delta', { index: 0, delta: { type: 'text_delta', text } })
+    }
+  } else {
+    event('content_block_delta', { index: 0, delta: tool ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } : { type: 'text_delta', text: block.text } })
+  }
   event('content_block_stop', { index: 0 })
   event('message_delta', { delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } })
   event('message_stop', {})

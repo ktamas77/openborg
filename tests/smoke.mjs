@@ -87,6 +87,7 @@ async function runPrompt(agentPath, prompt) {
 const result = await runPrompt(base, 'Read openborg.test and save a report.')
 assert.match(result.output, /OpenBorg Fixture saved/)
 assert.deepEqual(result.activity, ['web', 'shell', 'screenshot'])
+assert.equal((await runPrompt(base, 'Run the split provider key fixture.')).output, 'Before [redacted] after.')
 const profilePrompt = 'Report the browser profile ID.'
 const profile = (await runPrompt(base, profilePrompt)).output
 assert.match(profile, /^Browser profile [0-9a-f-]{36}$/)
