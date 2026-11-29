@@ -212,7 +212,7 @@ export async function useService(kind: ServiceKind, agent: string, input: unknow
   const args = serviceReadRequest.safeParse(input)
   if (!key || !args.success) return { text: 'Select a granted connection, resource ID, and read operation' }
   const { connection, resource, operation } = args.data
-  const { rows: [record] } = await db.query<{ sealed: Buffer; allowed: boolean; resources: string[] }>(`
+  const { rows: [record] } = await db.query<{ sealed: Buffer; allowed: boolean; resources: string[] | null }>(`
     SELECT c.sealed, (g.agent_id IS NOT NULL AND c.revoked_at IS NULL) AS allowed, c.metadata -> 'resources' AS resources
     FROM vault_credentials c LEFT JOIN vault_grants g ON g.credential_id = c.id AND g.agent_id = $2
     WHERE c.id = $1 AND c.kind = $3
@@ -220,12 +220,13 @@ export async function useService(kind: ServiceKind, agent: string, input: unknow
   if (!record) return { text: 'Connection unavailable' }
   const operations: readonly string[] = services[kind].operations
   const valid = isCloudKind(kind) ? validCloudResource(kind, resource) : validGoogleResource(kind, resource)
-  const detail = valid && operations.includes(operation) ? operation + ' ' + resource : undefined
+  const allowedOperation = operations.includes(operation) ? operation : undefined
+  if (!allowedOperation || !valid || !record.allowed || !record.resources?.includes(resource)) {
+    await audit(db, 'denied', connection, agent, allowedOperation)
+    return { text: 'Connection, resource, or operation unavailable' }
+  }
+  const detail = allowedOperation + ' ' + resource
   try {
-    if (!detail || !record.allowed || !record.resources.includes(resource)) {
-      await audit(db, 'denied', connection, agent, detail)
-      return { text: 'Connection, resource, or operation unavailable' }
-    }
     const secret = JSON.parse(unseal(key, connection, kind, record.sealed))
     const limit = AbortSignal.any([signal, AbortSignal.timeout(15_000)])
     const text = isCloudKind(kind)
@@ -253,7 +254,7 @@ export async function grantedSheets(id: string, agent: string, resource: string)
 }
 
 export async function auditSheets(action: string, id: string, agent: string, resource: string) {
-  await audit(db, action, id, agent, 'update_values ' + resource)
+  await audit(db, action, id, agent, action === 'denied' ? 'update_values' : 'update_values ' + resource)
 }
 
 export async function githubConnections(agent: string) {
@@ -279,22 +280,24 @@ export async function useGitHub(agent: string, input: unknown, signal: AbortSign
   if (!item) return { text: 'GitHub connection unavailable' }
   const detail = request.operation + ' ' + request.repository
   if (!item.allowed || item.revoked_at || item.kind !== 'github_app') {
-    await audit(db, 'denied', request.connection, agent, detail)
+    await audit(db, 'denied', request.connection, agent, request.operation)
     return { text: 'GitHub connection unavailable' }
   }
+  let failureDetail: string = request.operation
   try {
     const connection = githubConnection.parse(JSON.parse(unseal(key, request.connection, item.kind, item.sealed)))
     if (!connection.repositories.includes(request.repository)) {
-      await audit(db, 'denied', request.connection, agent, detail)
+      await audit(db, 'denied', request.connection, agent, request.operation)
       return { text: 'Repository outside the connection grant' }
     }
+    failureDetail = detail
     const limit = AbortSignal.any([signal, AbortSignal.timeout(15000)])
     const github = await resolvedGitHubApp(connection, limit)
     const text = await githubRead(github, request, limit)
     await audit(db, 'used', request.connection, agent, detail)
     return { text }
   } catch {
-    await audit(db, 'failed', request.connection, agent, detail)
+    await audit(db, 'failed', request.connection, agent, failureDetail)
     return { text: 'GitHub request failed. Check the installation and its permissions.' }
   }
 }
@@ -333,11 +336,11 @@ export async function grantedSlack(id: string, agent: string, channel: string, o
     const connection = slackConnection.parse(JSON.parse(unseal(key, id, 'slack_bot', record.sealed)))
     if (connection.channels.includes(channel) && (operation !== 'notification' || connection.notifications) && (operation !== 'message' || connection.messages)) return connection
   }
-  await audit(db, 'denied', id, agent, operation + ' ' + channel)
+  await auditSlack('denied', id, agent, channel, operation)
 }
 
 export async function auditSlack(action: string, id: string, agent: string, channel: string, operation: 'history' | 'notification' | 'message' | 'reply' | 'reaction') {
-  await audit(db, action, id, agent, operation + ' ' + channel)
+  await audit(db, action, id, agent, action === 'denied' ? operation : operation + ' ' + channel)
 }
 
 export async function useSlack(agent: string, input: unknown, signal: AbortSignal) {
