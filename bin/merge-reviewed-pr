@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+command -v jq >/dev/null || fail 'Install jq to verify the CodeMouse review.'
+[[ $# == 1 && "$1" =~ ^[1-9][0-9]*$ ]] || fail 'Usage: bin/merge-reviewed-pr PR_NUMBER'
+pr=$1
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+metadata=$(gh pr view "$pr" --repo "$repo" \
+  --json headRefOid,baseRefName,isDraft,state,reviewDecision,mergeStateStatus \
+  --jq '[.headRefOid,.baseRefName,.state,.isDraft,.reviewDecision,.mergeStateStatus] | @tsv')
+IFS=$'\t' read -r head branch state draft decision merge_state <<< "$metadata"
+[[ "$head" =~ ^[a-f0-9]{40}$ && "$branch" == main && "$state" == OPEN && "$draft" == false ]] ||
+  fail 'Select a ready, open pull request targeting main.'
+
+approval=$(gh api --paginate --slurp "repos/$repo/pulls/$pr/reviews?per_page=100" \
+  | jq -r '[.[][] | select(.user.login == "codemouseai[bot]" and .user.type == "Bot" and .submitted_at != null)] |
+    sort_by(.submitted_at, .id) | last | [.state,.commit_id] | @tsv')
+[[ "$approval" == "APPROVED"$'\t'"$head" ]] || fail 'Waiting for CodeMouse approval of the current commit.'
+[[ "$decision" == APPROVED && "$merge_state" == CLEAN ]] ||
+  fail 'Wait for GitHub approval, green checks, and resolved review conversations.'
+gh pr checks "$pr" --repo "$repo" --required
+gh pr merge "$pr" --repo "$repo" --auto --squash --match-head-commit "$head"
