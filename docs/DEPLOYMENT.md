@@ -188,7 +188,15 @@ On a disposable installation, configure Claude and OpenAI, then run the live che
 node --env-file=.env tests/live-release.mjs --disposable-installation
 ```
 
-The check starts two agents, sends each to Example Domain, and verifies independent workspace files and provider usage. It checks that the recorded execution intervals overlap from each run's first provider call through completion. It stops the test agents at the end and leaves their histories for inspection. For a live external-vault check, set `OPENBORG_LIVE_DOPPLER_CREDENTIAL` and `OPENBORG_LIVE_OPENBAO_CREDENTIAL` to the UUIDs of existing test vault credentials with those sources. Choose connectors that support **Test connection**.
+The check starts two agents, sends each to Example Domain, and verifies independent workspace files and provider usage. It checks that the recorded execution intervals overlap from each run's first provider call through completion. It stops the test agents at the end and leaves their histories for inspection.
+
+To verify an external vault independently, set `OPENBORG_LIVE_DOPPLER_CREDENTIAL` or `OPENBORG_LIVE_OPENBAO_CREDENTIAL` to the UUID of an existing test credential with that source. You can set both. Choose connectors that support **Test connection**. The following command checks each configured credential without starting agents.
+
+```sh
+node --env-file=.env tests/live-release.mjs --vault-only
+```
+
+When these variables are set, the full release check verifies the external vaults before starting the model runs.
 
 Use a dedicated Google test spreadsheet and Slack test channel to verify a scheduled report. Give the agent only the exact sheet range and channel grants, schedule a one-time read and update, and check each preview before choosing **Allow once**. Verify one result in Sheets, one message in Slack, and one completed occurrence in OpenBorg.
 
