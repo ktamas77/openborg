@@ -216,6 +216,6 @@ Record the current commit and take a backup before deploying. Fetch and check ou
 If you upgrade from a version without **Files**, restart each running agent to install the workspace transfer helper. The existing workspace and Chromium profile remain attached.
 
 
-For a backup-based rollback, stop the upgraded instance and keep its volumes intact. Restore the pre-upgrade backup and original vault key on a clean deployment of the recorded commit. Verify owner sign-in, an existing browser session, an agent file, and a vault connection before switching traffic back. Changes made after the backup remain on the upgraded deployment until you recover them separately.
+For a backup-based rollback, stop the upgraded instance and keep its volumes intact. Restore the pre-upgrade backup and original vault key on a clean deployment of the recorded commit. For releases that predate the migration lock, run `docker compose up -d --build --wait api` before starting the dispatcher so the API finishes database startup first. Include the same deployment overlays in both commands. Verify owner sign-in, an existing browser session, an agent file, and a vault connection before switching traffic back. Changes made after the backup remain on the upgraded deployment until you recover them separately.
 
 The **Install, upgrade and rollback rehearsal** GitHub workflow seeds an agent on a pinned previous commit, verifies its workspace after migration, and repeats the check after restoring the pre-upgrade backup on the old commit.

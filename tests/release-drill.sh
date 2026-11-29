@@ -14,10 +14,16 @@ git archive "$baseline" | tar -x -C "$prior"
 # shellcheck source=infrastructure/deployment/local-env.sh
 . infrastructure/deployment/local-env.sh
 compose_args=(-f docker-compose.yml -f tests/compose.yml)
+
+# The pinned release predates the migration lock. Start its schema changes through one service first.
+start_prior() {
+  docker compose "${compose_args[@]}" up --build -d --wait api
+  docker compose "${compose_args[@]}" up -d --wait dispatcher
+}
 (
   cd "$prior"
   initialize_local_env
-  docker compose "${compose_args[@]}" up --build -d --wait
+  start_prior
   node --env-file=.env "$root/tests/release-drill.mjs" seed "$state"
   docker compose stop api dispatcher runtime
   bin/openborg backup "$snapshot"
@@ -43,5 +49,5 @@ docker compose "${compose_args[@]}" down -v
 cd "$prior"
 docker compose up -d --wait db
 bin/openborg restore "$snapshot"
-docker compose "${compose_args[@]}" up --build -d --wait
+start_prior
 node --env-file=.env "$root/tests/release-drill.mjs" verify "$state"
