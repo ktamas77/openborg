@@ -242,7 +242,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await slackSettings.waitFor({ state: 'hidden' })
 
   const event = JSON.stringify({
-    type: 'event_callback', event_id: 'EvWeb' + suffix, team_id: slackTeam,
+    type: 'event_callback', event_id: 'EvWEB' + suffix, team_id: slackTeam,
     event: { type: 'app_mention', channel: 'C0123456789', ts: '1795950000.000001',
       user: 'U0123456789', text: '<@U9999999999> Slack first fixture' },
   })
