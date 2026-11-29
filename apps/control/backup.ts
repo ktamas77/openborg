@@ -21,13 +21,9 @@ async function sendArchive(reply: FastifyReply, label: string, collect: (directo
   const abort = new AbortController()
   reply.raw.once('close', () => abort.abort())
   let directory: string | undefined
-  let released = false
-  const release = async () => {
-    if (released) return
-    released = true
-    try { if (directory) await rm(directory, { force: true, recursive: true }) }
-    finally { exporting = false }
-  }
+  let releasePending: Promise<void> | undefined
+  const release = () => releasePending ??= (directory ? rm(directory, { force: true, recursive: true }) : Promise.resolve())
+    .finally(() => { exporting = false })
   try {
     directory = await mkdtemp(join(tmpdir(), 'openborg-export-'))
     const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(15 * 60_000)])
@@ -38,15 +34,22 @@ async function sendArchive(reply: FastifyReply, label: string, collect: (directo
     const archive = spawn('tar', ['-czf', '-', '-C', directory, 'SHA256SUMS', ...filenames],
       { stdio: ['ignore', 'pipe', 'ignore'], signal: abort.signal })
     const done = new Promise<void>((resolve, reject) => {
-      archive.once('error', reject)
-      archive.once('close', code => code === 0 ? resolve() : reject(new Error('Archive assembly failed')))
+      let failure: Error | undefined
+      archive.once('error', error => { failure = error })
+      archive.once('close', code => code === 0 && !failure ? resolve() : reject(failure ?? new Error('Archive assembly failed')))
     })
+    const cleanupArchive = () => done.catch(() => {}).then(release)
+      .catch(() => console.error('Could not remove export staging files'))
     const stream = Readable.from((async function* () {
-      yield* archive.stdout
-      await done
+      try {
+        yield* archive.stdout
+        await done
+      } finally {
+        await cleanupArchive()
+      }
     })())
     void done.catch(() => {})
-    stream.once('close', () => { void release().catch(() => console.error('Could not remove export staging files')) })
+    stream.once('close', () => { void cleanupArchive() })
     reply.raw.once('close', () => stream.destroy())
     return reply.header('Content-Disposition', 'attachment; filename="' + label + '.tar.gz"')
       .type('application/gzip').send(stream)
