@@ -15,7 +15,9 @@ try {
     -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddHours(1)
   $publicCertificate = Join-Path $work 'test.cer'
   Export-Certificate -Cert $certificate -FilePath $publicCertificate | Out-Null
-  Import-Certificate -FilePath $publicCertificate -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
+  Write-Output 'Trusting the temporary signing certificate on the disposable runner.'
+  Import-Certificate -FilePath $publicCertificate -CertStoreLocation Cert:\LocalMachine\Root -Confirm:$false | Out-Null
+  Write-Output 'Signing the temporary installer copy.'
   Set-AuthenticodeSignature -LiteralPath $copy -Certificate $certificate -HashAlgorithm SHA256 | Out-Null
   $signature = Get-AuthenticodeSignature -LiteralPath $copy
   if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $certificate.Thumbprint) {
@@ -38,7 +40,7 @@ try {
   Write-Output 'Verified Authenticode signing and rejection of modified installer bytes.'
 } finally {
   if ($certificate) {
-    Remove-Item -LiteralPath "Cert:\CurrentUser\Root\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath "Cert:\LocalMachine\Root\$($certificate.Thumbprint)" -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath "Cert:\CurrentUser\My\$($certificate.Thumbprint)" -DeleteKey -ErrorAction SilentlyContinue
   }
   Remove-Item -LiteralPath $work -Recurse -Force

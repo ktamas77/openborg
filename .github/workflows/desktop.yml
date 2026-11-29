@@ -139,6 +139,7 @@ jobs:
           npm run build
           bash tests/desktop-macos-package.sh "${installers[0]}"
       - name: Rehearse Authenticode signing of the Windows installer
+        timeout-minutes: 3
         if: env.SIGNED != 'true' && runner.os == 'Windows' && runner.environment == 'github-hosted'
         shell: pwsh
         run: |
