@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Added manual agent renaming and owner approval for names agents propose in conversations.
-- Added Slack image and file imports, plus owner-approved workspace file sharing.
+- Added Slack image and file imports, plus owner-approved workspace file sharing with safe retries after definite failures.
 - Reduce framebuffer update delay during desktop takeover.
 - Serialize backup, restore, and quota changes on the same Docker daemon.
 - Verify the tagged commit and its post-merge checks before signing stable desktop packages.
@@ -24,7 +24,7 @@
 - Added required pull request checks for lint, TypeScript, unit tests, integration, deployment rehearsals, and desktop packages.
 - Fixed repeat deployment to avoid duplicate Droplets during provisioning and start matching stopped Droplet and EC2 hosts.
 - Added a noindex header to the private workspace and its sign-in page.
-- Added a Windows installer check that installs the package and opens the workspace.
+- Added a Windows installer check that installs the package and opens the workspace. The packaging rehearsal verifies Authenticode on a disposable build and checks that signature validation rejects modified bytes.
 - Added release checks for interrupted emergency stops and authenticated desktop streaming through the HTTPS deployment proxy.
 - Added desktop passkey selection and a native sign-in regression test with a virtual authenticator.
 - Prevented iPhone Safari's automatic zoom when the owner focuses a form field.

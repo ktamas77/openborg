@@ -72,9 +72,9 @@ Add a **DigitalOcean**, **Cloudflare**, or **New Relic** credential in **Vault**
 
 ## Connect Google
 
-Use your own Google OAuth client to give selected agents read access to Gmail labels, Sheets ranges, Drive folder listings, Calendar events, Google Analytics, AdSense, and Search Console. Keep each credential scoped to the resources the agent needs. Google Sheets can also update a named range after you review the exact cells in the conversation. [Google setup and scopes](docs/DEPLOYMENT.md#google-connectors)
+Connect a Google account through browser consent using your own Google OAuth client. Give selected agents read access to Gmail labels, Sheets ranges, Drive folder listings, Calendar events, Google Analytics, AdSense, and Search Console. Keep each credential scoped to the resources the agent needs. Google Sheets can also update a named range after you review the exact cells in the conversation. [Google setup and scopes](docs/DEPLOYMENT.md#google-connectors)
 
-Connect a Google account through browser consent after registering your server’s OAuth client. [Google setup](docs/DEPLOYMENT.md#google-connectors)
+## Manage agent state
 
 Rename an agent from its workspace, or ask it to suggest its own name and approve the suggestion in the conversation. Renaming preserves its computer and history.
 
@@ -91,6 +91,10 @@ Open **Automations**, choose an agent and browser profile, and enter a task. Use
 Add a **Slack bot** credential in Vault, allow automation notifications, and grant it to the agent. A configured automation can post run status to an allowed channel. The same credential supports reads of allowed channels when the bot has history access. Enable **Allow agent messages with approval** to review a draft and its destination in the conversation before sending. [Slack setup](docs/DEPLOYMENT.md#slack)
 
 A webhook uses its own Bearer token and an `Idempotency-Key` for each delivery. A repeated key returns the original run. The configured task and profile stay the same across webhook deliveries.
+
+## Talk to agents in Slack
+
+Add Slack workspaces in global Settings, then connect each agent to one workspace and channel. Allowed members can mention the bot, see when it’s working, stop the current task, and receive replies in the same thread. Exchange emoji reactions and attachments. Approve an exact workspace file before sharing it back to the thread. [Slack setup](docs/DEPLOYMENT.md#talk-to-an-agent-in-slack)
 
 ## Deploy on your server
 
@@ -112,15 +116,20 @@ OpenBorg currently targets a trusted, single owner. Linux deployments can cap ea
 
 **Planned** — Broader connector operations and approvals, sandboxed stdio MCP, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
-Add Slack workspaces in global Settings, then connect each agent to one workspace and channel. Allowed members mention the bot, see when it’s working, stop the current task, and receive replies in the same thread. [Slack setup](docs/DEPLOYMENT.md#talk-to-an-agent-in-slack)
-
 ## Tests
 
 Changes to `main` go through a pull request. GitHub auto-merge waits for lint, TypeScript checks, unit tests, web and desktop builds, the Compose integration suite, and the install, upgrade, and rollback rehearsal. Address and resolve review threads, then use `bin/merge-reviewed-pr PR_NUMBER` once CodeMouse approves the current commit. The command records the approval as a required GitHub status. GitHub deletes the source branch after merge. Run `npm run lint`, `npm run check`, `npm test`, and `npm run build` locally.
 
 Chromium checks passkeys and desktop takeover. Chromium and WebKit both exercise takeover and remote input in phone-sized viewports. The Compose smoke test uses local Anthropic, OpenAI, xAI, Gemini, and OpenRouter fixtures and a controlled website to verify tool execution, usage accounting, browser-session persistence, and profile isolation.
 
-With a disposable local instance running, use `npm ci`, `npm exec -- playwright-core install chromium webkit`, and `node --env-file=.env --test tests/browser.test.mjs` to run the browser checks. They create demo agents.
+Run the browser checks from a fresh checkout on a disposable Docker host. The Compose test overlay starts the local provider and connector fixtures. The tests create demo agents and use fixed fixture accounts.
+
+```sh
+npm ci
+npm exec -- playwright-core install chromium webkit
+COMPOSE_FILE=docker-compose.yml:tests/compose.yml bin/openborg install
+node --env-file=.env --test tests/browser.test.mjs
+```
 
 ## Project docs
 
