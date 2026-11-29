@@ -199,7 +199,7 @@ bin/openborg restore /absolute/path/to/backup
 docker compose up -d --build
 ```
 
-Restore validates checksums before writing and requires an empty application database and absent agent volumes. Set the intended HTTPS origin and use the relevant ingress Compose overlay when restarting a server deployment. The Linux CI job exercises this flow on a disposable stack and starts the restored agent to verify an existing Chromium session, workspace file, and an encrypted vault credential.
+Backup requires Docker to confirm that agents are stopped and list their volumes. Restore validates checksums before writing and requires an empty application database and absent agent volumes. If Docker reports a volume creation or extraction failure, OpenBorg removes the volumes it confirmed creating in that attempt. Set the intended HTTPS origin and use the relevant ingress Compose overlay when restarting a server deployment. The Linux CI job exercises this flow on a disposable stack and starts the restored agent to verify an existing Chromium session, workspace file, and an encrypted vault credential.
 
 ## Upgrade a VM
 
