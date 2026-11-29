@@ -55,7 +55,10 @@ export function slackRoutes(app: FastifyInstance) {
       await db.query(`
         INSERT INTO slack_bindings (agent_id,id,credential_id,team_id,channel,allowed_users)
         VALUES ($1,$2,$3,$4,$5,$6)
-        ON CONFLICT (agent_id) DO UPDATE SET id=EXCLUDED.id,credential_id=EXCLUDED.credential_id,
+        ON CONFLICT (agent_id) DO UPDATE SET id=CASE
+          WHEN (slack_bindings.credential_id,slack_bindings.team_id,slack_bindings.channel)
+            IS DISTINCT FROM (EXCLUDED.credential_id,EXCLUDED.team_id,EXCLUDED.channel)
+          THEN EXCLUDED.id ELSE slack_bindings.id END,credential_id=EXCLUDED.credential_id,
           team_id=EXCLUDED.team_id,channel=EXCLUDED.channel,allowed_users=EXCLUDED.allowed_users
         WHERE (slack_bindings.credential_id,slack_bindings.team_id,slack_bindings.channel,slack_bindings.allowed_users)
           IS DISTINCT FROM (EXCLUDED.credential_id,EXCLUDED.team_id,EXCLUDED.channel,EXCLUDED.allowed_users)
@@ -94,7 +97,7 @@ export function slackRoutes(app: FastifyInstance) {
         JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
         JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
         WHERE b.team_id=$4 AND b.channel=$5 AND $6=ANY(b.allowed_users) AND a.halt_state='enabled'
-          AND (SELECT count(*) FROM slack_events e WHERE e.binding_id=b.id AND e.run_id IS NULL) < 30
+          AND (SELECT count(*) FROM slack_events e WHERE e.binding_id=b.id AND e.run_id IS NULL AND e.user_id=ANY(b.allowed_users)) < 30
         ON CONFLICT (event_id) DO NOTHING
       `, [id, thread ?? ts, prompt, team, channel, user])
       return { ok: true }
@@ -111,7 +114,7 @@ export async function queueSlackRun() {
       JOIN agents a ON a.id=b.agent_id
       JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
       JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
-      WHERE e.run_id IS NULL AND a.halt_state='enabled'
+      WHERE e.run_id IS NULL AND e.user_id=ANY(b.allowed_users) AND a.halt_state='enabled'
         AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.agent_id=a.id AND r.status IN ('queued','running'))
       ORDER BY e.created_at,e.event_id FOR UPDATE OF a SKIP LOCKED LIMIT 1
     ), queued AS (
@@ -123,12 +126,13 @@ export async function queueSlackRun() {
   `, [randomUUID()])
 }
 
-export async function slackTaskAllowed(id: string, agent: string) {
+export async function slackTaskAllowed(id: string, agent: string, run: string) {
   if (!slackEventsEnabled) return false
   const result = await db.query(`
     SELECT 1 FROM slack_bindings b JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
     JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
-    WHERE b.id=$1 AND b.agent_id=$2
-  `, [id, agent])
+    JOIN slack_events e ON e.binding_id=b.id AND e.run_id=$3
+    WHERE b.id=$1 AND b.agent_id=$2 AND e.user_id=ANY(b.allowed_users)
+  `, [id, agent, run])
   return !!result.rowCount
 }

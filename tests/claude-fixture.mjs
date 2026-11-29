@@ -88,6 +88,9 @@ createServer(async (request, response) => {
         [mrkdwn, link_names, unfurl_links, unfurl_media].some(value => value !== false)) {
       return response.writeHead(400).end()
     }
+    if (payload.thread_ts === '1795950000.000004' && text.endsWith(' interrupted.')) {
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+    }
     if (payload.thread_ts) {
       const expectedThread = text === 'Slack isolated reply' ? '1795950000.000003' : '1795950000.000001'
       if (!['Slack first reply', 'Slack continued reply', 'Slack isolated reply'].includes(text) ||
@@ -124,7 +127,10 @@ createServer(async (request, response) => {
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
   const slackPrompt = messages[promptIndex]?.content
-  if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {
+  if (slackPrompt === 'Slack recovery fixture') {
+    if (priorAssistantTurns) return
+    block = call('toolu_slack_recovery', 'shell', { command: 'true' })
+  } else if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {
     const earlier = messages.slice(0, promptIndex).map(item => item.content)
     const hasThread = earlier.includes('Slack first fixture') && earlier.includes('Slack first reply')
     if (hasThread !== (slackPrompt === 'Slack continued fixture') ||

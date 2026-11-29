@@ -54,7 +54,7 @@ async function execute(run: Run) {
     }
   }, 500)
   try {
-    if (run.slack_binding && !await slackTaskAllowed(run.slack_binding, run.agent_id)) {
+    if (run.slack_binding && !await slackTaskAllowed(run.slack_binding, run.agent_id, run.id)) {
       throw new RuntimeError(403, 'The Slack channel connection is no longer available')
     }
     const variable = providerSettings[run.provider].requiredEnv
@@ -200,13 +200,20 @@ try {
     ), decisions AS (
       SELECT id, model_started, (automation_id IS NOT NULL OR slack_task) AND NOT cancel_requested AND ready_attempts < 3
         AND NOT model_started AS retry_setup FROM orphaned
-    )
+    ), recovered AS (
     UPDATE runs SET status=CASE WHEN o.retry_setup THEN 'queued' WHEN cancel_requested AND NOT o.model_started
         THEN 'cancelled' ELSE 'interrupted' END,
       available_at=now(), finished_at=CASE WHEN o.retry_setup THEN NULL ELSE now() END,
       error=CASE WHEN o.retry_setup THEN 'Retrying computer setup after restart' WHEN NOT cancel_requested
         THEN 'The dispatcher stopped during this task.' END
-    FROM decisions o WHERE runs.id=o.id
+    FROM decisions o WHERE runs.id=o.id RETURNING runs.id,runs.agent_id,runs.status
+    )
+    INSERT INTO notification_outbox (run_id,credential_id,channel,state)
+    SELECT r.id,b.credential_id,b.channel,'pending'
+    FROM recovered r JOIN agents a ON a.id=r.agent_id
+    JOIN slack_events e ON e.run_id=r.id JOIN slack_bindings b ON b.id=e.binding_id
+    WHERE a.halt_state='enabled' AND r.status IN ('cancelled','interrupted')
+    ON CONFLICT DO NOTHING
   `)
   let notification: Promise<unknown> | undefined
   let catalogRefresh: Promise<void> | undefined
