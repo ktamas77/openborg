@@ -321,7 +321,7 @@ export async function enabledSlackNotifications(agent: string) {
   return rows
 }
 
-export async function grantedSlack(id: string, agent: string, channel: string, operation: 'history' | 'notification' | 'message'): Promise<SlackConnection | undefined> {
+export async function grantedSlack(id: string, agent: string, channel: string, operation: 'history' | 'notification' | 'message' | 'reply'): Promise<SlackConnection | undefined> {
   if (!key) return
   const { rows: [record] } = await db.query<{ sealed: Buffer; allowed: boolean }>(`
     SELECT c.sealed, (g.agent_id IS NOT NULL AND c.revoked_at IS NULL) AS allowed
@@ -336,7 +336,7 @@ export async function grantedSlack(id: string, agent: string, channel: string, o
   await audit(db, 'denied', id, agent, operation + ' ' + channel)
 }
 
-export async function auditSlack(action: string, id: string, agent: string, channel: string, operation: 'history' | 'notification' | 'message') {
+export async function auditSlack(action: string, id: string, agent: string, channel: string, operation: 'history' | 'notification' | 'message' | 'reply') {
   await audit(db, action, id, agent, operation + ' ' + channel)
 }
 

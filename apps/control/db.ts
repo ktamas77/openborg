@@ -71,6 +71,17 @@ export async function migrate() {
         credential_id uuid REFERENCES vault_credentials(id), agent_id uuid REFERENCES agents(id),
         PRIMARY KEY (credential_id, agent_id)
       );
+      CREATE TABLE IF NOT EXISTS slack_bindings (
+        agent_id uuid PRIMARY KEY REFERENCES agents(id), id uuid NOT NULL UNIQUE,
+        credential_id uuid NOT NULL REFERENCES vault_credentials(id),
+        team_id text NOT NULL, channel text NOT NULL, allowed_users text[] NOT NULL,
+        UNIQUE (team_id, channel)
+      );
+      CREATE TABLE IF NOT EXISTS slack_events (
+        event_id text PRIMARY KEY, binding_id uuid NOT NULL, thread_ts text NOT NULL, user_id text NOT NULL,
+        prompt text NOT NULL, run_id uuid UNIQUE REFERENCES runs(id), created_at timestamptz NOT NULL DEFAULT now()
+      );
+      CREATE INDEX IF NOT EXISTS slack_events_pending ON slack_events (binding_id, created_at) WHERE run_id IS NULL;
       CREATE TABLE IF NOT EXISTS vault_audit (
         id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, action text NOT NULL,
         credential_id uuid NOT NULL REFERENCES vault_credentials(id), agent_id uuid REFERENCES agents(id),

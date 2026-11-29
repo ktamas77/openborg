@@ -108,6 +108,8 @@ OpenBorg currently targets a trusted, single owner. Linux deployments can cap ea
 
 **Planned** — Broader connector operations and approvals, sandboxed stdio MCP, signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
 
+An owner can also connect an agent to a Slack channel. Allowed members mention the bot, and the agent replies in the same thread. [Slack setup](docs/DEPLOYMENT.md#talk-to-an-agent-in-slack)
+
 ## Tests
 
 Changes to `main` go through a pull request. GitHub auto-merge waits for lint, TypeScript checks, unit tests, web and desktop builds, the Compose integration suite, and the install, upgrade, and rollback rehearsal. GitHub deletes the source branch after merge. Run `npm run lint`, `npm run check`, `npm test`, and `npm run build` locally.

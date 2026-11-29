@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Connected individual agents to Slack channels, with allowed-member mentions and threaded replies.
 - Added a read-only Slack bot authentication check in Vault, including Doppler and OpenBao references.
 - Added a read-only sign-off check for the scheduled Sheets-to-Slack pilot.
 - Added required pull request checks for lint, TypeScript, unit tests, integration, deployment rehearsals, and desktop packages.

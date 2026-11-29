@@ -23,6 +23,7 @@ const approvalStatus: Record<string, string> = {
   failed: 'Could not send', uncertain: 'Delivery unconfirmed',
 }
 type Run = {
+  slack_user?: string | null; slack_reply?: string | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
   approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
 type Computer = {
@@ -178,6 +179,63 @@ function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; s
   </dialog>
 }
 
+function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => void }) {
+  type Settings = {
+    configured: boolean; connections: { id: string; name: string; channels: string[] }[]
+    binding: { credential_id: string; channel: string; allowed_users: string[] } | null
+  }
+  const dialog = useRef<HTMLDialogElement>(null)
+  const path = '/agents/' + agent.id + '/slack'
+  const [settings, setSettings] = useState<Settings>()
+  const [credential, setCredential] = useState('')
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  useEffect(() => {
+    dialog.current?.showModal()
+    void api<Settings>(path).then(result => {
+      setSettings(result)
+      setCredential(result.binding?.credential_id ?? result.connections[0]?.id ?? '')
+    }).catch(failure => setError(failure.message))
+  }, [path])
+  async function save(data: unknown) {
+    setError('')
+    setPending(true)
+    try { await api(path, data); close() }
+    catch (failure) { setError((failure as Error).message) }
+    finally { setPending(false) }
+  }
+  const connection = settings?.connections.find(item => item.id === credential)
+  return <dialog ref={dialog} onCancel={close} aria-labelledby="slack-channel-title">
+    <form className="create-form" onSubmit={event => {
+      event.preventDefault()
+      const form = new FormData(event.currentTarget)
+      void save({ credential, channel: form.get('channel'), users: String(form.get('users') ?? '').split(/[\s,]+/).filter(Boolean) })
+    }}>
+      <h2 id="slack-channel-title">Slack channel</h2>
+      {settings && !settings.configured && <p>Set up Slack Events on the server to connect this agent.</p>}
+      {settings?.configured && !settings.connections.length && <p>Grant this agent a Slack bot credential in Vault first.</p>}
+      {settings?.configured && !!settings.connections.length && <>
+        <p>Allowed Slack users can run this agent by mentioning the bot. Everyone in the channel can read its replies.</p>
+        <label>Slack credential<select value={credential} required onChange={event => setCredential(event.target.value)}>
+          {!connection && <option value="">Choose a credential</option>}
+          {settings.connections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select></label>
+        <label>Slack channel ID<select key={credential} name="channel" required defaultValue={settings.binding?.credential_id === credential ? settings.binding?.channel : undefined}>
+          {connection?.channels.map(channel => <option key={channel} value={channel}>{channel}</option>)}
+        </select></label>
+        <label>Allowed Slack member IDs<input name="users" defaultValue={settings.binding?.allowed_users.join(', ')}
+          placeholder="U0123456789, U9876543210" maxLength={800} required /></label>
+      </>}
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="actions">
+        {settings?.binding && <button type="button" disabled={pending} onClick={() => void save({ disconnect: true })}>Disconnect</button>}
+        <button type="button" onClick={close}>Close</button>
+        {settings?.configured && connection && <button className="primary" disabled={pending}>Save channel</button>}
+      </div>
+    </form>
+  </dialog>
+}
+
 function BrowserProfiles({ agent, canSwitch, close }: { agent: Agent; canSwitch: boolean; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [list, setList] = useState<{ active: string; profiles: { id: string; name: string }[] }>()
@@ -274,6 +332,7 @@ function ApprovalCard({ label, destination, status, canDecide, disabled, onDecis
 
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
   const [editingModel, setEditingModel] = useState(false)
+  const [editingSlack, setEditingSlack] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
   const [files, setFiles] = useState(false)
@@ -390,6 +449,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       <div className="actions">
         <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
         <button onClick={() => setEditingModel(true)}>Model</button>
+        <button onClick={() => setEditingSlack(true)}>Slack</button>
         <span className={'status ' + computer.status} role="status"><i />
           {computer.haltState === 'stopping' ? 'Stopping agent…' : halted ? 'Agent halted' : computer.status}
         </span>
@@ -404,6 +464,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
     {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
+    {editingSlack && <SlackChannelSettings agent={agent} close={() => setEditingSlack(false)} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
       <section className="panel conversation" aria-label="Conversation">
@@ -415,10 +476,11 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         <div className="history" aria-live="polite" ref={historyPane}>
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {runs.map(run => <article className="run" key={run.id}>
-            <div className="message user"><span>You</span><p>{run.prompt}</p></div>
+            <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
+              {run.slack_reply && <small>Slack reply · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
                 destination={run.approval.connection + ' · ' + run.approval.channel}
                 canDecide={waitingApproval === 'slack' && running?.id === run.id} disabled={!!pending}
