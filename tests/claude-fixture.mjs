@@ -98,12 +98,10 @@ createServer(async (request, response) => {
         [mrkdwn, link_names, unfurl_links, unfurl_media].some(value => value !== false)) {
       return response.writeHead(400).end()
     }
-    if (payload.thread_ts === '1795950000.000005' && text.endsWith(' cancelled.')) {
+    if ((payload.thread_ts === '1795950000.000005' && text.endsWith(' cancelled.')) ||
+        (payload.thread_ts === '1795950000.000004' && text.endsWith(' interrupted.'))) {
       const state = slackSessions.get(payload.thread_ts)
       if (!state?.processed || state.status !== 'active') return response.writeHead(400).end()
-      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
-    }
-    if (payload.thread_ts === '1795950000.000004' && text.endsWith(' interrupted.')) {
       return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
     }
     if (payload.thread_ts) {

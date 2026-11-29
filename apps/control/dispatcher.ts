@@ -152,7 +152,7 @@ async function execute(run: Run) {
     if (status === 'interrupted') await runtime(base + '/recover', 'POST', {})
     else if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
     await recoverApprovals(run.id)
-    if (run.slack_binding) await updateSlackRunSession(run.id, 'active', shutdown.signal)
+    if (run.slack_binding) await updateSlackRunSession(run.id, 'active', AbortSignal.timeout(4000))
     await db.query(`
       WITH final AS (UPDATE runs SET output = $2, status = CASE
         WHEN cancel_requested AND $3::text <> 'interrupted' THEN 'cancelled' ELSE $3 END,
@@ -165,7 +165,8 @@ async function execute(run: Run) {
       FROM final f JOIN agents g ON g.id=f.agent_id
       LEFT JOIN automations a ON a.id=f.automation_id
       LEFT JOIN slack_events e ON e.run_id=f.id LEFT JOIN slack_bindings b ON b.id=e.binding_id
-      WHERE g.halt_state = 'enabled' AND f.status IN ('completed','failed','cancelled')
+      WHERE g.halt_state = 'enabled'
+        AND (f.status IN ('completed','failed','cancelled') OR f.status='interrupted' AND b.id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM slack_approvals s WHERE s.run_id=f.id AND s.status='uncertain')
         AND NOT EXISTS (SELECT 1 FROM sheets_approvals w WHERE w.run_id=f.id AND w.status='uncertain')
         AND ((a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL) OR b.id IS NOT NULL)
@@ -211,13 +212,15 @@ try {
       error=CASE WHEN o.retry_setup THEN 'Retrying computer setup after restart' WHEN NOT cancel_requested
         THEN 'The dispatcher stopped during this task.' END
     FROM decisions o WHERE runs.id=o.id RETURNING runs.id,runs.agent_id,runs.status
+    ), notices AS (
+      INSERT INTO notification_outbox (run_id,credential_id,channel,state)
+      SELECT r.id,b.credential_id,b.channel,'pending'
+      FROM recovered r JOIN agents a ON a.id=r.agent_id
+      JOIN slack_events e ON e.run_id=r.id JOIN slack_bindings b ON b.id=e.binding_id
+      WHERE a.halt_state='enabled' AND r.status IN ('cancelled','interrupted')
+      ON CONFLICT DO NOTHING
     )
-    INSERT INTO notification_outbox (run_id,credential_id,channel,state)
-    SELECT r.id,b.credential_id,b.channel,'pending'
-    FROM recovered r JOIN agents a ON a.id=r.agent_id
-    JOIN slack_events e ON e.run_id=r.id JOIN slack_bindings b ON b.id=e.binding_id
-    WHERE a.halt_state='enabled' AND r.status IN ('cancelled','interrupted')
-    ON CONFLICT DO NOTHING RETURNING run_id
+    SELECT r.id AS run_id FROM recovered r JOIN slack_events e ON e.run_id=r.id
     `)
     await Promise.all(recovered.rows.map(({ run_id }) => updateSlackRunSession(run_id, 'active', shutdown.signal)))
   }
