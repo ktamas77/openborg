@@ -85,6 +85,15 @@ Create a Slack bot and invite it to the channels it should access. Use the corre
 
 Use **Test connection** to verify that Slack accepts the token, including tokens resolved from Doppler or OpenBao. Verify channel membership and permissions separately with a scoped workflow. [Slack authentication check](https://docs.slack.dev/reference/methods/auth.test/)
 
+### Talk to an agent in Slack
+
+1. Add the `app_mentions:read` and `chat:write` bot scopes to your Slack app, reinstall the app, and invite the bot to each channel you want to connect.
+2. Set `OPENBORG_SLACK_SIGNING_SECRET` in the server's private `.env` to the app's signing secret. Apply it with `docker compose up -d api dispatcher`. In Slack Event Subscriptions, use `https://your-openborg-host/api/slack/events` and subscribe to the `app_mention` bot event. Slack must be able to reach the HTTPS endpoint.
+3. Save the matching bot token in Vault, set the allowed channel IDs, and grant the credential to an agent. On the agent's workspace, choose **Slack**, select its channel, and enter the Slack member IDs allowed to talk to it.
+4. Mention the bot with a task. Mention it again in the same thread to continue the conversation. Each channel routes to one agent. Check the OpenBorg conversation for task status and any separate tool approvals.
+
+The agent's replies are visible to everyone in the selected channel. Choose a channel and agent permissions appropriate for that audience. The owner can disconnect the channel in the workspace. [Slack Events API](https://docs.slack.dev/apis/events-api/) · [App mentions](https://docs.slack.dev/reference/events/app_mention/) · [Slack request verification](https://docs.slack.dev/authentication/verifying-requests-from-slack/)
+
 ## Google connectors
 
 Enable the relevant API in your Google Cloud project, configure its consent screen, and create a **Web application** OAuth client. Register the exact OpenBorg redirect URI, such as `https://agents.example.com/api/vault/google/callback` or `http://localhost:4080/api/vault/google/callback`. Put its credentials in `OPENBORG_GOOGLE_CLIENT_ID` and `OPENBORG_GOOGLE_CLIENT_SECRET` in `.env`, then run `docker compose up -d api`. Open the workspace in your regular browser, select a Google credential in **Vault**, enter the allowed resources, and choose **Connect Google**. After consent, OpenBorg stores the refresh token in its encrypted vault. Grant the connection to the agents that need it. [Google OAuth web server setup](https://developers.google.com/identity/protocols/oauth2/web-server)

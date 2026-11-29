@@ -54,6 +54,17 @@ export async function testSlackConnection(connection: SlackConnection, signal: A
   await slackApi(connection, connection.channels[0], 'auth.test', signal, {}, send)
 }
 
+export async function slackTeam(connection: SlackConnection, signal: AbortSignal) {
+  const response = await slackApi(connection, connection.channels[0], 'auth.test', signal, {})
+  return z.string().regex(/^T[A-Z0-9]{8,24}$/).parse(response.team_id)
+}
+
+export async function replyInSlackThread(connection: SlackConnection, channel: string, thread: string, text: string, signal: AbortSignal) {
+  await slackApi(connection, channel, 'chat.postMessage', signal, {
+    channel, thread_ts: thread, text, mrkdwn: false, link_names: false, unfurl_links: false, unfurl_media: false,
+  })
+}
+
 export async function slackNotify(connection: SlackConnection, channel: string, text: string, signal: AbortSignal, send = fetch) {
   if (!connection.notifications) throw new SlackRejected('Notifications are disabled for this credential')
   await postSlackMessage(connection, channel, text, signal, send)

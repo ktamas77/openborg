@@ -1,0 +1,138 @@
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
+import { db } from './db.ts'
+import { RuntimeError } from './runtime.ts'
+import { slackChannel, slackTeam } from './slack.ts'
+import { grantedSlack, slackConnections } from './vault.ts'
+
+const signingSecret = process.env.OPENBORG_SLACK_SIGNING_SECRET?.trim()
+export const slackEventsEnabled = !!signingSecret && signingSecret.length >= 24
+const slackUser = z.string().trim().regex(/^[UW][A-Z0-9]{8,24}$/)
+const slackTime = z.string().regex(/^\d{10,16}\.\d{6}$/)
+const bindingInput = z.union([
+  z.object({ disconnect: z.literal(true) }),
+  z.object({ credential: z.uuid(), channel: slackChannel,
+    users: z.array(slackUser).min(1).max(30).transform(users => [...new Set(users)]) }),
+])
+const envelope = z.object({
+  type: z.literal('event_callback'), team_id: z.string().regex(/^T[A-Z0-9]{8,24}$/),
+  event_id: z.string().regex(/^Ev[A-Z0-9]{8,50}$/), event: z.unknown(),
+})
+const mention = z.object({
+  type: z.literal('app_mention'), channel: slackChannel, user: slackUser, ts: slackTime, thread_ts: slackTime.optional(),
+  text: z.string().max(8000), bot_id: z.undefined().optional(), bot_profile: z.undefined().optional(),
+  subtype: z.undefined().optional(),
+})
+
+export function verifySlackRequest(secret: string, raw: Buffer, timestamp: unknown, signature: unknown, now = Date.now()) {
+  if (typeof timestamp !== 'string' || !/^\d{10}$/.test(timestamp) || Math.abs(now / 1000 - Number(timestamp)) > 300 ||
+      typeof signature !== 'string' || !/^v0=[a-f0-9]{64}$/.test(signature)) return false
+  const expected = createHmac('sha256', secret).update('v0:' + timestamp + ':').update(raw).digest()
+  return timingSafeEqual(expected, Buffer.from(signature.slice(3), 'hex'))
+}
+
+export function slackRoutes(app: FastifyInstance) {
+  app.get<{ Params: { id: string } }>('/api/agents/:id/slack', async request => {
+    const agent = z.uuid().parse(request.params.id)
+    const { rows: [binding] } = await db.query('SELECT credential_id, channel, allowed_users FROM slack_bindings WHERE agent_id=$1', [agent])
+    return { configured: slackEventsEnabled, connections: slackEventsEnabled ? await slackConnections(agent) : [], binding: binding ?? null }
+  })
+  app.post<{ Params: { id: string } }>('/api/agents/:id/slack', async request => {
+    const agent = z.uuid().parse(request.params.id)
+    const input = bindingInput.parse(request.body)
+    if ('disconnect' in input) {
+      await db.query('DELETE FROM slack_bindings WHERE agent_id=$1', [agent])
+      return { connected: false }
+    }
+    if (!slackEventsEnabled) throw new RuntimeError(503, 'Set OPENBORG_SLACK_SIGNING_SECRET on the server')
+    const connection = await grantedSlack(input.credential, agent, input.channel, 'reply')
+    if (!connection) throw new RuntimeError(403, 'Choose a Slack credential and channel granted to this agent')
+    let team
+    try { team = await slackTeam(connection, AbortSignal.timeout(12000)) }
+    catch { throw new RuntimeError(422, 'Could not verify the Slack workspace for this token') }
+    try {
+      await db.query(`
+        INSERT INTO slack_bindings (agent_id,id,credential_id,team_id,channel,allowed_users)
+        VALUES ($1,$2,$3,$4,$5,$6)
+        ON CONFLICT (agent_id) DO UPDATE SET id=CASE
+          WHEN (slack_bindings.credential_id,slack_bindings.team_id,slack_bindings.channel)
+            IS DISTINCT FROM (EXCLUDED.credential_id,EXCLUDED.team_id,EXCLUDED.channel)
+          THEN EXCLUDED.id ELSE slack_bindings.id END,credential_id=EXCLUDED.credential_id,
+          team_id=EXCLUDED.team_id,channel=EXCLUDED.channel,allowed_users=EXCLUDED.allowed_users
+        WHERE (slack_bindings.credential_id,slack_bindings.team_id,slack_bindings.channel,slack_bindings.allowed_users)
+          IS DISTINCT FROM (EXCLUDED.credential_id,EXCLUDED.team_id,EXCLUDED.channel,EXCLUDED.allowed_users)
+      `, [agent, randomUUID(), input.credential, team, input.channel, input.users])
+    } catch (error) {
+      if ((error as { code?: string }).code === '23505') throw new RuntimeError(409, 'This Slack channel already belongs to an agent')
+      throw error
+    }
+    return { connected: true }
+  })
+
+  void app.register(async events => {
+    events.removeContentTypeParser('application/json')
+    events.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_request, body, done) => done(null, body))
+    events.post('/api/slack/events', async (request, reply) => {
+      if (!slackEventsEnabled || !signingSecret) return reply.code(404).send({ error: 'Slack events are disabled' })
+      if (!Buffer.isBuffer(request.body) || !verifySlackRequest(signingSecret, request.body,
+        request.headers['x-slack-request-timestamp'], request.headers['x-slack-signature'])) {
+        return reply.code(401).send({ error: 'Invalid Slack signature' })
+      }
+      let body: unknown
+      try { body = JSON.parse(request.body.toString('utf8')) }
+      catch { return reply.code(400).send({ error: 'Invalid Slack event' }) }
+      const challenge = z.object({ type: z.literal('url_verification'), challenge: z.string().max(512) }).safeParse(body)
+      if (challenge.success) return { challenge: challenge.data.challenge }
+      const event = envelope.safeParse(body)
+      const message = mention.safeParse(event.data?.event)
+      if (!event.success || !message.success) return { ok: true }
+      const { team_id: team, event_id: id } = event.data
+      const { channel, user, text, ts, thread_ts: thread } = message.data
+      const prompt = text.replace(/^<@[A-Z0-9]+>\s*/, '').trim()
+      if (!prompt) return { ok: true }
+      await db.query(`
+        INSERT INTO slack_events (event_id,binding_id,thread_ts,prompt,user_id)
+        SELECT $1,b.id,$2,$3,$6 FROM slack_bindings b JOIN agents a ON a.id=b.agent_id
+        JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
+        JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
+        WHERE b.team_id=$4 AND b.channel=$5 AND $6=ANY(b.allowed_users) AND a.halt_state='enabled'
+          AND (SELECT count(*) FROM slack_events e WHERE e.binding_id=b.id AND e.run_id IS NULL AND e.user_id=ANY(b.allowed_users)) < 30
+        ON CONFLICT (event_id) DO NOTHING
+      `, [id, thread ?? ts, prompt, team, channel, user])
+      return { ok: true }
+    })
+  })
+}
+
+export async function queueSlackRun() {
+  if (!slackEventsEnabled) return
+  await db.query(`
+    WITH candidate AS (
+      SELECT e.event_id,e.prompt,a.id AS agent_id,a.provider,a.model,a.browser_profile
+      FROM slack_events e JOIN slack_bindings b ON b.id=e.binding_id
+      JOIN agents a ON a.id=b.agent_id
+      JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
+      JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
+      WHERE e.run_id IS NULL AND e.user_id=ANY(b.allowed_users) AND a.halt_state='enabled'
+        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.agent_id=a.id AND r.status IN ('queued','running'))
+      ORDER BY e.created_at,e.event_id FOR UPDATE OF a SKIP LOCKED LIMIT 1
+    ), queued AS (
+      INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile)
+      SELECT $1,agent_id,prompt,'queued',provider,model,browser_profile FROM candidate
+      ON CONFLICT DO NOTHING RETURNING id
+    )
+    UPDATE slack_events e SET run_id=q.id FROM candidate c, queued q WHERE e.event_id=c.event_id
+  `, [randomUUID()])
+}
+
+export async function slackTaskAllowed(id: string, agent: string, run: string) {
+  if (!slackEventsEnabled) return false
+  const result = await db.query(`
+    SELECT 1 FROM slack_bindings b JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
+    JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
+    JOIN slack_events e ON e.binding_id=b.id AND e.run_id=$3
+    WHERE b.id=$1 AND b.agent_id=$2 AND e.user_id=ANY(b.allowed_users)
+  `, [id, agent, run])
+  return !!result.rowCount
+}

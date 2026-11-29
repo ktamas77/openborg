@@ -21,7 +21,10 @@ async function sendArchive(reply: FastifyReply, label: string, collect: (directo
   const abort = new AbortController()
   reply.raw.once('close', () => abort.abort())
   let directory: string | undefined
+  let released = false
   const release = async () => {
+    if (released) return
+    released = true
     try { if (directory) await rm(directory, { force: true, recursive: true }) }
     finally { exporting = false }
   }
@@ -31,19 +34,19 @@ async function sendArchive(reply: FastifyReply, label: string, collect: (directo
     const manifest = await collect(directory, signal)
     await writeFile(join(directory, 'SHA256SUMS'), manifest.join('\n') + '\n', { mode: 0o600 })
     const filenames = manifest.map(record => record.slice(66))
+    abort.signal.throwIfAborted()
     const archive = spawn('tar', ['-czf', '-', '-C', directory, 'SHA256SUMS', ...filenames],
-      { stdio: ['ignore', 'pipe', 'ignore'], signal })
+      { stdio: ['ignore', 'pipe', 'ignore'], signal: abort.signal })
     const done = new Promise<void>((resolve, reject) => {
       archive.once('error', reject)
       archive.once('close', code => code === 0 ? resolve() : reject(new Error('Archive assembly failed')))
     })
     const stream = Readable.from((async function* () {
-      try {
-        yield* archive.stdout
-        await done
-      } finally { await release() }
+      yield* archive.stdout
+      await done
     })())
-    void done.catch(failure => stream.destroy(failure))
+    void done.catch(() => {})
+    stream.once('close', () => { void release().catch(() => console.error('Could not remove export staging files')) })
     reply.raw.once('close', () => stream.destroy())
     return reply.header('Content-Disposition', 'attachment; filename="' + label + '.tar.gz"')
       .type('application/gzip').send(stream)
@@ -95,7 +98,7 @@ async function* agentRecords(client: PoolClient, id: string, agent: unknown) {
 async function exportAgent(id: string, directory: string, signal: AbortSignal) {
   const client = await db.connect()
   try {
-    await client.query('BEGIN')
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ')
     const { rows: [agent] } = await client.query('SELECT * FROM agents WHERE id=$1 FOR UPDATE', [id])
     if (!agent) throw new RuntimeError(404, 'Agent not found')
     const live = await client.query("SELECT id FROM runs WHERE agent_id=$1 AND status IN ('running','queued') LIMIT 1", [id])

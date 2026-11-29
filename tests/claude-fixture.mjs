@@ -84,8 +84,20 @@ createServer(async (request, response) => {
   if (request.url === '/slack/chat.postMessage') {
     const { channel, text, mrkdwn, link_names, unfurl_links, unfurl_media } = payload
     if (request.headers.authorization !== 'Bearer xoxb-approved-message-fixture' ||
-        channel !== 'C0123456789' || !['OpenBorg approved message', 'OpenBorg lost Slack receipt', 'OpenBorg unconfirmed message', 'The scheduled sheet total is now 5.'].includes(text) ||
+        channel !== 'C0123456789' ||
         [mrkdwn, link_names, unfurl_links, unfurl_media].some(value => value !== false)) {
+      return response.writeHead(400).end()
+    }
+    if (payload.thread_ts === '1795950000.000004' && text.endsWith(' interrupted.')) {
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+    }
+    if (payload.thread_ts) {
+      const expectedThread = text === 'Slack isolated reply' ? '1795950000.000003' : '1795950000.000001'
+      if (!['Slack first reply', 'Slack continued reply', 'Slack isolated reply'].includes(text) ||
+          payload.thread_ts !== expectedThread) return response.writeHead(400).end()
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+    }
+    if (!['OpenBorg approved message', 'OpenBorg lost Slack receipt', 'OpenBorg unconfirmed message', 'The scheduled sheet total is now 5.'].includes(text)) {
       return response.writeHead(400).end()
     }
     if (text === 'OpenBorg lost Slack receipt') {
@@ -114,7 +126,17 @@ createServer(async (request, response) => {
   const sheetOnly = /^Propose a Sheet update using ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
-  if (workflow || sheetOnly) {
+  const slackPrompt = messages[promptIndex]?.content
+  if (slackPrompt === 'Slack recovery fixture') {
+    if (priorAssistantTurns) return
+    block = call('toolu_slack_recovery', 'shell', { command: 'true' })
+  } else if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {
+    const earlier = messages.slice(0, promptIndex).map(item => item.content)
+    const hasThread = earlier.includes('Slack first fixture') && earlier.includes('Slack first reply')
+    if (hasThread !== (slackPrompt === 'Slack continued fixture') ||
+        earlier.some(item => typeof item === 'string' && !item.startsWith('Slack '))) return response.writeHead(422).end()
+    block = { type: 'text', text: slackPrompt.replace('fixture', 'reply') }
+  } else if (workflow || sheetOnly) {
     if (!tools.some(tool => tool.name === 'google_sheets_update')) return response.writeHead(422).end()
     const previous = priorAssistantTurns ? last[0].content[0].text : ''
     const sheet = (workflow ?? sheetOnly)[1]

@@ -16,10 +16,12 @@ import { deliverNotification } from './notifications.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
+import { queueSlackRun, slackTaskAllowed } from './slack-events.ts'
 
 type Run = {
   id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
   automation_id: string | null; ready_attempts: number; current_profile: string; resolution: string
+  slack_binding: string | null; slack_thread: string | null
 }
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
@@ -38,7 +40,7 @@ async function execute(run: Run) {
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
-  let preparing = !!run.automation_id
+  let preparing = !!(run.automation_id || run.slack_binding)
   const timer = setInterval(async () => {
     try {
       const snapshot = output
@@ -52,12 +54,15 @@ async function execute(run: Run) {
     }
   }, 500)
   try {
+    if (run.slack_binding && !await slackTaskAllowed(run.slack_binding, run.agent_id, run.id)) {
+      throw new RuntimeError(403, 'The Slack channel connection is no longer available')
+    }
     const variable = providerSettings[run.provider].requiredEnv
     if (!process.env[variable]) throw new Error('Set ' + variable + ' in the server environment to run this model')
-    if (run.automation_id) {
+    if (preparing) {
       if (run.current_profile !== run.browser_profile) {
         preparing = false
-        throw new RuntimeError(409, 'Select the automation’s browser profile before running it')
+        throw new RuntimeError(409, 'Select the task’s browser profile before running it')
       }
       await runtime(base + '/prepare', 'POST', { profile: run.browser_profile, resolution: run.resolution })
       signal.throwIfAborted()
@@ -66,10 +71,11 @@ async function execute(run: Run) {
     key = lease.key
     preparing = false
     const history = await db.query<{ prompt: string; output: string }>(`
-      SELECT prompt, output FROM runs
-      WHERE agent_id = $1 AND status = 'completed' AND COALESCE(browser_profile, 'default') = $2
-      ORDER BY created_at DESC LIMIT 8
-    `, [run.agent_id, run.browser_profile])
+      SELECT r.prompt, r.output FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id
+      WHERE r.agent_id=$1 AND r.status='completed' AND COALESCE(r.browser_profile,'default')=$2
+        AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END)
+      ORDER BY r.created_at DESC LIMIT 8
+    `, [run.agent_id, run.browser_profile, run.slack_binding, run.slack_thread])
     await runModel[run.provider]({
       model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackConnections: await slackConnections(run.agent_id),
@@ -150,14 +156,16 @@ async function execute(run: Run) {
         error = CASE WHEN cancel_requested THEN NULL ELSE $4 END,
         finished_at = CASE WHEN $3 = 'queued' AND NOT cancel_requested THEN NULL ELSE now() END,
         available_at = CASE WHEN $3 = 'queued' THEN now() + ($5::int * interval '5 seconds') ELSE available_at END
-      WHERE id = $1 RETURNING id, status, automation_id)
+      WHERE id = $1 RETURNING id, agent_id, status, automation_id)
       INSERT INTO notification_outbox (run_id,credential_id,channel,state)
-      SELECT f.id,a.notification_credential,a.notification_channel,'pending' FROM final f
-      JOIN automations a ON a.id=f.automation_id JOIN agents g ON g.id=a.agent_id
+      SELECT f.id,COALESCE(a.notification_credential,b.credential_id),COALESCE(a.notification_channel,b.channel),'pending'
+      FROM final f JOIN agents g ON g.id=f.agent_id
+      LEFT JOIN automations a ON a.id=f.automation_id
+      LEFT JOIN slack_events e ON e.run_id=f.id LEFT JOIN slack_bindings b ON b.id=e.binding_id
       WHERE g.halt_state = 'enabled' AND f.status IN ('completed','failed','cancelled')
         AND NOT EXISTS (SELECT 1 FROM slack_approvals s WHERE s.run_id=f.id AND s.status='uncertain')
         AND NOT EXISTS (SELECT 1 FROM sheets_approvals w WHERE w.run_id=f.id AND w.status='uncertain')
-        AND a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL
+        AND ((a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL) OR b.id IS NOT NULL)
       ON CONFLICT DO NOTHING
     `, [run.id, output, status, error ?? null, run.ready_attempts])
   }
@@ -186,18 +194,26 @@ try {
   if (!shutdown.signal.aborted) await db.query(`
     WITH orphaned AS (
       SELECT r.id, r.automation_id, r.cancel_requested, r.ready_attempts,
+        EXISTS (SELECT 1 FROM slack_events e WHERE e.run_id=r.id) AS slack_task,
         EXISTS (SELECT 1 FROM model_calls c WHERE c.run_id = r.id) AS model_started
       FROM runs r WHERE r.status='running' FOR UPDATE
     ), decisions AS (
-      SELECT id, model_started, automation_id IS NOT NULL AND NOT cancel_requested AND ready_attempts < 3
+      SELECT id, model_started, (automation_id IS NOT NULL OR slack_task) AND NOT cancel_requested AND ready_attempts < 3
         AND NOT model_started AS retry_setup FROM orphaned
-    )
+    ), recovered AS (
     UPDATE runs SET status=CASE WHEN o.retry_setup THEN 'queued' WHEN cancel_requested AND NOT o.model_started
         THEN 'cancelled' ELSE 'interrupted' END,
       available_at=now(), finished_at=CASE WHEN o.retry_setup THEN NULL ELSE now() END,
       error=CASE WHEN o.retry_setup THEN 'Retrying computer setup after restart' WHEN NOT cancel_requested
         THEN 'The dispatcher stopped during this task.' END
-    FROM decisions o WHERE runs.id=o.id
+    FROM decisions o WHERE runs.id=o.id RETURNING runs.id,runs.agent_id,runs.status
+    )
+    INSERT INTO notification_outbox (run_id,credential_id,channel,state)
+    SELECT r.id,b.credential_id,b.channel,'pending'
+    FROM recovered r JOIN agents a ON a.id=r.agent_id
+    JOIN slack_events e ON e.run_id=r.id JOIN slack_bindings b ON b.id=e.binding_id
+    WHERE a.halt_state='enabled' AND r.status IN ('cancelled','interrupted')
+    ON CONFLICT DO NOTHING
   `)
   let notification: Promise<unknown> | undefined
   let catalogRefresh: Promise<void> | undefined
@@ -217,6 +233,7 @@ try {
           .catch(() => console.error('Notification delivery unavailable'))
           .finally(() => { notification = undefined })
         await scheduleDue().catch(() => console.error('Automation schedule unavailable'))
+        await queueSlackRun().catch(() => console.error('Slack queue unavailable'))
       }
       while (active.size < concurrency && !shutdown.signal.aborted) {
         const next = await db.query<Run>(`
@@ -230,8 +247,10 @@ try {
           SELECT claimed.id, claimed.agent_id, claimed.prompt, COALESCE(claimed.provider, agents.provider) AS provider,
             COALESCE(claimed.model, agents.model) AS model,
             COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions,
-            claimed.automation_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution
+            claimed.automation_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution,
+            e.binding_id AS slack_binding,e.thread_ts AS slack_thread
           FROM claimed JOIN agents ON agents.id = claimed.agent_id
+          LEFT JOIN slack_events e ON e.run_id=claimed.id
         `)
         const run = next.rows[0]
         if (!run) break
