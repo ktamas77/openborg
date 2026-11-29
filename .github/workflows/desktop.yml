@@ -14,7 +14,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-    paths: ['apps/desktop/**', 'tests/desktop-package.test.mjs', '.github/workflows/desktop.yml']
+    paths: ['apps/desktop/**', 'bin/verify-desktop-release', 'tests/desktop-package.test.mjs', 'tests/desktop-macos-package.sh', 'tests/linux-package-signing.sh', '.github/workflows/desktop.yml']
     tags: ['v*']
 
 permissions:
@@ -24,7 +24,23 @@ env:
   SIGNED: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.signed) || (github.ref_type == 'tag' && !startsWith(github.ref_name, 'v0.') && !contains(github.ref_name, '-')) }}
 
 jobs:
+  release-check:
+    if: github.ref_type == 'tag' && !startsWith(github.ref_name, 'v0.') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/verify-desktop-release "$GITHUB_REF_NAME"
+
   build:
+    needs: release-check
+    if: ${{ !cancelled() && (needs.release-check.result == 'success' || needs.release-check.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -109,6 +125,19 @@ jobs:
         run: |
           npm run package
           bash sign-linux.sh
+      - name: Rehearse detached signing of the Linux installer
+        if: env.SIGNED != 'true' && runner.os == 'Linux'
+        run: bash ../../tests/linux-package-signing.sh dist/*.deb
+      - name: Install and launch macOS desktop package
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: |
+          shopt -s nullglob
+          installers=(apps/desktop/dist/*.dmg)
+          test "${#installers[@]}" -eq 1
+          npm ci
+          npm run build
+          bash tests/desktop-macos-package.sh "${installers[0]}"
       - name: Install and launch Windows desktop package
         if: runner.os == 'Windows'
         shell: pwsh
@@ -137,12 +166,11 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     needs: build
     permissions:
       contents: write
-      actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -160,9 +188,6 @@ jobs:
           title="OpenBorg $TAG desktop preview"
           assets=(packages/*.dmg packages/*.deb packages/*.exe)
           if [[ "$SIGNED" == true ]]; then
-            test "$TAG" = "v$(node -p "require('./package.json').version")"
-            release_sha=$(git rev-parse HEAD)
-            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$release_sha&status=success" --jq .total_count)" -gt 0
             test -f packages/OpenBorg-Linux-key.asc
             compgen -G 'packages/*.deb.asc'
             assets+=(packages/*.asc)

@@ -8,6 +8,7 @@ import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
 import type { ToolResult } from './model-tools.ts'
 import { summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
+import { providerOutputFilter } from './provider-output.ts'
 import { serviceConnections, githubConnections, slackConnections, mcpConnections, useService, useGitHub, useSlack, useMCP } from './vault.ts'
 import { isServiceKind } from './service-kinds.ts'
 import { scheduleDue } from './automations.ts'
@@ -17,6 +18,7 @@ import { proposeAgentName } from './agent-name.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
+import { maintainVaultAudit, vaultAuditRetentionDays } from './audit-retention.ts'
 import { importSlackAttachments, queueSlackRun, reactToSlackTask, slackTaskAllowed, slackThreadReactions, updateSlackRunSession } from './slack-events.ts'
 
 type Run = {
@@ -27,6 +29,7 @@ type Run = {
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
+const auditRetentionDays = vaultAuditRetentionDays(process.env.OPENBORG_VAULT_AUDIT_RETENTION_DAYS)
 const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, openrouter: runOpenRouter, compatible: runCompatible }
 const terminate = () => shutdown.abort()
 process.on('SIGTERM', terminate)
@@ -36,6 +39,8 @@ async function execute(run: Run) {
   const base = '/agents/' + run.agent_id
   const abort = new AbortController()
   const signal = AbortSignal.any([abort.signal, shutdown.signal, AbortSignal.timeout(300000)])
+  const providerKey = run.provider === 'compatible' ? 'OPENBORG_COMPATIBLE_API_KEY' : providerSettings[run.provider].requiredEnv
+  const filter = providerOutputFilter(process.env[providerKey])
   let output = ''
   let saved = ''
   let key: string | undefined
@@ -91,7 +96,7 @@ async function execute(run: Run) {
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
       ]), { role: 'user', content: run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
-      output: delta => { output += delta },
+      output: delta => { output += filter.write(delta) },
       beginCall: async round => {
         const { rowCount } = await db.query(`
           INSERT INTO model_calls (run_id, round, provider, model)
@@ -106,7 +111,7 @@ async function execute(run: Run) {
           UPDATE model_calls SET model = $3, input_tokens = $4, output_tokens = $5,
             cache_read_tokens = $6, cache_write_tokens = $7, reasoning_tokens = $8, estimated_micros = $9, rate = $10
           WHERE run_id = $1 AND round = $2 AND input_tokens IS NULL
-        `, [run.id, round, usage.model, record.inputTokens, record.outputTokens, record.cacheRead,
+        `, [run.id, round, filter.redact(usage.model), record.inputTokens, record.outputTokens, record.cacheRead,
           record.cacheWrite, record.reasoningTokens, record.estimatedMicros, record.rate])
       },
       tool: async (name, input) => {
@@ -155,6 +160,7 @@ async function execute(run: Run) {
     }
   } finally {
     clearInterval(timer)
+    output += filter.finish()
     if (status === 'interrupted') await runtime(base + '/recover', 'POST', {})
     else if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
     await recoverApprovals(run.id)
@@ -177,7 +183,7 @@ async function execute(run: Run) {
         AND NOT EXISTS (SELECT 1 FROM sheets_approvals w WHERE w.run_id=f.id AND w.status='uncertain')
         AND ((a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL) OR b.id IS NOT NULL)
       ON CONFLICT DO NOTHING
-    `, [run.id, output, status, error ?? null, run.ready_attempts])
+    `, [run.id, output, status, error ? filter.redact(error) : null, run.ready_attempts])
   }
 }
 
@@ -230,6 +236,7 @@ try {
     `)
     await Promise.all(recovered.rows.map(({ run_id }) => updateSlackRunSession(run_id, 'active', shutdown.signal)))
   }
+  const auditExpiration = auditRetentionDays && maintainVaultAudit(auditRetentionDays, shutdown.signal)
   let notification: Promise<unknown> | undefined
   let catalogRefresh: Promise<void> | undefined
   let catalogStartup = true
@@ -280,7 +287,7 @@ try {
     }
     await sleep(400, undefined, { signal: shutdown.signal }).catch(() => {})
   }
-  await Promise.allSettled([...active.values(), notification, catalogRefresh])
+  await Promise.allSettled([...active.values(), notification, catalogRefresh, auditExpiration])
 } finally {
   lock.release()
   await db.end()

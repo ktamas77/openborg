@@ -112,12 +112,13 @@ deploy() {
 
 quiesced() {
   need docker
-  local active
+  local active guests
   active=$(docker compose ps --status running --services)
   if printf '%s\n' "$active" | grep -Eq '^(api|dispatcher|runtime)$'; then
     fail 'Stop api, dispatcher, and runtime before backing up or restoring.'
   fi
-  [[ -z "$(docker ps --filter label=org.openborg.agent --format '{{.ID}}')" ]] || fail 'Stop all OpenBorg agent computers first.'
+  guests=$(docker ps --filter label=org.openborg.agent --format '{{.ID}}') || fail 'Could not check for running agent computers.'
+  [[ -z "$guests" ]] || fail 'Stop all OpenBorg agent computers first.'
   printf '%s\n' "$active" | grep -qx db || fail 'Start the db Compose service.'
 }
 
@@ -162,9 +163,10 @@ checksum() {
 backup() {
   [[ $# == 1 ]] || fail 'Specify a new backup directory.'
   quiesced
-  local dest=$1 volume archive database_image
+  local dest=$1 volume archive database_image volumes
   database_image=$(docker compose images -q db)
   [[ -n "$database_image" ]] || fail 'Could not resolve the installed PostgreSQL image.'
+  volumes=$(docker volume ls --format '{{.Name}}') || fail 'Could not list agent volumes for backup.'
   umask 077
   mkdir -m 700 -- "$dest"
   local files=(database.dump)
@@ -175,7 +177,7 @@ backup() {
     docker run --rm --network none --read-only --entrypoint tar \
       --mount "type=volume,src=$volume,dst=/volume,readonly" "$database_image" -czf - -C /volume . > "$dest/$archive"
     files+=("$archive")
-  done < <(docker volume ls --format '{{.Name}}')
+  done <<< "$volumes"
   (cd "$dest" && checksum "${files[@]}" > SHA256SUMS)
   printf 'Backup saved in %s. Store your .env and vault key separately.\n' "$dest"
 }
@@ -207,13 +209,15 @@ restore() {
   (cd "$dest" && checksum -c SHA256SUMS)
   local restored=()
   for volume in "${volumes[@]}"; do
-    docker volume create "$volume" >/dev/null
-    restored+=("$volume")
-    if ! docker run --rm -i --network none --read-only --entrypoint tar \
-      --mount "type=volume,src=$volume,dst=/volume" "$database_image" -xzf - -C /volume < "$dest/$volume.tar.gz"; then
-      docker volume rm "${restored[@]}" >/dev/null
-      fail 'Failed to restore a volume.'
+    if docker volume create "$volume" >/dev/null; then
+      restored+=("$volume")
+      if docker run --rm -i --network none --read-only --entrypoint tar \
+        --mount "type=volume,src=$volume,dst=/volume" "$database_image" -xzf - -C /volume < "$dest/$volume.tar.gz"; then
+        continue
+      fi
     fi
+    if (("${#restored[@]}")); then docker volume rm "${restored[@]}" >/dev/null; fi
+    fail "Failed to restore volume: $volume"
   done
   if ! docker compose exec -T db pg_restore -U openborg -d openborg --exit-on-error --single-transaction --no-owner --no-privileges < "$dest/database.dump"; then
     if (("${#restored[@]}")); then docker volume rm "${restored[@]}" >/dev/null; fi
