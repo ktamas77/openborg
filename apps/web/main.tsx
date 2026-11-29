@@ -7,6 +7,9 @@ import {
 import './style.css'
 import { Billing } from './billing.tsx'
 import { McpKeys } from './mcp-keys.tsx'
+import { SlackFileShare } from './slack-file-share.tsx'
+import { StateExport } from './state-export.tsx'
+import { SlackWorkspaces } from './slack-workspaces.tsx'
 import { Vault } from './vault.tsx'
 import { Automations } from './automations.tsx'
 import { Files } from './files.tsx'
@@ -238,12 +241,12 @@ function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => voi
       void save({ credential, channel: form.get('channel'), users: String(form.get('users') ?? '').split(/[\s,]+/).filter(Boolean) })
     }}>
       <h2 id="slack-channel-title">Slack channel</h2>
-      {settings && !settings.configured && <p>Set up Slack Events on the server to connect this agent.</p>}
+      {settings && !settings.configured && <p>Add a Slack workspace in Settings to connect this agent.</p>}
       {settings?.configured && !settings.connections.length && <p>Grant this agent a Slack bot credential in Vault first.</p>}
       {settings?.configured && !!settings.connections.length && <>
         <p>Allowed Slack users can run this agent by mentioning the bot. Everyone in the channel can read its replies.</p>
-        <label>Slack credential<select value={credential} required onChange={event => setCredential(event.target.value)}>
-          {!connection && <option value="">Choose a credential</option>}
+        <label>Slack workspace<select value={credential} required onChange={event => setCredential(event.target.value)}>
+          {!connection && <option value="">Choose a workspace</option>}
           {settings.connections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>
         <label>Slack channel ID<select key={credential} name="channel" required defaultValue={settings.binding?.credential_id === credential ? settings.binding?.channel : undefined}>
@@ -357,7 +360,9 @@ function ApprovalCard({ label, destination, status, canDecide, disabled, onDecis
 }
 
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
+  const [exporting, setExporting] = useState(false)
   const [editingModel, setEditingModel] = useState(false)
+  const [sharingFile, setSharingFile] = useState<string>()
   const [renaming, setRenaming] = useState(false)
   const [editingSlack, setEditingSlack] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -477,6 +482,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
         <button onClick={() => setRenaming(true)}>Rename</button>
         <button onClick={() => setEditingModel(true)}>Model</button>
+        <button onClick={() => setExporting(true)}>Export</button>
         <button onClick={() => setEditingSlack(true)}>Slack</button>
         <span className={'status ' + computer.status} role="status"><i />
           {computer.haltState === 'stopping' ? 'Stopping agent…' : halted ? 'Agent halted' : computer.status}
@@ -492,7 +498,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
     {renaming && <RenameAgent agent={agent} close={() => setRenaming(false)} saved={updated => { onUpdate(updated); setRenaming(false) }} />}
+    {exporting && <StateExport agent={agent} canExport={computer.status === 'stopped' && !running} close={() => setExporting(false)} />}
     {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
+    {sharingFile && <SlackFileShare agent={agent.id} run={sharingFile} close={() => setSharingFile(undefined)} request={api} />}
     {editingSlack && <SlackChannelSettings agent={agent} close={() => setEditingSlack(false)} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
@@ -509,6 +517,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
+              {run.slack_user && online && <button onClick={() => setSharingFile(run.id)}>Share file in Slack</button>}
               {run.rename_proposal && <ApprovalCard label="Proposed agent name" destination={run.rename_proposal.name}
                 status={run.rename_proposal.status === 'pending' ? 'expired' : run.rename_proposal.status}
                 canDecide={run.rename_proposal.status === 'pending' && run.rename_proposal.original === agent.name &&
@@ -579,6 +588,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
 function App() {
   const [agents, setAgents] = useState<Agent[]>()
   const [mcpKeys, setMcpKeys] = useState(false)
+  const [exportSettings, setExportSettings] = useState(false)
+  const [slackWorkspaces, setSlackWorkspaces] = useState(false)
   const [manageKeys, setManageKeys] = useState(false)
   const [billing, setBilling] = useState(false)
   const [googleResult, setGoogleResult] = useState(() => new URLSearchParams(location.search).get('vault') ?? undefined)
@@ -641,7 +652,13 @@ function App() {
         <span className="avatar">{agent.name.slice(0, 2).toUpperCase()}</span>{agent.name}
       </button>)}</nav>
       <button className="automation-nav" onClick={() => setAutomations(true)}>Automations</button>
-      <div className="account"><button onClick={() => setVault(true)}>Vault</button><button onClick={() => setBilling(true)}>Profile</button><button onClick={() => setMcpKeys(true)}>MCP keys</button>{browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
+      <div className="account">
+      <button onClick={() => setVault(true)}>Vault</button>
+      <button onClick={() => setBilling(true)}>Profile</button>
+      <button onClick={() => setSlackWorkspaces(true)}>Settings</button>
+      <button onClick={() => setExportSettings(true)}>Export settings</button>
+      <button onClick={() => setMcpKeys(true)}>MCP keys</button>
+      {browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
       <button onClick={() => setDownloads(true)}>Desktop app</button>
       <button className="signout" onClick={async () => {
         try { await api('/logout', {}); setAgents(undefined); setError('') }
@@ -656,6 +673,8 @@ function App() {
     </div>}
     {automations && <Automations agents={agents} close={() => setAutomations(false)} request={api} />}
     {mcpKeys && <McpKeys agents={agents} close={() => setMcpKeys(false)} request={api} />}
+    {exportSettings && <StateExport close={() => setExportSettings(false)} />}
+    {slackWorkspaces && <SlackWorkspaces close={() => setSlackWorkspaces(false)} request={api} />}
     {vault && <Vault close={() => { setVault(false); setGoogleResult(undefined) }} agents={agents} request={api} googleResult={googleResult} />}
     {billing && <Billing close={() => setBilling(false)} />}
     {downloads && <DownloadDesktop close={() => setDownloads(false)} request={api} />}

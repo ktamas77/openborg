@@ -17,7 +17,7 @@ import { proposeAgentName } from './agent-name.ts'
 import { db, migrate } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
-import { queueSlackRun, slackTaskAllowed } from './slack-events.ts'
+import { importSlackAttachments, queueSlackRun, reactToSlackTask, slackTaskAllowed, slackThreadReactions, updateSlackRunSession } from './slack-events.ts'
 
 type Run = {
   id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
@@ -58,6 +58,8 @@ async function execute(run: Run) {
     if (run.slack_binding && !await slackTaskAllowed(run.slack_binding, run.agent_id, run.id)) {
       throw new RuntimeError(403, 'The Slack channel connection is no longer available')
     }
+    if (run.slack_binding) await updateSlackRunSession(run.id, 'processing', signal)
+    signal.throwIfAborted()
     const variable = providerSettings[run.provider].requiredEnv
     if (!process.env[variable]) throw new Error('Set ' + variable + ' in the server environment to run this model')
     if (preparing) {
@@ -77,15 +79,18 @@ async function execute(run: Run) {
         AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END)
       ORDER BY r.created_at DESC LIMIT 8
     `, [run.agent_id, run.browser_profile, run.slack_binding, run.slack_thread])
+    const attachments = run.slack_thread ? await importSlackAttachments(run.id, key, signal) : ''
+    const reactions = run.slack_binding && run.slack_thread ? await slackThreadReactions(run.slack_binding, run.slack_thread) : ''
     await runModel[run.provider]({
       model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
+      slackThread: !!run.slack_thread,
       slackConnections: await slackConnections(run.agent_id),
       serviceConnections: await serviceConnections(run.agent_id),
       mcpConnections: await mcpConnections(run.agent_id),
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
-      ]), { role: 'user', content: run.prompt }],
+      ]), { role: 'user', content: run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
       output: delta => { output += delta },
       beginCall: async round => {
         const { rowCount } = await db.query(`
@@ -114,6 +119,7 @@ async function execute(run: Run) {
         if (name === 'propose_agent_name') return proposeAgentName(run.id, input)
         if (name === 'github') return useGitHub(run.agent_id, input, signal)
         if (name === 'google_sheets_update') return proposeSheetUpdate(run.id, run.agent_id, input, signal)
+        if (name === 'slack_react' && run.slack_thread) return reactToSlackTask(run.id, input, signal)
         if (name === 'slack_send') return proposeSlackMessage(run.id, run.agent_id, input, signal)
         if (name === 'slack_history') return useSlack(run.agent_id, input, signal)
         if (isServiceKind(name)) return useService(name, run.agent_id, input, signal)
@@ -152,6 +158,7 @@ async function execute(run: Run) {
     if (status === 'interrupted') await runtime(base + '/recover', 'POST', {})
     else if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
     await recoverApprovals(run.id)
+    if (run.slack_binding) await updateSlackRunSession(run.id, 'active', AbortSignal.timeout(4000))
     await db.query(`
       WITH final AS (UPDATE runs SET output = $2, status = CASE
         WHEN cancel_requested AND $3::text <> 'interrupted' THEN 'cancelled' ELSE $3 END,
@@ -164,7 +171,8 @@ async function execute(run: Run) {
       FROM final f JOIN agents g ON g.id=f.agent_id
       LEFT JOIN automations a ON a.id=f.automation_id
       LEFT JOIN slack_events e ON e.run_id=f.id LEFT JOIN slack_bindings b ON b.id=e.binding_id
-      WHERE g.halt_state = 'enabled' AND f.status IN ('completed','failed','cancelled')
+      WHERE g.halt_state = 'enabled'
+        AND (f.status IN ('completed','failed','cancelled') OR f.status='interrupted' AND b.id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM slack_approvals s WHERE s.run_id=f.id AND s.status='uncertain')
         AND NOT EXISTS (SELECT 1 FROM sheets_approvals w WHERE w.run_id=f.id AND w.status='uncertain')
         AND ((a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL) OR b.id IS NOT NULL)
@@ -193,7 +201,8 @@ try {
       }
     }
   }
-  if (!shutdown.signal.aborted) await db.query(`
+  if (!shutdown.signal.aborted) {
+    const recovered = await db.query<{ run_id: string }>(`
     WITH orphaned AS (
       SELECT r.id, r.automation_id, r.mcp_key_id, r.cancel_requested, r.ready_attempts,
         EXISTS (SELECT 1 FROM slack_events e WHERE e.run_id=r.id) AS slack_task,
@@ -209,14 +218,18 @@ try {
       error=CASE WHEN o.retry_setup THEN 'Retrying computer setup after restart' WHEN NOT cancel_requested
         THEN 'The dispatcher stopped during this task.' END
     FROM decisions o WHERE runs.id=o.id RETURNING runs.id,runs.agent_id,runs.status
+    ), notices AS (
+      INSERT INTO notification_outbox (run_id,credential_id,channel,state)
+      SELECT r.id,b.credential_id,b.channel,'pending'
+      FROM recovered r JOIN agents a ON a.id=r.agent_id
+      JOIN slack_events e ON e.run_id=r.id JOIN slack_bindings b ON b.id=e.binding_id
+      WHERE a.halt_state='enabled' AND r.status IN ('cancelled','interrupted')
+      ON CONFLICT DO NOTHING
     )
-    INSERT INTO notification_outbox (run_id,credential_id,channel,state)
-    SELECT r.id,b.credential_id,b.channel,'pending'
-    FROM recovered r JOIN agents a ON a.id=r.agent_id
-    JOIN slack_events e ON e.run_id=r.id JOIN slack_bindings b ON b.id=e.binding_id
-    WHERE a.halt_state='enabled' AND r.status IN ('cancelled','interrupted')
-    ON CONFLICT DO NOTHING
-  `)
+    SELECT r.id AS run_id FROM recovered r JOIN slack_events e ON e.run_id=r.id
+    `)
+    await Promise.all(recovered.rows.map(({ run_id }) => updateSlackRunSession(run_id, 'active', shutdown.signal)))
+  }
   let notification: Promise<unknown> | undefined
   let catalogRefresh: Promise<void> | undefined
   let catalogStartup = true

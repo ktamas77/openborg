@@ -3,8 +3,9 @@ import { Writable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
-import Fastify from 'fastify'
+import Fastify, { type FastifyReply } from 'fastify'
 import Docker from 'dockerode'
+import { databaseArchive, volumeArchive } from './archive.ts'
 import { WebSocket, WebSocketServer } from 'ws'
 import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from '../control/workspace-files.ts'
 
@@ -207,7 +208,7 @@ async function start(id: string, resolution: string, profile: string) {
 app.addHook('onRequest', async (request, reply) => {
   if (request.url === '/health') return
   const route = request.routeOptions.url
-  const permission = route === '/agents/:id/tools/:key' || route === '/agents/:id/prepare' || route === '/agents/:id/recover' ? 'run'
+  const permission = route === '/agents/:id/tools/:key' || route === '/agents/:id/import/:key' || route === '/agents/:id/prepare' || route === '/agents/:id/recover' ? 'run'
     : route === '/agents/:id/lease' || route === '/agents/:id/lease/:key' ? undefined : 'owner'
   const header = request.headers.authorization
   if (permission ? !authorized(permission, header) : !authorized('owner', header) && !authorized('run', header)) {
@@ -227,6 +228,27 @@ app.get<{ Params: { id: string } }>('/agents/:id', async request => {
   const id = idSchema.parse(request.params.id)
   return { status: await checkComputer(id), ownerControl: state(id)?.mode === 'owner' }
 })
+app.get('/archives/database', async (_request, reply) => {
+  const payload = await databaseArchive(docker, process.env.OPENBORG_COMPOSE_PROJECT ?? 'openborg')
+  reply.raw.once('close', () => payload.destroy())
+  return reply.type('application/octet-stream').send(payload)
+})
+app.get<{ Params: { id: string; kind: string } }>('/agents/:id/archives/:kind', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const kind = z.enum(['home','workspace']).parse(request.params.kind)
+  if (state(id) || lifecycle.has(id) || await checkComputer(id) !== 'stopped') {
+    return reply.code(409).send({ error: 'Stop the computer before exporting its state' })
+  }
+  const volume = 'openborg-' + kind + '-' + id
+  try { await docker.getVolume(volume).inspect() }
+  catch (failure) {
+    if (missing(failure)) return reply.code(204).send()
+    throw failure
+  }
+  const payload = await volumeArchive(docker, image, volume)
+  reply.raw.once('close', () => payload.destroy())
+  return reply.type('application/gzip').send(payload)
+})
 const fileCommand = '/opt/openborg/workspace-files.mjs'
 app.get<{ Params: { id: string } }>('/agents/:id/files', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
@@ -244,16 +266,29 @@ app.get<{ Params: { id: string; name: string } }>('/agents/:id/files/:name', asy
   if (result.exitCode !== 0) return reply.code(404).send({ error: 'Workspace file unavailable' })
   return { data: result.output.toString('base64') }
 })
-app.post<{ Params: { id: string } }>('/agents/:id/files', { bodyLimit: maxWorkspaceRequest }, async (request, reply) => {
-  const id = idSchema.parse(request.params.id)
-  const { name, data } = workspaceUpload.parse(request.body)
-  const bytes = Buffer.from(data, 'base64')
+async function writeWorkspaceFile(id: string, data: unknown, reply: FastifyReply) {
+  const upload = workspaceUpload.parse(data)
+  const bytes = Buffer.from(upload.data, 'base64')
   if (bytes.byteLength > maxWorkspaceBytes) return reply.code(413).send({ error: 'This file is larger than 4 MiB' })
-  if (await checkComputer(id) !== 'running') return reply.code(409).send({ error: 'Start the computer before uploading' })
-  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'write', name], desk, 1024, bytes)
+  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'write', upload.name], desk, 1024, bytes)
   if (result.exitCode === 4) return reply.code(409).send({ error: 'A file with that name already exists' })
   if (result.exitCode !== 0) throw new Error('Workspace upload failed')
-  return reply.code(201).send({ name })
+  return reply.code(201).send({ name: upload.name })
+}
+app.post<{ Params: { id: string } }>('/agents/:id/files', { bodyLimit: maxWorkspaceRequest }, async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  if (await checkComputer(id) !== 'running') return reply.code(409).send({ error: 'Start the computer before uploading' })
+  return writeWorkspaceFile(id, request.body, reply)
+})
+app.post<{ Params: { id: string; key: string } }>('/agents/:id/import/:key', { bodyLimit: maxWorkspaceRequest }, async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const lease = state(id)
+  if (lease?.mode !== 'run' || lease.key !== request.params.key || lease.busy) {
+    return reply.code(409).send({ error: 'An active run lease is required' })
+  }
+  lease.busy = true
+  try { return await writeWorkspaceFile(id, request.body, reply) }
+  finally { lease.busy = false }
 })
 app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   const id = idSchema.parse(request.params.id)

@@ -88,9 +88,17 @@ Use **Test connection** to verify that Slack accepts the token, including tokens
 ### Talk to an agent in Slack
 
 1. Add the `app_mentions:read` and `chat:write` bot scopes to your Slack app, reinstall the app, and invite the bot to each channel you want to connect.
-2. Set `OPENBORG_SLACK_SIGNING_SECRET` in the server's private `.env` to the app's signing secret. Apply it with `docker compose up -d api dispatcher`. In Slack Event Subscriptions, use `https://your-openborg-host/api/slack/events` and subscribe to the `app_mention` bot event. Slack must be able to reach the HTTPS endpoint.
-3. Save the matching bot token in Vault, set the allowed channel IDs, and grant the credential to an agent. On the agent's workspace, choose **Slack**, select its channel, and enter the Slack member IDs allowed to talk to it.
+2. Save the matching bot token in **Vault** with its allowed channel IDs. Open **Settings → Slack workspaces**, choose the credential, enter the Slack app signing secret, and add the workspace. Repeat for other Slack workspaces.
+3. Paste the workspace’s **Slack Events URL** into that app’s Slack Event Subscriptions and subscribe to the `app_mention` bot event. Slack must be able to reach the HTTPS endpoint. In Vault, grant the bot credential to the agent. In the agent’s workspace, open **Slack**, choose one workspace and channel, and add the member IDs allowed to talk to it.
 4. Mention the bot with a task. Mention it again in the same thread to continue the conversation. Each channel routes to one agent. Check the OpenBorg conversation for task status and any separate tool approvals.
+
+Existing installations can keep their environment-based event URL until they register in Settings. Register with the same Vault credential to preserve current channel assignments. Disconnect agents first if switching to a different bot credential. After registration, use the displayed workspace URL.
+
+For Slack's native **Working…** and **Stop** controls, enable Agent View for the Slack app, subscribe to the `agent_session_stopped` bot event, and reinstall the app. Approved Slack members can stop the current task in that thread. The agent posts a cancellation reply when the task has stopped. [Slack agent sessions](https://docs.slack.dev/ai/agent-sessions/)
+
+To exchange emoji reactions, grant the bot `reactions:read` and `reactions:write`, subscribe to `reaction_added` and `reaction_removed`, and reinstall the app. The agent sees recent reactions on known messages in that thread on its next turn. Ask it to react to your current message. [Slack reaction events](https://docs.slack.dev/reference/events/reaction_added/)
+
+For file exchange, add `files:read` and `files:write` to the bot. Attach images or files in a mention to import up to three files of up to 4 MiB each into the agent’s workspace. To send a workspace file, open the Slack run in OpenBorg, choose **Share file in Slack**, review the filename, and approve it. OpenBorg checks that the file is unchanged before publishing it to that run’s thread. [Slack file access](https://docs.slack.dev/reference/methods/files.info/) · [Slack upload flow](https://docs.slack.dev/reference/methods/files.getUploadURLExternal/)
 
 The agent's replies are visible to everyone in the selected channel. Choose a channel and agent permissions appropriate for that audience. The owner can disconnect the channel in the workspace. [Slack Events API](https://docs.slack.dev/apis/events-api/) · [App mentions](https://docs.slack.dev/reference/events/app_mention/) · [Slack request verification](https://docs.slack.dev/authentication/verifying-requests-from-slack/)
 
@@ -181,6 +189,10 @@ node --env-file=.env tests/connected-release.mjs "$AUTOMATION_ID" \
 ```
 
 ## Back up and restore
+
+In the web workspace, stop an agent’s computer and choose **Export → Download .tar.gz**. This produces its settings, profiles, automation and run history in JSON, plus archives of its persistent home and workspace. An agent that has never started has no volume archives.
+
+Choose **Export settings → Download .tar.gz** for the global PostgreSQL dump. It includes settings, account state, schedules, and encrypted vault records. It does not contain agent home or workspace volumes or the deployment’s `.env`. Extract the outer archive into a fresh directory and use the global dump with the restore command below. Use the full CLI backup to restore the database and all volumes together on a fresh host. Per-agent JSON and volume imports through the web UI remain planned.
 
 Stop agent computers in the app and stop the API, dispatcher, and runtime services. Keep the database up.
 

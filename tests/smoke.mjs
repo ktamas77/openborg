@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHmac, generateKeyPairSync } from 'node:crypto'
+import { createHash, createHmac, generateKeyPairSync } from 'node:crypto'
 import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
 import { verifyConnectedWorkflow } from './connected-release.mjs'
@@ -505,12 +505,12 @@ const slackEvent = (eventId, text, ts, fields = {}) => ({
   type: 'event_callback', team_id: 'T0123456789', event_id: eventId,
   event: { type: 'app_mention', user: slackMember, channel: chatBinding.channel, text: '<@U9999999999> ' + text, ts, ...fields },
 })
-async function slackCallback(event, { stale = false, altered = false } = {}) {
+async function slackCallback(event, { stale = false, altered = false, workspace = '', secret = 'openborg-slack-fixture-signing-key' } = {}) {
   const body = JSON.stringify(event, null, 1)
   const timestamp = String(Math.floor(Date.now() / 1000) - (stale ? 360 : 0))
-  const signature = 'v0=' + createHmac('sha256', 'openborg-slack-fixture-signing-key')
+  const signature = 'v0=' + createHmac('sha256', secret)
     .update('v0:' + timestamp + ':' + body).digest('hex')
-  return fetch(origin + '/api/slack/events', {
+  return fetch(origin + '/api/slack/events' + (workspace ? '/' + workspace : ''), {
     method: 'POST', body: altered ? body + ' ' : body, headers: {
       'content-type': 'application/json', 'x-slack-request-timestamp': timestamp, 'x-slack-signature': signature,
     },
@@ -532,6 +532,16 @@ for (const event of [
 ]) assert.equal((await slackCallback(event)).status, 200)
 await until(async () => (await call(base + '/runs')).some(run => run.slack_user && run.slack_reply === 'sent'), 'first Slack reply')
 await call(base + '/slack', { ...chatBinding, users: [slackMember, 'U2222222222'] })
+const reactEvent = (id, type, reaction, ts, event_ts) => ({
+  type: 'event_callback', event_id: id, team_id: 'T0123456789',
+  event: { type, user: slackMember, reaction, item: { type: 'message', channel: chatBinding.channel, ts }, event_ts },
+})
+for (const event of [
+  reactEvent('Ev000000015', 'reaction_added', 'thumbsup', '1795951000.000001', '1795951000.000010'),
+  reactEvent('Ev000000016', 'reaction_removed', 'heart', firstThread, '1795951000.000012'),
+  reactEvent('Ev000000017', 'reaction_added', 'heart', firstThread, '1795951000.000011'),
+  reactEvent('Ev000000018', 'reaction_added', 'eyes', '1795951000.000003', '1795951000.000011'),
+]) assert.equal((await slackCallback(event)).status, 200)
 for (const event of [followSlack, separateSlack]) assert.equal((await slackCallback(event)).status, 200)
 const slackRuns = await until(async () => {
   const runs = (await call(base + '/runs')).filter(run => run.slack_user)
@@ -542,6 +552,49 @@ assert.deepEqual(slackRuns.map(run => [run.slack_user, run.status, run.output]),
   [slackMember, 'completed', 'Slack continued reply'],
   [slackMember, 'completed', 'Slack isolated reply'],
 ])
+const reactPrompt = 'Slack react fixture'
+assert.equal((await slackCallback(slackEvent('Ev000000019', reactPrompt, '1795950000.000006'))).status, 200)
+const reacted = await until(async () => (await call(base + '/runs')).find(run =>
+  run.prompt === reactPrompt && run.slack_reply === 'sent'), 'agent reaction and reply')
+assert.deepEqual(reacted.activity, ['slack_react','slack_react'])
+assert.ok((await call('/api/vault')).audit.some(entry => entry.detail === 'reaction C0123456789' && entry.action === 'used'))
+assert.equal(reacted.output, 'Slack confirmed the reaction.')
+
+const sharePath = base + '/runs/' + reacted.id + '/slack-file'
+const fileForShare = Buffer.from(upload.data, 'base64')
+assert.deepEqual(await call(sharePath, { name: upload.name }), {
+  name: upload.name, size: fileForShare.length, channel: chatBinding.channel,
+  digest: createHash('sha256').update(fileForShare).digest('hex'),
+})
+await call(sharePath, { name: upload.name, digest: '0'.repeat(64) }, { status: 409 })
+await call(secondPath + '/runs/' + reacted.id + '/slack-file', { name: upload.name }, { status: 404 })
+
+const stopThread = '1795950000.000005'
+const livePrompt = 'Slack stop fixture'
+assert.equal((await slackCallback(slackEvent('Ev000000008', livePrompt, stopThread))).status, 200)
+const stoppable = await until(async () => (await call(base + '/runs')).find(run =>
+  run.prompt === livePrompt && run.activity.includes('shell')), 'Slack run is working')
+const stoppedEvent = (id, fields = {}, team = 'T0123456789') => ({
+  type: 'event_callback', team_id: team, event_id: id,
+  event: {
+    type: 'agent_session_stopped', channel: chatBinding.channel, user: slackMember, thread_ts: stopThread,
+    event_ts: (Date.now() / 1000 + 1).toFixed(6), streaming_message_ts: [], ...fields,
+  },
+})
+for (const event of [
+  stoppedEvent('Ev000000009', { user: 'U9999999999' }),
+  stoppedEvent('Ev000000010', { thread_ts: firstThread }),
+  stoppedEvent('Ev000000011', {}, 'T9999999999'),
+  stoppedEvent('Ev000000012', { event_ts: '1795750000.000000' }),
+]) assert.equal((await slackCallback(event)).status, 200)
+assert.equal((await getRun(stoppable.id)).cancel_requested, false)
+const stopEvent = stoppedEvent('Ev000000013')
+assert.equal((await slackCallback(stopEvent, { altered: true })).status, 401)
+assert.equal((await slackCallback(stopEvent)).status, 200)
+assert.equal((await slackCallback(stopEvent)).status, 200)
+await until(async () => (await getRun(stoppable.id))?.slack_reply === 'sent', 'Slack status cleared and cancellation reply sent')
+assert.equal((await getRun(stoppable.id)).status, 'cancelled')
+
 if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   const prompt = 'Slack recovery fixture'
   assert.equal((await slackCallback(slackEvent('Ev000000007', prompt, '1795950000.000004'))).status, 200)
@@ -553,6 +606,47 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   assert.equal((await getRun(pending.id)).status, 'interrupted')
 }
 assert.deepEqual(await call(base + '/slack', { disconnect: true }), { connected: false })
+
+const firstSecret = 'openborg-first-workspace-signing-key'
+const secondSecret = 'openborg-second-workspace-signing-key'
+const settingsPath = '/api/settings/slack'
+const otherSlack = await call('/api/vault', {
+  name: 'Second fixture bot', kind: 'slack_bot',
+  slack: { token: 'xoxb-second-workspace-fixture', channels: ['C0123456789'], messages: true },
+}, { status: 201 })
+await call('/api/vault/' + otherSlack.id + '/grants', { agent: second.id, allow: true })
+const alternateSlack = await call('/api/vault', {
+  name: 'Alternate first workspace credential', kind: 'slack_bot',
+  slack: { token: 'xoxb-approved-message-fixture', channels: ['C0123456789'] },
+}, { status: 201 })
+await call(base + '/slack', chatBinding)
+await call(settingsPath, { name: 'Wrong legacy credential', credential: alternateSlack.id, secret: firstSecret }, { status: 409 })
+const workspaceA = await call(settingsPath, { name: 'First workspace', credential: sendCredential.id, secret: firstSecret }, { status: 201 })
+const workspaceB = await call(settingsPath, { name: 'Second workspace', credential: otherSlack.id, secret: secondSecret }, { status: 201 })
+assert.equal(workspaceA.team_id, 'T0123456789')
+assert.equal(workspaceB.team_id, 'T2222222222')
+const registered = await call(settingsPath)
+assert.equal(registered.workspaces.length, 2)
+assert.ok(!JSON.stringify(registered).includes(firstSecret))
+assert.ok(!JSON.stringify(registered).includes(secondSecret))
+assert.deepEqual(await (await slackCallback(challenge, { workspace: workspaceB.id, secret: secondSecret })).json(), { challenge: challenge.challenge })
+assert.equal((await slackCallback(challenge, { workspace: workspaceB.id, secret: firstSecret })).status, 401)
+await call(base + '/slack', chatBinding)
+await call(secondPath + '/slack', { ...chatBinding, credential: otherSlack.id })
+const fromFirst = slackEvent('Ev000000014', 'Slack isolated fixture', '1795950000.000003')
+assert.equal((await slackCallback(fromFirst, { workspace: workspaceB.id, secret: secondSecret })).status, 200)
+assert.equal((await slackCallback(fromFirst)).status, 200)
+assert.equal((await slackCallback(fromFirst, { workspace: workspaceA.id, secret: firstSecret })).status, 200)
+await until(async () => (await call(base + '/runs')).some(run =>
+  run.prompt === 'Slack isolated fixture' && run.slack_reply === 'sent' && !slackRuns.some(prior => prior.id === run.id)),
+'registered Slack workspace task delivered')
+assert.equal((await call(secondPath + '/runs')).filter(run => run.slack_user).length, 0)
+await call(settingsPath + '/' + workspaceA.id + '/disconnect', {}, { status: 204 })
+await call(settingsPath + '/' + workspaceB.id + '/disconnect', {}, { status: 204 })
+assert.equal((await call(base + '/slack')).binding, null)
+assert.equal((await call(secondPath + '/slack')).binding, null)
+assert.equal((await slackCallback(challenge, { workspace: workspaceA.id, secret: firstSecret })).status, 404)
+
 
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })

@@ -92,3 +92,17 @@ Keep every web and app client usable with an owner-supplied OpenBorg URL. Suppor
 ## Installation-wide disaster recovery
 
 Extend the existing database-and-volume backup with scheduled encrypted off-site copies, retention, and restore verification. Restore the global database and required agent volumes together on a fresh host. Keep the original vault key and deployment secrets separately in an owner-controlled recovery store and verify that saved passkeys still work at the original sign-in origin. Version deployment manifests and secret-free configuration templates in a private GitHub or Gitea repository.
+
+## Transactional email
+
+Add agent email sends through SepiaSend and Resend. Verify their shared send contract, then use one connector flow with provider-specific endpoints and vault credentials. Preview the exact recipients, sender, message, and attachments for approval. Retain a delivery receipt and use idempotency keys where supported. Both providers expose MCP as an optional integration path. Grant only the required tool and sending permissions. [SepiaSend MCP](https://sepiasend.com/mcp-server) · [Resend MCP](https://resend.com/docs/mcp-server) · [Resend send API](https://resend.com/docs/api-reference/emails/send-email)
+
+## Coordinating and organizing agents
+
+- Let agents send messages and delegate tasks to other agents through explicit owner grants. Keep sender attribution, task status, and limits on delegation depth and concurrency.
+- Let the owner designate a coordinating agent, choose which agents it can direct, and change or remove that designation. Coordination uses the same grants, audit trail, and approval rules as direct tasks.
+- Let the owner create and reorder named agent sections in the web sidebar, such as Marketing, Coding, and Jobs. Sections organize the workspace without changing permissions.
+
+## Later — Voice conversations
+
+Add continuous full-duplex voice conversations in desktop web, mobile web, and the native desktop apps. Let users speak and listen concurrently, interrupt a spoken reply naturally, and switch back to typing. The owner can choose a voice for each agent from multiple masculine and feminine variations. Keep voice transcripts in the agent’s conversation and provide clear controls for microphone use and audio retention.
