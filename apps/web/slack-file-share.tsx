@@ -21,6 +21,7 @@ export function SlackFileShare({ agent, run, close, request }: { agent: string; 
       event.preventDefault()
       const name = new FormData(event.currentTarget).get('name')
       setError('')
+      setStatus('')
       setPending(true)
       try {
         if (!preview) setPreview(await request<Preview>(path, { name }))
@@ -38,12 +39,13 @@ export function SlackFileShare({ agent, run, close, request }: { agent: string; 
       </select></label>}
       {preview && <p>Share <strong>{preview.name}</strong> ({preview.size.toLocaleString()} bytes) in this run’s Slack thread in channel {preview.channel}.</p>}
       {status === 'sent' && <p role="status">Slack confirmed the file was shared.</p>}
-      {status === 'failed' && <p role="status">Slack rejected the file. Check the bot’s channel permissions and files:write scope.</p>}
+      {status === 'failed' && <p role="status">Slack couldn’t share the file. You can retry.</p>}
       {status === 'uncertain' && <p role="status">Slack did not confirm sharing. Check this thread for the file.</p>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions">
         <button type="button" disabled={pending} onClick={close}>Close</button>
-        {!!files?.length && !status && <button className="primary" disabled={pending}>{preview ? 'Share file' : 'Review file'}</button>}
+        {!!files?.length && (!status || status === 'failed') &&
+          <button className="primary" disabled={pending}>{status === 'failed' ? 'Retry share' : preview ? 'Share file' : 'Review file'}</button>}
       </div>
     </form>
   </dialog>

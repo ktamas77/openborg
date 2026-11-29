@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHmac } from 'node:crypto'
 import { test } from 'node:test'
 import { chromium, devices, webkit } from 'playwright-core'
 import { ownerClient } from './owner-client.mjs'
@@ -220,13 +221,16 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   assert.equal((await ownerPost('/api/vault/' + slack.id + '/grants', { agent: firstId, allow: true })).status(), 200)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   const workspaceSettings = page.getByRole('dialog', { name: 'Slack workspaces' })
-  await workspaceSettings.getByLabel('Workspace name').fill('QA Slack workspace ' + suffix)
+  const workspaceName = 'QA Slack workspace ' + suffix
+  const workspaceSecret = 'openborg-browser-workspace-signing-key'
+  await workspaceSettings.getByLabel('Workspace name').fill(workspaceName)
   await workspaceSettings.getByLabel('Bot credential').selectOption(slack.id)
-  await workspaceSettings.getByLabel('Slack signing secret').fill('openborg-browser-workspace-signing-key')
+  await workspaceSettings.getByLabel('Slack signing secret').fill(workspaceSecret)
   await workspaceSettings.getByRole('button', { name: 'Add workspace' }).click()
-  const eventUrl = workspaceSettings.getByLabel('Slack Events URL')
+  const eventUrl = workspaceSettings.locator('section').filter({ hasText: workspaceName }).getByLabel('Slack Events URL')
   await eventUrl.waitFor()
-  assert.match(await eventUrl.inputValue(), /\/api\/slack\/events\/[0-9a-f-]{36}$/)
+  const slackEventsUrl = await eventUrl.inputValue()
+  assert.match(slackEventsUrl, /\/api\/slack\/events\/[0-9a-f-]{36}$/)
   await workspaceSettings.getByRole('button', { name: 'Close', exact: true }).click()
   await page.getByRole('button', { name: 'Slack', exact: true }).click()
   const slackSettings = page.getByRole('dialog', { name: 'Slack channel' })
@@ -235,6 +239,45 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await slackSettings.getByLabel('Allowed Slack member IDs').fill('U0123456789')
   await slackSettings.getByRole('button', { name: 'Save channel' }).click()
   await slackSettings.waitFor({ state: 'hidden' })
+
+  const event = JSON.stringify({
+    type: 'event_callback', event_id: 'EvWeb' + suffix, team_id: 'T0123456789',
+    event: { type: 'app_mention', channel: 'C0123456789', ts: '1795950000.000001',
+      user: 'U0123456789', text: '<@U9999999999> Slack first fixture' },
+  })
+  const timestamp = String(Math.floor(Date.now() / 1000))
+  const signature = createHmac('sha256', workspaceSecret).update('v0:' + timestamp + ':' + event).digest('hex')
+  assert.equal((await page.request.post(slackEventsUrl, { data: event, headers: {
+    'content-type': 'application/json', 'x-slack-request-timestamp': timestamp, 'x-slack-signature': 'v0=' + signature,
+  } })).status(), 200)
+  const thread = page.locator('.run').filter({ hasText: 'Slack first fixture' })
+  await thread.getByText('Slack reply · sent', { exact: true }).waitFor()
+  const retryFile = 'reviewed-share.txt'
+  assert.equal((await ownerPost('/api/agents/' + firstId + '/files', {
+    name: retryFile, data: Buffer.from('Reviewed workspace file').toString('base64'),
+  })).status(), 201)
+  const sharePath = '**/api/agents/' + firstId + '/runs/*/slack-file'
+  const attempts = []
+  await page.route(sharePath, async route => {
+    const payload = route.request().postDataJSON()
+    if (!payload.digest) return route.continue()
+    attempts.push(payload)
+    return route.fulfill({ json: { status: attempts.length === 1 ? 'failed' : 'uncertain' } })
+  })
+  await thread.getByRole('button', { name: 'Share file in Slack' }).click()
+  const share = page.getByRole('dialog', { name: 'Share a file in Slack' })
+  await share.getByLabel('Workspace file').selectOption(retryFile)
+  await share.getByRole('button', { name: 'Review file' }).click()
+  await share.getByRole('button', { name: 'Share file', exact: true }).click()
+  const retry = share.getByRole('button', { name: 'Retry share', exact: true })
+  await retry.click()
+  await share.getByText('Slack did not confirm sharing. Check this thread for the file.', { exact: true }).waitFor()
+  assert.equal(await retry.count(), 0)
+  assert.equal(attempts.length, 2)
+  assert.equal(attempts[0].name, retryFile)
+  assert.deepEqual(attempts[1], attempts[0])
+  await share.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.unroute(sharePath)
   await page.getByRole('button', { name: 'Slack', exact: true }).click()
   await slackSettings.getByRole('button', { name: 'Disconnect' }).click()
   await slackSettings.waitFor({ state: 'hidden' })
