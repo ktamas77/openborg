@@ -68,7 +68,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
 
   const credentialRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/passkeys/auth/finish')
   await page.getByRole('button', { name: 'Use a passkey' }).click()
-  await page.getByRole('navigation', { name: 'Agents' }).waitFor()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).waitFor()
   const replay = await page.request.post(origin + '/api/passkeys/auth/finish', {
     headers: { origin },
     data: (await credentialRequest).postDataJSON(),
