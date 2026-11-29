@@ -8,7 +8,8 @@ Read [Product](docs/PRODUCT.md), [Architecture](docs/ARCHITECTURE.md), [Roadmap]
 - Keep OpenBorg's run and event contracts provider-neutral. Use official provider integrations and documented authentication.
 - Treat tool inputs, files, websites, and tool output as untrusted. Enforce permissions outside the model and account for reconnects, retries, cancellation, and concurrent agents.
 - Add targeted runtime integration and browser end-to-end tests for user-visible changes. Prefer disposable workers and a controlled test website. Gate live providers separately from normal CI.
-- Keep builds green. Add a regression test that exercises the failing behavior when fixing a bug, and run the applicable local checks before pushing. Verify GitHub Actions on the pushed commit and diagnose and fix failures before reporting completion. Verify installer builds when desktop packaging changes.
+- Open a pull request for every change to `main`. Run the applicable local checks before pushing. Add a regression test that exercises the failing behavior when fixing a bug.
+- Use GitHub auto-merge after the pull request is ready. Required lint, type checks, tests, deployment rehearsals, and desktop package checks must pass. Delete the source branch automatically after merge.
 - Update all relevant documentation in the same change as the code. Review the README, changelog, product, architecture, security, roadmap, and deployment or integration guides. Record what actually ships, any new setup steps and known limits, and what remains planned.
 - Keep the web UI minimal and consistent. Reuse existing controls, spacing, colors, focus states, and dialog patterns. Lead with the next useful action and reveal configuration as needed. Check narrow layouts and keyboard access.
 - Pin and license-check dependencies and images before distributing them.
