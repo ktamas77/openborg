@@ -21,6 +21,8 @@ A requested self-rename is a proposal. Only an authenticated owner can apply the
 
 State exports require an owner session. Agent archives can contain active browser sessions. The global database export contains encrypted vault records, and the original vault key remains with the deployment secrets. Protect the downloaded files.
 
+Signing out closes that session’s open and connecting desktop and terminal streams. Other signed-in owner sessions remain active.
+
 This slice gives the model broad desktop and per-agent shell capabilities. Use it with public data and accounts you can safely entrust to the agent. Slack messages and Google Sheets updates have owner approval gates. Broader action approvals and enforcement for privileged GUI and shell access remain release work. On a compatible Linux Docker host, XFS project quotas can cap both persistent volumes together. Enable a quota for each agent on production hosts. Docker, Chromium and the runtime manager still share the host's kernel.
 
 ## Credential custody

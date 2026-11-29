@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { Duplex } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { PoolClient } from 'pg'
@@ -36,7 +37,7 @@ const authHash = (value: string) => createHash('sha256').update(value).digest('h
 const passwordHash = authHash(ownerPassword)
 const sessionDigest = (value: string) => authHash(value + ':' + passwordHash)
 const maxAge = 12 * 60 * 60
-const sessions = new Map<string, Set<WebSocket>>()
+const sessionSockets = new Map<string, Set<Duplex>>()
 const wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 })
 const cookieOptions = '; Path=/; HttpOnly; SameSite=Strict' + (publicOrigin.startsWith('https:') ? '; Secure' : '')
 
@@ -44,11 +45,10 @@ const hashSession = (header?: string) => {
   const value = /(?:^|;\s*)openborg_session=([0-9a-f]{64})(?:;|$)/.exec(header ?? '')?.[1]
   return value && sessionDigest(value)
 }
-async function session(header?: string) {
-  const hash = hashSession(header)
+async function sessionExpiry(hash: string | undefined) {
   if (!hash) return
   const { rows } = await db.query('SELECT expires_at FROM owner_sessions WHERE token_hash = $1 AND expires_at > now()', [hash])
-  if (rows[0]) return { hash, until: new Date(rows[0].expires_at).getTime() }
+  if (rows[0]) return new Date(rows[0].expires_at).getTime()
 }
 const modelSettings = {
   provider: z.enum(providerIds).default('anthropic'),
@@ -136,7 +136,7 @@ app.addHook('onRequest', async (request, reply) => {
   if (request.method !== 'GET' && request.headers.origin !== publicOrigin) {
     return reply.code(403).send({ error: 'Request origin rejected' })
   }
-  if (!publicPaths.has(path) && !await session(request.headers.cookie)) {
+  if (!publicPaths.has(path) && !await sessionExpiry(hashSession(request.headers.cookie))) {
     return reply.code(401).send({ error: 'Sign in required' })
   }
 })
@@ -170,7 +170,7 @@ slackRoutes(app)
 app.post('/api/logout', async (request, reply) => {
   const hash = hashSession(request.headers.cookie)
   await db.query('DELETE FROM owner_sessions WHERE token_hash = $1', [hash])
-  if (hash) for (const client of sessions.get(hash) ?? []) client.terminate()
+  if (hash) for (const socket of sessionSockets.get(hash) ?? []) socket.destroy()
   return reply.header('Set-Cookie', 'openborg_session=' + cookieOptions + '; Max-Age=0').code(204).send()
 })
 app.get('/health', async () => {
@@ -442,9 +442,20 @@ app.server.on('upgrade', async (req, socket, head) => {
     const url = new URL(req.url ?? '/', 'http://internal')
     const match = /^\/ws\/agents\/([0-9a-f-]+)\/(watch|control|terminal)$/.exec(url.pathname)
     if (!match || req.headers.origin !== publicOrigin) throw new Error('Origin rejected')
-    const owner = await session(req.headers.cookie)
-    if (!owner) throw new Error('Authentication required')
+    const hash = hashSession(req.headers.cookie)
+    if (!hash) throw new Error('Authentication required')
+    // Include pending upgrades so sign-out can close them before they start forwarding.
+    const sockets = sessionSockets.get(hash) ?? new Set<Duplex>()
+    sessionSockets.set(hash, sockets)
+    sockets.add(socket)
+    socket.once('close', () => {
+      sockets.delete(socket)
+      if (!sockets.size) sessionSockets.delete(hash)
+    })
+    const until = await sessionExpiry(hash)
+    if (!until) throw new Error('Authentication required')
     const agent = await getAgent(match[1])
+    if (socket.destroyed) return
     requireEnabled(agent)
     const { id } = agent
     const mode = match[2]
@@ -455,7 +466,7 @@ app.server.on('upgrade', async (req, socket, head) => {
     let forwarding = false
     const deny = () => {
       if (forwarding) socket.destroy()
-      else if (!socket.writableEnded) socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+      else if (!socket.destroyed && !socket.writableEnded) socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
     }
     upstream.on('error', deny)
     upstream.on('unexpected-response', (_request, response) => {
@@ -466,12 +477,13 @@ app.server.on('upgrade', async (req, socket, head) => {
     socket.once('close', () => upstream.terminate())
     upstream.on('open', () => {
       if (socket.destroyed) return upstream.terminate()
+      if (until <= Date.now()) {
+        deny()
+        return upstream.terminate()
+      }
       forwarding = true
       wss.handleUpgrade(req, socket, head, client => {
-        const active = sessions.get(owner.hash) ?? new Set<WebSocket>()
-        sessions.set(owner.hash, active)
-        active.add(client)
-        const timer = setTimeout(() => client.close(1008, 'Session expired'), Math.max(0, owner.until - Date.now()))
+        const timer = setTimeout(() => client.close(1008, 'Session expired'), Math.max(0, until - Date.now()))
         const forward = (source: WebSocket, destination: WebSocket) => {
           source.on('message', (data, binary) => {
             if (destination.readyState === WebSocket.OPEN && destination.bufferedAmount < 4 * 1024 * 1024) {
@@ -488,13 +500,11 @@ app.server.on('upgrade', async (req, socket, head) => {
         client.on('close', () => {
           clearTimeout(timer)
           upstream.terminate()
-          active.delete(client)
-          if (!active.size) sessions.delete(owner.hash)
         })
       })
     })
   } catch {
-    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
+    if (!socket.destroyed) socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
   }
 })
 
