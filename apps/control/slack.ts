@@ -80,15 +80,21 @@ export async function uploadSlackAttachment(connection: SlackConnection, channel
   name: string, bytes: Buffer, signal: AbortSignal, send = fetch) {
   workspaceName.parse(name)
   if (bytes.length > maxWorkspaceBytes) throw new SlackRejected('Slack file exceeds 4 MiB')
-  const reserved = await slackApi(connection, channel, 'files.getUploadURLExternal', signal, new URLSearchParams({ filename: name, length: String(bytes.length) }), send)
-  const id = slackFileId.parse(reserved.file_id)
-  const url = new URL(z.url().parse(reserved.upload_url))
-  if (url.origin !== 'https://files.slack.com' || url.username || url.password ||
-      !url.pathname.startsWith('/upload/')) throw new SlackRejected('Unrecognized Slack upload URL')
-  const transfer = await send(url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' },
-    body: new Uint8Array(bytes), redirect: 'error', signal })
-  await transfer.body?.cancel()
-  if (!transfer.ok) throw new SlackRejected('Slack did not accept the file bytes')
+  let id: string
+  try {
+    const reserved = await slackApi(connection, channel, 'files.getUploadURLExternal', signal, new URLSearchParams({ filename: name, length: String(bytes.length) }), send)
+    id = slackFileId.parse(reserved.file_id)
+    const url = new URL(z.url().parse(reserved.upload_url))
+    if (url.origin !== 'https://files.slack.com' || url.username || url.password ||
+        !url.pathname.startsWith('/upload/')) throw new SlackRejected('Unrecognized Slack upload URL')
+    const transfer = await send(url, { method: 'POST', headers: { 'content-type': 'application/octet-stream' },
+      body: new Uint8Array(bytes), redirect: 'error', signal })
+    await transfer.body?.cancel()
+    if (!transfer.ok) throw new SlackRejected('Slack did not accept the file bytes')
+  } catch (failure) {
+    if (failure instanceof SlackRejected || failure instanceof SlackRateLimit) throw failure
+    throw new SlackRejected('Slack did not reserve or receive the file for sharing')
+  }
   await slackApi(connection, channel, 'files.completeUploadExternal', signal, {
     files: [{ id, title: name }], channel_id: channel, thread_ts: slackTimestamp.parse(thread),
   }, send)

@@ -148,14 +148,17 @@ test('Slack attachments stay on the Slack file host and retain their byte conten
 })
 
 test('Slack file upload sends authorized bytes to the reservation and completes only in the selected thread', async () => {
-  const { slackConnection, uploadSlackAttachment } = await import('../apps/control/slack.ts')
+  const { SlackRejected, slackConnection, uploadSlackAttachment } = await import('../apps/control/slack.ts')
   const connection = slackConnection.parse({ token: 'xoxb-attachment-fixture-token', channels: ['C0123456789'] })
   const calls: string[] = []
+  let failAt: string | undefined
   const data = Buffer.from('fixture image content')
   const send = (async (input, init) => {
     const url = new URL(String(input))
     calls.push(url.pathname)
     assert.equal(init?.redirect, 'error')
+    if (url.pathname.endsWith('getUploadURLExternal') && failAt === 'reserve') throw new Error('Network unavailable')
+    if (url.pathname.endsWith('completeUploadExternal') && failAt === 'complete') throw new Error('Network unavailable')
     if (url.pathname.endsWith('getUploadURLExternal')) {
       assert.equal(new Headers(init?.headers).get('content-type'), 'application/x-www-form-urlencoded')
       assert.deepEqual(Object.fromEntries(new URLSearchParams(String(init?.body))), { filename: 'fixture.png', length: String(data.length) })
@@ -171,6 +174,12 @@ test('Slack file upload sends authorized bytes to the reservation and completes 
     })
     return Response.json({ ok: true })
   }) as typeof fetch
-  await uploadSlackAttachment(connection, 'C0123456789', '1795950000.000001', 'fixture.png', data, AbortSignal.timeout(1000), send)
+  const upload = () => uploadSlackAttachment(connection, 'C0123456789', '1795950000.000001',
+    'fixture.png', data, AbortSignal.timeout(1000), send)
+  await upload()
   assert.deepEqual(calls, ['/api/files.getUploadURLExternal', '/upload/v1/token', '/api/files.completeUploadExternal'])
+  failAt = 'reserve'
+  await assert.rejects(upload(), SlackRejected)
+  failAt = 'complete'
+  await assert.rejects(upload(), (error: Error) => error.message === 'Network unavailable' && !(error instanceof SlackRejected))
 })
