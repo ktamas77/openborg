@@ -55,10 +55,10 @@ async function execute(run: Run) {
   try {
     const variable = providerSettings[run.provider].requiredEnv
     if (!process.env[variable]) throw new Error('Set ' + variable + ' in the server environment to run this model')
-    if (run.automation_id) {
+    if (preparing) {
       if (run.current_profile !== run.browser_profile) {
         preparing = false
-        throw new RuntimeError(409, 'Select the automation’s browser profile before running it')
+        throw new RuntimeError(409, 'Select the task’s browser profile before running it')
       }
       await runtime(base + '/prepare', 'POST', { profile: run.browser_profile, resolution: run.resolution })
       signal.throwIfAborted()

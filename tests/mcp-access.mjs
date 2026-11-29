@@ -56,6 +56,7 @@ try {
 
   const result = await waitFor(async () => {
     const [item] = value(await call(one.client, 'read_conversation', { agent_id: alpha, run_id: run.id }))
+    if (item && ['failed', 'interrupted', 'cancelled'].includes(item.status)) throw new Error('MCP fixture ended as ' + item.status)
     return item?.status === 'completed' && item
   }, 'MCP task after starting the computer')
   assert.match(result.output, /Browser profile/)
