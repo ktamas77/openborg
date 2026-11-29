@@ -88,9 +88,11 @@ Use **Test connection** to verify that Slack accepts the token, including tokens
 ### Talk to an agent in Slack
 
 1. Add the `app_mentions:read` and `chat:write` bot scopes to your Slack app, reinstall the app, and invite the bot to each channel you want to connect.
-2. Set `OPENBORG_SLACK_SIGNING_SECRET` in the server's private `.env` to the app's signing secret. Apply it with `docker compose up -d api dispatcher`. In Slack Event Subscriptions, use `https://your-openborg-host/api/slack/events` and subscribe to the `app_mention` bot event. Slack must be able to reach the HTTPS endpoint.
-3. Save the matching bot token in Vault, set the allowed channel IDs, and grant the credential to an agent. On the agent's workspace, choose **Slack**, select its channel, and enter the Slack member IDs allowed to talk to it.
+2. Save the matching bot token in **Vault** with its allowed channel IDs. Open **Settings → Slack workspaces**, choose the credential, enter the Slack app signing secret, and add the workspace. Repeat for other Slack workspaces.
+3. Paste the workspace’s **Slack Events URL** into that app’s Slack Event Subscriptions and subscribe to the `app_mention` bot event. Slack must be able to reach the HTTPS endpoint. In Vault, grant the bot credential to the agent. In the agent’s workspace, open **Slack**, choose one workspace and channel, and add the member IDs allowed to talk to it.
 4. Mention the bot with a task. Mention it again in the same thread to continue the conversation. Each channel routes to one agent. Check the OpenBorg conversation for task status and any separate tool approvals.
+
+Existing installations can keep their environment-based event URL until they register in Settings. Once registered, use the displayed workspace URL.
 
 For Slack's native **Working…** and **Stop** controls, enable Agent View for the Slack app, subscribe to the `agent_session_stopped` bot event, and reinstall the app. Approved Slack members can stop the current task in that thread. The agent posts a cancellation reply when the task has stopped. [Slack agent sessions](https://docs.slack.dev/ai/agent-sessions/)
 

@@ -67,3 +67,13 @@ Add an optional OpenBorg MCP server so a local assistant or another authorized M
 Expose a Streamable HTTP endpoint over HTTPS, with Tailscale as an optional private route. Use revocable OAuth grants per client, agent, and action. Enforce the token's audience and grants on every call. Give read access, run submission, and lifecycle control separate grants. Reuse OpenBorg's owner approval for sensitive actions, keep manual takeover, shell access, and credential management in the web workspace, record the initiating client in the audit log, and use idempotency keys for retried submissions. [MCP authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) · [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 **Acceptance:** Connect a local MCP client, create an isolated agent from an approved template, delegate a task, disconnect, and read the result on reconnect. Verify pause, resume, and cancellation, reject cross-agent access, and confirm that repeating a submission creates one run and revoking a grant blocks the next call.
+
+## Coordinating and organizing agents
+
+- Let agents send messages and delegate tasks to other agents through explicit owner grants. Keep sender attribution, task status, and limits on delegation depth and concurrency.
+- Let the owner designate a coordinating agent, choose which agents it can direct, and change or remove that designation. Coordination uses the same grants, audit trail, and approval rules as direct tasks.
+- Let the owner create and reorder named agent sections in the web sidebar, such as Marketing, Coding, and Jobs. Sections organize the workspace without changing permissions.
+
+## Later — Voice conversations
+
+Add continuous full-duplex voice conversations in desktop web, mobile web, and the native desktop apps. Let users speak and listen concurrently, interrupt a spoken reply naturally, and switch back to typing. The owner can choose a voice for each agent from multiple masculine and feminine variations. Keep voice transcripts in the agent’s conversation and provide clear controls for microphone use and audio retention.

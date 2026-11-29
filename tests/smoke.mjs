@@ -505,12 +505,12 @@ const slackEvent = (eventId, text, ts, fields = {}) => ({
   type: 'event_callback', team_id: 'T0123456789', event_id: eventId,
   event: { type: 'app_mention', user: slackMember, channel: chatBinding.channel, text: '<@U9999999999> ' + text, ts, ...fields },
 })
-async function slackCallback(event, { stale = false, altered = false } = {}) {
+async function slackCallback(event, { stale = false, altered = false, workspace = '', secret = 'openborg-slack-fixture-signing-key' } = {}) {
   const body = JSON.stringify(event, null, 1)
   const timestamp = String(Math.floor(Date.now() / 1000) - (stale ? 360 : 0))
-  const signature = 'v0=' + createHmac('sha256', 'openborg-slack-fixture-signing-key')
+  const signature = 'v0=' + createHmac('sha256', secret)
     .update('v0:' + timestamp + ':' + body).digest('hex')
-  return fetch(origin + '/api/slack/events', {
+  return fetch(origin + '/api/slack/events' + (workspace ? '/' + workspace : ''), {
     method: 'POST', body: altered ? body + ' ' : body, headers: {
       'content-type': 'application/json', 'x-slack-request-timestamp': timestamp, 'x-slack-signature': signature,
     },
@@ -579,6 +579,41 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   assert.equal((await getRun(pending.id)).status, 'interrupted')
 }
 assert.deepEqual(await call(base + '/slack', { disconnect: true }), { connected: false })
+
+const firstSecret = 'openborg-first-workspace-signing-key'
+const secondSecret = 'openborg-second-workspace-signing-key'
+const settingsPath = '/api/settings/slack'
+const otherSlack = await call('/api/vault', {
+  name: 'Second fixture bot', kind: 'slack_bot',
+  slack: { token: 'xoxb-second-workspace-fixture', channels: ['C0123456789'], messages: true },
+}, { status: 201 })
+await call('/api/vault/' + otherSlack.id + '/grants', { agent: second.id, allow: true })
+const workspaceA = await call(settingsPath, { name: 'First workspace', credential: sendCredential.id, secret: firstSecret }, { status: 201 })
+const workspaceB = await call(settingsPath, { name: 'Second workspace', credential: otherSlack.id, secret: secondSecret }, { status: 201 })
+assert.equal(workspaceA.team_id, 'T0123456789')
+assert.equal(workspaceB.team_id, 'T2222222222')
+const registered = await call(settingsPath)
+assert.equal(registered.workspaces.length, 2)
+assert.ok(!JSON.stringify(registered).includes(firstSecret))
+assert.ok(!JSON.stringify(registered).includes(secondSecret))
+assert.deepEqual(await (await slackCallback(challenge, { workspace: workspaceB.id, secret: secondSecret })).json(), { challenge: challenge.challenge })
+assert.equal((await slackCallback(challenge, { workspace: workspaceB.id, secret: firstSecret })).status, 401)
+await call(base + '/slack', chatBinding)
+await call(secondPath + '/slack', { ...chatBinding, credential: otherSlack.id })
+const fromFirst = slackEvent('Ev000000014', 'Slack isolated fixture', '1795950000.000003')
+assert.equal((await slackCallback(fromFirst, { workspace: workspaceB.id, secret: secondSecret })).status, 200)
+assert.equal((await slackCallback(fromFirst)).status, 200)
+assert.equal((await slackCallback(fromFirst, { workspace: workspaceA.id, secret: firstSecret })).status, 200)
+await until(async () => (await call(base + '/runs')).some(run =>
+  run.prompt === 'Slack isolated fixture' && run.slack_reply === 'sent' && !slackRuns.some(prior => prior.id === run.id)),
+'registered Slack workspace task delivered')
+assert.equal((await call(secondPath + '/runs')).filter(run => run.slack_user).length, 0)
+await call(settingsPath + '/' + workspaceA.id + '/disconnect', {}, { status: 204 })
+await call(settingsPath + '/' + workspaceB.id + '/disconnect', {}, { status: 204 })
+assert.equal((await call(base + '/slack')).binding, null)
+assert.equal((await call(secondPath + '/slack')).binding, null)
+assert.equal((await slackCallback(challenge, { workspace: workspaceA.id, secret: firstSecret })).status, 404)
+
 
 await call(secondPath + '/computer', { action: 'stop' })
 await call(base + '/computer', { action: 'stop' })

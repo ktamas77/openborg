@@ -73,10 +73,13 @@ createServer(async (request, response) => {
   }
   const gemini = request.url.startsWith('/v1/models/gemini-3.8-flash:streamGenerateContent?')
   if (request.url === '/slack/auth.test' && request.method === 'POST') {
-    const ok = request.headers.authorization === 'Bearer xoxb-approved-message-fixture'
-    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(ok
-      ? { ok, team_id: 'T0123456789' }
-      : { ok, error: 'invalid_auth' }))
+    const team = {
+      'Bearer xoxb-approved-message-fixture': 'T0123456789',
+      'Bearer xoxb-second-workspace-fixture': 'T2222222222',
+    }[request.headers.authorization]
+    return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(team
+      ? { ok: true, team_id: team }
+      : { ok: false, error: 'invalid_auth' }))
   }
   if (!gemini && !['/v1/messages', '/v1/responses', '/slack/chat.postMessage', '/slack/agents.sessions.setStatus'].includes(request.url)) return response.writeHead(404).end()
   const chunks = []

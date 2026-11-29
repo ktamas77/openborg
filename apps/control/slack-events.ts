@@ -2,12 +2,13 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { db } from './db.ts'
+import { slackWorkspaceSigningKey } from './slack-workspaces.ts'
 import { RuntimeError } from './runtime.ts'
 import { setSlackSession, slackChannel, slackTeam } from './slack.ts'
 import { grantedSlack, slackConnections } from './vault.ts'
 
 const signingSecret = process.env.OPENBORG_SLACK_SIGNING_SECRET?.trim()
-export const slackEventsEnabled = !!signingSecret && signingSecret.length >= 24
+const legacySlackEventsEnabled = !!signingSecret && signingSecret.length >= 24
 const slackUser = z.string().trim().regex(/^[UW][A-Z0-9]{8,24}$/)
 const slackTime = z.string().regex(/^\d{10,16}\.\d{6}$/)
 const bindingInput = z.union([
@@ -41,7 +42,13 @@ export function slackRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/agents/:id/slack', async request => {
     const agent = z.uuid().parse(request.params.id)
     const { rows: [binding] } = await db.query('SELECT credential_id, channel, allowed_users FROM slack_bindings WHERE agent_id=$1', [agent])
-    return { configured: slackEventsEnabled, connections: slackEventsEnabled ? await slackConnections(agent) : [], binding: binding ?? null }
+    const { rows: workspaces } = await db.query<{ credential_id: string; name: string }>('SELECT credential_id,name FROM slack_workspaces')
+    const granted = await slackConnections(agent)
+    const connections = workspaces.length ? workspaces.flatMap(workspace => {
+      const connection = granted.find(item => item.id === workspace.credential_id)
+      return connection ? [{ ...connection, name: workspace.name }] : []
+    }) : legacySlackEventsEnabled ? granted : []
+    return { configured: legacySlackEventsEnabled || workspaces.length > 0, connections, binding: binding ?? null }
   })
   app.post<{ Params: { id: string } }>('/api/agents/:id/slack', async request => {
     const agent = z.uuid().parse(request.params.id)
@@ -50,12 +57,19 @@ export function slackRoutes(app: FastifyInstance) {
       await db.query('DELETE FROM slack_bindings WHERE agent_id=$1', [agent])
       return { connected: false }
     }
-    if (!slackEventsEnabled) throw new RuntimeError(503, 'Set OPENBORG_SLACK_SIGNING_SECRET on the server')
+    const { rows: [registry] } = await db.query<{ managed: boolean; team: string | null }>(`
+      SELECT EXISTS (SELECT 1 FROM slack_workspaces) AS managed,
+        (SELECT team_id FROM slack_workspaces WHERE credential_id=$1) AS team
+    `, [input.credential])
+    if (!registry.team && (registry.managed || !legacySlackEventsEnabled)) {
+      throw new RuntimeError(422, 'Connect a Slack workspace in Settings first')
+    }
     const connection = await grantedSlack(input.credential, agent, input.channel, 'reply')
     if (!connection) throw new RuntimeError(403, 'Choose a Slack credential and channel granted to this agent')
     let team
     try { team = await slackTeam(connection, AbortSignal.timeout(12000)) }
     catch { throw new RuntimeError(422, 'Could not verify the Slack workspace for this token') }
+    if (registry.team && registry.team !== team) throw new RuntimeError(422, 'The bot token belongs to a different Slack workspace')
     try {
       await db.query(`
         INSERT INTO slack_bindings (agent_id,id,credential_id,team_id,channel,allowed_users)
@@ -78,9 +92,12 @@ export function slackRoutes(app: FastifyInstance) {
   void app.register(async events => {
     events.removeContentTypeParser('application/json')
     events.addContentTypeParser('application/json', { parseAs: 'buffer' }, (_request, body, done) => done(null, body))
-    events.post('/api/slack/events', async (request, reply) => {
-      if (!slackEventsEnabled || !signingSecret) return reply.code(404).send({ error: 'Slack events are disabled' })
-      if (!Buffer.isBuffer(request.body) || !verifySlackRequest(signingSecret, request.body,
+    events.post<{ Params: { id?: string } }>('/api/slack/events/:id?', async (request, reply) => {
+      const workspaceId = request.params.id
+      const workspace = workspaceId ? await slackWorkspaceSigningKey(workspaceId) : undefined
+      const secret = workspaceId ? workspace?.signing_secret : legacySlackEventsEnabled ? signingSecret : undefined
+      if (!secret) return reply.code(404).send({ error: 'Slack events are disabled' })
+      if (!Buffer.isBuffer(request.body) || !verifySlackRequest(secret, request.body,
         request.headers['x-slack-request-timestamp'], request.headers['x-slack-signature'])) {
         return reply.code(401).send({ error: 'Invalid Slack signature' })
       }
@@ -92,6 +109,8 @@ export function slackRoutes(app: FastifyInstance) {
       const event = envelope.safeParse(body)
       if (!event.success) return { ok: true }
       const { team_id: team, event_id: id, event: payload } = event.data
+      if (workspace && workspace.team_id !== team) return { ok: true }
+      const installation = workspaceId ?? null
       const stopped = stop.safeParse(payload)
       if (stopped.success) {
         const { channel, user, thread_ts: thread, event_ts: occurred } = stopped.data
@@ -103,7 +122,9 @@ export function slackRoutes(app: FastifyInstance) {
           WHERE r.id=e.run_id AND r.agent_id=b.agent_id AND r.status='running' AND NOT r.cancel_requested
             AND b.team_id=$1 AND b.channel=$2 AND e.thread_ts=$3 AND $4=ANY(b.allowed_users)
             AND r.created_at <= to_timestamp($5::double precision)
-        `, [team, channel, thread, user, occurred])
+            AND CASE WHEN $6::uuid IS NULL THEN NOT EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.team_id=b.team_id)
+              ELSE EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.id=$6 AND w.team_id=b.team_id AND w.credential_id=b.credential_id) END
+        `, [team, channel, thread, user, occurred, installation])
         return { ok: true }
       }
       const message = mention.safeParse(payload)
@@ -117,16 +138,17 @@ export function slackRoutes(app: FastifyInstance) {
         JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
         JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
         WHERE b.team_id=$4 AND b.channel=$5 AND $6=ANY(b.allowed_users) AND a.halt_state='enabled'
+          AND CASE WHEN $7::uuid IS NULL THEN NOT EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.team_id=b.team_id)
+            ELSE EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.id=$7 AND w.team_id=b.team_id AND w.credential_id=b.credential_id) END
           AND (SELECT count(*) FROM slack_events e WHERE e.binding_id=b.id AND e.run_id IS NULL AND e.user_id=ANY(b.allowed_users)) < 30
         ON CONFLICT (event_id) DO NOTHING
-      `, [id, thread ?? ts, prompt, team, channel, user])
+      `, [id, thread ?? ts, prompt, team, channel, user, installation])
       return { ok: true }
     })
   })
 }
 
 export async function queueSlackRun() {
-  if (!slackEventsEnabled) return
   await db.query(`
     WITH candidate AS (
       SELECT e.event_id,e.prompt,a.id AS agent_id,a.provider,a.model,a.browser_profile
@@ -147,7 +169,6 @@ export async function queueSlackRun() {
 }
 
 export async function slackTaskAllowed(id: string, agent: string, run: string) {
-  if (!slackEventsEnabled) return false
   const result = await db.query(`
     SELECT 1 FROM slack_bindings b JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
     JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
@@ -158,7 +179,6 @@ export async function slackTaskAllowed(id: string, agent: string, run: string) {
 }
 
 export async function updateSlackRunSession(run: string, status: 'processing' | 'active', signal: AbortSignal) {
-  if (!slackEventsEnabled) return
   try {
     const { rows: [thread] } = await db.query<{
       credential_id: string; channel: string; thread_ts: string; user_id: string; agent_id: string; name: string

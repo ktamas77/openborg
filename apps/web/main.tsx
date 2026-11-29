@@ -6,6 +6,7 @@ import {
 } from '@simplewebauthn/browser'
 import './style.css'
 import { Billing } from './billing.tsx'
+import { SlackWorkspaces } from './slack-workspaces.tsx'
 import { Vault } from './vault.tsx'
 import { Automations } from './automations.tsx'
 import { Files } from './files.tsx'
@@ -212,12 +213,12 @@ function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => voi
       void save({ credential, channel: form.get('channel'), users: String(form.get('users') ?? '').split(/[\s,]+/).filter(Boolean) })
     }}>
       <h2 id="slack-channel-title">Slack channel</h2>
-      {settings && !settings.configured && <p>Set up Slack Events on the server to connect this agent.</p>}
+      {settings && !settings.configured && <p>Add a Slack workspace in Settings to connect this agent.</p>}
       {settings?.configured && !settings.connections.length && <p>Grant this agent a Slack bot credential in Vault first.</p>}
       {settings?.configured && !!settings.connections.length && <>
         <p>Allowed Slack users can run this agent by mentioning the bot. Everyone in the channel can read its replies.</p>
-        <label>Slack credential<select value={credential} required onChange={event => setCredential(event.target.value)}>
-          {!connection && <option value="">Choose a credential</option>}
+        <label>Slack workspace<select value={credential} required onChange={event => setCredential(event.target.value)}>
+          {!connection && <option value="">Choose a workspace</option>}
           {settings.connections.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>
         <label>Slack channel ID<select key={credential} name="channel" required defaultValue={settings.binding?.credential_id === credential ? settings.binding?.channel : undefined}>
@@ -540,6 +541,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
 
 function App() {
   const [agents, setAgents] = useState<Agent[]>()
+  const [slackWorkspaces, setSlackWorkspaces] = useState(false)
   const [manageKeys, setManageKeys] = useState(false)
   const [billing, setBilling] = useState(false)
   const [googleResult, setGoogleResult] = useState(() => new URLSearchParams(location.search).get('vault') ?? undefined)
@@ -602,7 +604,7 @@ function App() {
         <span className="avatar">{agent.name.slice(0, 2).toUpperCase()}</span>{agent.name}
       </button>)}</nav>
       <button className="automation-nav" onClick={() => setAutomations(true)}>Automations</button>
-      <div className="account"><button onClick={() => setVault(true)}>Vault</button><button onClick={() => setBilling(true)}>Profile</button>{browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
+      <div className="account"><button onClick={() => setVault(true)}>Vault</button><button onClick={() => setBilling(true)}>Profile</button><button onClick={() => setSlackWorkspaces(true)}>Settings</button>{browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
       <button onClick={() => setDownloads(true)}>Desktop app</button>
       <button className="signout" onClick={async () => {
         try { await api('/logout', {}); setAgents(undefined); setError('') }
@@ -616,6 +618,7 @@ function App() {
       <button className="primary" onClick={() => setCreate(true)}>Create agent</button>
     </div>}
     {automations && <Automations agents={agents} close={() => setAutomations(false)} request={api} />}
+    {slackWorkspaces && <SlackWorkspaces close={() => setSlackWorkspaces(false)} request={api} />}
     {vault && <Vault close={() => { setVault(false); setGoogleResult(undefined) }} agents={agents} request={api} googleResult={googleResult} />}
     {billing && <Billing close={() => setBilling(false)} />}
     {downloads && <DownloadDesktop close={() => setDownloads(false)} request={api} />}

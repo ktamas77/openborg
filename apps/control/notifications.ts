@@ -1,7 +1,6 @@
 import { db } from './db.ts'
 import { auditSlack, grantedSlack } from './vault.ts'
 import { replyInSlackThread, SlackRateLimit, SlackRejected, slackNotify } from './slack.ts'
-import { slackEventsEnabled } from './slack-events.ts'
 
 export async function deliverNotification(signal: AbortSignal) {
   if (signal.aborted) return
@@ -32,7 +31,7 @@ export async function deliverNotification(signal: AbortSignal) {
   `, [notice.run_id, state, error, retry])
 
   const operation = notice.thread_ts ? 'reply' : 'notification'
-  if (notice.thread_ts && (!slackEventsEnabled || !notice.binding_current)) {
+  if (notice.thread_ts && !notice.binding_current) {
     await finish('failed', 'Slack channel connection no longer available')
     return
   }

@@ -71,6 +71,10 @@ export async function migrate() {
         credential_id uuid REFERENCES vault_credentials(id), agent_id uuid REFERENCES agents(id),
         PRIMARY KEY (credential_id, agent_id)
       );
+      CREATE TABLE IF NOT EXISTS slack_workspaces (
+        id uuid PRIMARY KEY, name text NOT NULL, team_id text NOT NULL UNIQUE,
+        credential_id uuid NOT NULL UNIQUE REFERENCES vault_credentials(id), signing_secret bytea NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS slack_bindings (
         agent_id uuid PRIMARY KEY REFERENCES agents(id), id uuid NOT NULL UNIQUE,
         credential_id uuid NOT NULL REFERENCES vault_credentials(id),

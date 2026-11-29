@@ -7,6 +7,7 @@ export const credentialKinds = [
   'github_app', 'slack_bot', ...serviceKinds, 'mcp', 'api_key', 'website_login', 'ssh_key', 'oauth', 'environment', 'secure_note',
 ] as const
 export type CredentialKind = typeof credentialKinds[number]
+type SealedKind = CredentialKind | 'slack_signing_secret'
 
 export function vaultKey(config = process.env.OPENBORG_VAULT_KEY) {
   if (!config) return undefined
@@ -14,9 +15,9 @@ export function vaultKey(config = process.env.OPENBORG_VAULT_KEY) {
   return Buffer.from(config, 'hex')
 }
 
-const binding = (id: string, kind: CredentialKind) => Buffer.from('openborg/vault/' + format + '/' + id + '/' + kind)
+const binding = (id: string, kind: SealedKind) => Buffer.from('openborg/vault/' + format + '/' + id + '/' + kind)
 
-export function seal(key: Buffer, id: string, kind: CredentialKind, value: string) {
+export function seal(key: Buffer, id: string, kind: SealedKind, value: string) {
   const nonce = randomBytes(12)
   const cipher = createCipheriv(cipherName, key, nonce, { authTagLength: 16 })
   cipher.setAAD(binding(id, kind))
@@ -24,7 +25,7 @@ export function seal(key: Buffer, id: string, kind: CredentialKind, value: strin
   return Buffer.concat([Buffer.from([format]), nonce, cipher.getAuthTag(), encrypted])
 }
 
-export function unseal(key: Buffer, id: string, kind: CredentialKind, value: Buffer) {
+export function unseal(key: Buffer, id: string, kind: SealedKind, value: Buffer) {
   if (value[0] !== format || value.length < 29) throw new Error('Unsupported vault ciphertext')
   const cipher = createDecipheriv(cipherName, key, value.subarray(1, 13), { authTagLength: 16 })
   cipher.setAAD(binding(id, kind))
