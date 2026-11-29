@@ -90,6 +90,8 @@ Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, an
 
 ## Run work in the background
 
+Open **Activity** next to an agent’s live desktop to see its routines, pause or resume them, and check recent runs. Choose **Manage routines** to add a one-time or daily task for that agent.
+
 Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model. If a task is interrupted or a Slack send is unconfirmed, **Needs review** holds that automation until you check the result.
 
 Add a **Slack bot** credential in Vault, allow automation notifications, and grant it to the agent. A configured automation can post run status to an allowed channel. The same credential supports reads of allowed channels when the bot has history access. Enable **Allow agent messages with approval** to review a draft and its destination in the conversation before sending. [Slack setup](docs/DEPLOYMENT.md#slack)

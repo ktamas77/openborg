@@ -359,6 +359,7 @@ h3 {
 }
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.25rem;
 }
 .tabs button {
@@ -368,6 +369,11 @@ h3 {
 .tabs .active {
   background: #2b4145;
   color: #cbfaf4;
+}
+.routine-activity {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.9rem;
 }
 .screen {
   position: relative;

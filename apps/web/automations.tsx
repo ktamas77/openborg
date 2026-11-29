@@ -15,14 +15,88 @@ type ScheduleData = { automations: Automatic[]; history: Occurrence[] }
 
 const date = (value: string) => new Date(value).toLocaleString()
 
-export function Automations({ agents, close, request }: {
-  agents: Agent[]; close: () => void; request: <T>(path: string, data?: unknown) => Promise<T>
+type AutomationRequest = <T>(path: string, data?: unknown) => Promise<T>
+
+function routineStatus(item: Automatic) {
+  if (item.paused) return 'Paused'
+  if (item.kind === 'webhook') return 'Webhook'
+  return item.next_run_at ? 'Next run ' + date(item.next_run_at) : 'One-time schedule complete'
+}
+
+export function AgentActivity({ agent, request }: { agent: Agent; request: AutomationRequest }) {
+  const [data, setData] = useState<ScheduleData>()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [managing, setManaging] = useState(false)
+  const query = '/automations?agent=' + agent.id
+
+  useEffect(() => {
+    if (pending) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const load = async () => {
+      try {
+        const result = await request<ScheduleData>(query)
+        if (active) setData(result)
+      } catch (failure) {
+        if (active) setError((failure as Error).message)
+      } finally {
+        if (active) timer = setTimeout(load, 2400)
+      }
+    }
+    void load()
+    return () => { active = false; clearTimeout(timer) }
+  }, [pending, query, request])
+
+  async function toggle(item: Automatic) {
+    setPending(true)
+    setError('')
+    try {
+      await request('/automations/' + item.id + '/pause', { paused: !item.paused })
+      setData(await request<ScheduleData>(query))
+    } catch (failure) {
+      setError((failure as Error).message)
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return <div className="create-form routine-activity" role="region" aria-label="Agent activity">
+    <div className="key-row">
+      <h2>Routines</h2>
+      <button onClick={() => setManaging(true)}>Manage routines</button>
+    </div>
+    {error && <p role="alert" className="error">{error}</p>}
+    {!data && !error && <p role="status">Loading routines…</p>}
+    {data?.automations.length === 0 && <p>No routines for this agent.</p>}
+    {!!data?.automations.length && <ul className="vault-records">{data.automations.map(item => <li key={item.id}>
+      <div className="key-row">
+        <div><strong>{item.name}</strong><p>{item.review_run ? 'Needs review' : routineStatus(item)}</p></div>
+        <button disabled={pending} onClick={() => void toggle(item)}>{item.paused ? 'Resume' : 'Pause'}</button>
+      </div>
+    </li>)}</ul>}
+    {!!data?.history.length && <section aria-label="Recent runs">
+      <h3>Recent runs</h3>
+      <ul className="vault-records">{data.history.slice(0, 5).map((item, index) => <li key={item.run_id ?? item.scheduled_for + index}>
+        <div className="key-row">
+          <div><strong>{item.name}</strong><p>{date(item.scheduled_for)}</p></div>
+          <span className="chip">{item.review_reason ? 'Needs review' : item.status ?? 'Skipped'}</span>
+        </div>
+      </li>)}</ul>
+    </section>}
+    {managing && <Automations agents={[agent]} scoped close={() => setManaging(false)} request={request} />}
+  </div>
+}
+
+export function Automations({ agents, close, request, scoped = false }: {
+  agents: Agent[]; close: () => void; request: AutomationRequest; scoped?: boolean
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [data, setData] = useState<ScheduleData>()
   const [creating, setCreating] = useState(false)
   const [agent, setAgent] = useState(agents[0]?.id ?? '')
-  const [kind, setKind] = useState<Automatic['kind']>('once')
+  const [trigger, setTrigger] = useState<Automatic['kind'] | 'daily'>('once')
+  const kind = trigger === 'daily' ? 'cron' : trigger
   const [profiles, setProfiles] = useState<{ id: string; name: string }[]>([])
   const [profile, setProfile] = useState('default')
   const [channels, setChannels] = useState<{ id: string; name: string; channels: string[] }[]>([])
@@ -32,7 +106,8 @@ export function Automations({ agents, close, request }: {
   const [webhook, setWebhook] = useState<{ id: string; token: string }>()
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
-  const refresh = async () => setData(await request<ScheduleData>('/automations'))
+  const query = '/automations' + (scoped ? '?agent=' + agents[0].id : '')
+  const refresh = async () => setData(await request<ScheduleData>(query))
   useEffect(() => {
     dialog.current?.showModal()
     refresh().catch(failure => setError(failure.message))
@@ -68,11 +143,13 @@ export function Automations({ agents, close, request }: {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const fields = new FormData(event.currentTarget)
-    const data = Object.fromEntries(fields)
+    const { time, ...data } = Object.fromEntries(fields)
+    const [hour, minute] = String(time).split(':').map(Number)
     const [credential, channel] = notify.split(':')
     void act(async () => {
       const result = await request<{ id: string; webhookToken?: string }>('/automations', {
-        ...data, agent, profile, kind, notification: notify ? { credential, channel } : undefined,
+        ...data, agent, profile, kind, cron: trigger === 'daily' ? minute + ' ' + hour + ' * * *' : data.cron,
+        notification: notify ? { credential, channel } : undefined,
         when: kind === 'once' ? new Date(String(data.when)).toISOString() : undefined,
       })
       if (result.webhookToken) setWebhook({ id: result.id, token: result.webhookToken })
@@ -95,19 +172,20 @@ export function Automations({ agents, close, request }: {
       {!agents.length && <p>Create an agent to run an automation.</p>}
       {creating && <form className="vault-form" onSubmit={submit}>
         <label>Name<input name="name" placeholder="Morning report" maxLength={80} required /></label>
-        <label>Agent<select aria-label="Agent" value={agent} onChange={event => setAgent(event.target.value)}>
+        {!scoped && <label>Agent<select aria-label="Agent" value={agent} onChange={event => setAgent(event.target.value)}>
           {agents.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
-        </select></label>
+        </select></label>}
         <label>Browser profile<select aria-label="Browser profile" value={profile} onChange={event => setProfile(event.target.value)}>
           {profiles.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}
         </select></label>
         <label>Task<textarea name="prompt" rows={3} maxLength={10000} required /></label>
-        <label>Trigger<select aria-label="Trigger" value={kind} onChange={event => setKind(event.target.value as Automatic['kind'])}>
-          <option value="once">One time</option><option value="cron">Recurring</option><option value="webhook">Webhook</option>
+        <label>Trigger<select aria-label="Trigger" value={trigger} onChange={event => setTrigger(event.target.value as typeof trigger)}>
+          <option value="once">One time</option><option value="daily">Every day</option><option value="cron">Custom cron</option><option value="webhook">Webhook</option>
         </select></label>
         {kind === 'once' && <label>Local date and time<input type="datetime-local" name="when" required /></label>}
         {kind === 'cron' && <>
-          <label>Cron schedule<input name="cron" placeholder="0 8 * * *" maxLength={100} required /></label>
+          {trigger === 'daily' ? <label>Time<input type="time" name="time" required /></label>
+            : <label>Cron schedule<input name="cron" placeholder="0 8 * * *" maxLength={100} required /></label>}
           <label>Time zone<input name="timezone" defaultValue={timeZone} maxLength={80} required /></label>
         </>}
         <label>Run condition<select name="condition" aria-label="Run condition">
@@ -137,7 +215,7 @@ export function Automations({ agents, close, request }: {
             await request('/agents/' + item.agent_id + '/runs/' + item.review_run + '/review', {})
           })}>Mark reviewed</button>
         </div>}
-        <p>{item.paused ? 'Paused' : item.kind === 'webhook' ? 'Webhook' : item.next_run_at ? 'Next run ' + date(item.next_run_at) : 'One-time schedule complete'}</p>
+        <p>{routineStatus(item)}</p>
         {item.notification_channel && <p>Slack · {item.notification_channel}</p>}
         {item.cron && <p><code>{item.cron}</code> · {item.timezone}</p>}
       </li>)}</ul> : <p>No automations yet.</p> : <p role="status">Loading automations…</p>}

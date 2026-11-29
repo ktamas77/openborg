@@ -91,24 +91,27 @@ export async function scheduleDue() {
 }
 
 export function automations(app: FastifyInstance) {
-  app.get('/api/automations', async () => {
+  app.get('/api/automations', async request => {
+    const { agent } = z.object({ agent: z.uuid().optional() }).parse(request.query)
     const [items, history] = await Promise.all([
       db.query(`
         SELECT a.id,a.name,a.agent_id,a.kind,a.cron,a.timezone,a.next_run_at,a.paused,g.name AS agent_name,
           COALESCE(p.name, 'Default') AS profile_name, a.condition, a.notification_channel,
-          a.agent_id, (SELECT v.id FROM run_reviews v WHERE v.automation_id=a.id ORDER BY v.created_at LIMIT 1) AS review_run
+          (SELECT v.id FROM run_reviews v WHERE v.automation_id=a.id ORDER BY v.created_at LIMIT 1) AS review_run
         FROM automations a JOIN agents g ON g.id=a.agent_id
         LEFT JOIN browser_profiles p ON p.id::text=a.browser_profile AND p.agent_id=a.agent_id
+        WHERE ($1::uuid IS NULL OR a.agent_id=$1)
         ORDER BY a.created_at DESC
-      `),
+      `, [agent ?? null]),
       db.query(`
         SELECT e.automation_id,e.scheduled_for,e.source,e.reason,e.run_id,a.name,a.agent_id,
           r.status,r.error,r.ready_attempts,v.reason AS review_reason,n.state AS notification_state,n.error AS notification_error
         FROM automation_occurrences e JOIN automations a ON a.id=e.automation_id LEFT JOIN runs r ON r.id=e.run_id
         LEFT JOIN run_reviews v ON v.id=r.id
         LEFT JOIN notification_outbox n ON n.run_id=r.id
+        WHERE ($1::uuid IS NULL OR a.agent_id=$1)
         ORDER BY e.created_at DESC LIMIT 40
-      `),
+      `, [agent ?? null]),
     ])
     return { automations: items.rows, history: history.rows }
   })

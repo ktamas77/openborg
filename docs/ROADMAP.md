@@ -78,7 +78,7 @@ Web, mobile web, and desktop use the same agent timeline. The timeline includes 
 
 ## Agent Activity
 
-Keep the agent list on the left and the conversation in focus. Add an Activity tab alongside the live computer and terminal. Show the selected agent’s routines, next run, pause and resume controls, and recent execution results. Reuse the existing scheduler and its time zone handling for one-time and recurring tasks.
+The Activity tab sits alongside the live computer and terminal. It shows the selected agent’s routines, next run, pause and resume controls, and recent execution results. One-time and daily scheduling use the existing scheduler and its time zone handling.
 
 Let an agent propose a routine for its own workspace. Show the exact task, browser profile, and schedule in the conversation for owner approval before enabling it. Keep approval and routine management available without starting the agent’s desktop.
 

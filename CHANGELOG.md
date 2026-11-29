@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added an agent Activity tab for routines and recent runs, plus a daily schedule picker.
 - Added optional inbound MCP access with revocable, agent-scoped keys.
 - Added manual agent renaming and owner approval for names agents propose in conversations.
 - Added Slack image and file imports, plus owner-approved workspace file sharing with safe retries after definite failures.

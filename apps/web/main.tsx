@@ -11,7 +11,7 @@ import { SlackFileShare } from './slack-file-share.tsx'
 import { StateExport } from './state-export.tsx'
 import { SlackWorkspaces } from './slack-workspaces.tsx'
 import { Vault } from './vault.tsx'
-import { Automations } from './automations.tsx'
+import { AgentActivity, Automations } from './automations.tsx'
 import { Files } from './files.tsx'
 import { DownloadDesktop } from './desktop-downloads.tsx'
 import type { Lease } from './computer-stream.ts'
@@ -371,7 +371,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false, haltState: 'enabled' })
   const [runs, setRuns] = useState<Run[]>([])
   const [prompt, setPrompt] = useState('')
-  const [tab, setTab] = useState<'desktop' | 'terminal'>('desktop')
+  const [tab, setTab] = useState<'desktop' | 'terminal' | 'activity'>('desktop')
   const [lease, setLease] = useState<Lease>()
   const [error, setError] = useState('')
   const [pending, setPending] = useState('')
@@ -391,7 +391,10 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       if (stopped) return
       if (state.status === 'fulfilled') {
         setComputer(state.value)
-        if (state.value.haltState !== 'enabled') { setLease(undefined); setTab('desktop') }
+        if (state.value.haltState !== 'enabled') {
+          setLease(undefined)
+          setTab(current => current === 'terminal' ? 'desktop' : current)
+        }
       }
       if (history.status === 'fulfilled') setRuns(history.value)
       timer = setTimeout(update, 950)
@@ -559,15 +562,17 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       </section>
       <section className={'panel desktop' + (expanded ? ' desktop-expanded' : '')} aria-label="Agent computer">
         <div className="panel-title desktop-title">
-          <div className="tabs" aria-label="Computer panels">
+          <div className="tabs" aria-label="Workspace panels">
             <button className={tab === 'desktop' ? 'active' : ''} onClick={() => setTab('desktop')}>Live desktop</button>
             <button className={tab === 'terminal' ? 'active' : ''} disabled={!online || !!pending || !!running || (computer.ownerControl && !lease)} onClick={() => takeOver('terminal')}>Terminal</button>
+            <button className={tab === 'activity' ? 'active' : ''} aria-pressed={tab === 'activity'} disabled={!!lease || expanded}
+              onClick={() => setTab('activity')}>Activity</button>
           </div>
-          {lease
+          {tab !== 'activity' && (lease
             ? <button onClick={() => action('release', async () => { await api(base + '/release', { key: lease.key }); setLease(undefined); setTab('desktop') })} disabled={!!pending}>Release control</button>
-            : <button onClick={() => takeOver('desktop')} disabled={!online || !!pending || computer.ownerControl}>{running ? 'Cancel and take over' : 'Take over'}</button>}
+            : <button onClick={() => takeOver('desktop')} disabled={!online || !!pending || computer.ownerControl}>{running ? 'Cancel and take over' : 'Take over'}</button>)}
         </div>
-        {online && (lease || !computer.ownerControl)
+        {tab === 'activity' ? <AgentActivity agent={agent} request={api} /> : online && (lease || !computer.ownerControl)
           ? <Suspense fallback={<div className="screen offline" role="status">Connecting…</div>}>
             {tab === 'terminal' && lease ? <Shell agent={agent} lease={lease} /> : <Desktop key={lease?.key ?? 'watch'} agent={agent} lease={lease} />}
           </Suspense>
@@ -576,10 +581,10 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <h3>{halted ? 'Agent halted' : computer.ownerControl ? 'Private takeover active' : computer.status === 'starting' ? 'Starting desktop' : 'Computer is offline'}</h3>
             <p>{halted ? 'Tasks and automations are paused until you resume the agent.' : computer.ownerControl ? 'Another session has keyboard and mouse control.' : computer.status === 'starting' ? 'Chromium and the desktop are getting ready.' : "Start the computer to open your agent’s Linux desktop."}</p>
           </div>}
-        <div className="computer-footer"><span>{lease ? 'Keyboard and mouse enabled' : 'Watch only'}</span><span>XFCE · {agent.resolution} · Chromium</span>
+        {tab !== 'activity' && <div className="computer-footer"><span>{lease ? 'Keyboard and mouse enabled' : 'Watch only'}</span><span>XFCE · {agent.resolution} · Chromium</span>
           {!expanded && <button onClick={() => setProfiles(true)}>Browser profiles</button>}
           {(online || expanded) && <button className="mobile-only" onClick={() => setExpanded(value => !value)}>{expanded ? 'Exit expanded view' : 'Expand desktop'}</button>}
-        </div>
+        </div>}
       </section>
     </div>
   </div>
