@@ -433,6 +433,9 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
   await phone.getByRole('button', { name: 'Sign in', exact: true }).tap()
   await phone.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(name) }).tap()
   const computer = phone.getByRole('region', { name: 'Agent computer' })
+  await computer.getByRole('button', { name: 'Activity', exact: true }).tap()
+  await computer.getByRole('region', { name: 'Agent activity' }).getByText('No routines for this agent.').waitFor()
+  await computer.getByRole('button', { name: 'Live desktop', exact: true }).tap()
   await drivePhone(phone, computer)
 })
 

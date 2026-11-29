@@ -11,6 +11,11 @@ services:
       - ./tests/claude-fixture.mjs:/fixture.mjs:ro
       - ./tests/openai-fixture.mjs:/openai-fixture.mjs:ro
       - ./tests/gemini-fixture.mjs:/gemini-fixture.mjs:ro
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/slack/recovery-observations').then(response => process.exit(response.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 1s
+      timeout: 3s
+      retries: 15
   dispatcher:
     volumes:
       - ./tests/github-fixture.mjs:/github-fixture.mjs:ro
@@ -37,7 +42,7 @@ services:
       OPENBAO_TOKEN: test-openbao-token-never-used
     depends_on:
       claude-fixture:
-        condition: service_started
+        condition: service_healthy
   api:
     volumes:
       - ./tests/github-fixture.mjs:/github-fixture.mjs:ro
