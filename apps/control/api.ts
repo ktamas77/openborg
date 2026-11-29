@@ -312,7 +312,7 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/release', async (request, 
 app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
   const result = await db.query(`
-    SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.cancel_requested,
+    SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.finished_at, r.cancel_requested,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       e.user_id AS slack_user, CASE WHEN e.run_id IS NOT NULL THEN n.state END AS slack_reply,
       CASE WHEN a.run_id IS NOT NULL THEN jsonb_build_object('channel',a.channel,'message',a.message,

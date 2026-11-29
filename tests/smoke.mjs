@@ -150,6 +150,10 @@ assert.deepEqual(openai.activity, ['screenshot', 'shell'])
 const ledger = await call('/api/billing?days=7&provider=openai&model=gpt-6.2-sol')
 assert.equal(ledger.agents[0].id, second.id)
 assert.equal(ledger.runs[0].id, openai.id)
+const firstOpenAICall = Date.parse(ledger.runs[0].firstCallAt)
+const lastOpenAICall = Date.parse(ledger.runs[0].lastCallAt)
+assert.ok(firstOpenAICall < lastOpenAICall && lastOpenAICall <= Date.parse(openai.finished_at),
+  'Billing and run history record the execution interval')
 for (const summary of [ledger.total, ledger.agents[0], ledger.runs[0]]) {
   assert.equal(summary.calls, 3)
   assert.equal(summary.inputTokens, 420)
@@ -415,6 +419,15 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
 
   const restartDispatcher = () => compose('up', '-d', 'dispatcher')
   compose('stop', 'dispatcher')
+  assert.match(sendCredential.id, /^[a-f0-9-]{36}$/)
+  const retentionMarker = 'retention-fixture-' + sendCredential.id
+  compose('exec', '-T', 'db', 'psql', '-v', 'ON_ERROR_STOP=1', '-U', 'openborg', '-c', `
+    INSERT INTO vault_audit (action, credential_id, detail, created_at)
+    SELECT 'fixture_expired', '${sendCredential.id}', '${retentionMarker}', now() - interval '31 days'
+    FROM generate_series(1, 1001);
+    INSERT INTO vault_audit (action, credential_id, detail, created_at)
+    VALUES ('fixture_recent', '${sendCredential.id}', '${retentionMarker}', now() - interval '29 days')
+  `)
   const offlineName = 'Schedule due with the dispatcher offline'
   const schedule = await call('/api/automations', {
     name: offlineName, agent: agent.id, prompt: profilePrompt, kind: 'once',
@@ -424,6 +437,12 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   compose('stop', 'api', 'db')
   await wait(2500)
   compose('up', '-d', '--wait', 'api', 'dispatcher')
+  await until(async () => {
+    const { credentials, audit } = await call('/api/vault')
+    assert.ok(credentials.some(item => item.id === sendCredential.id))
+    const markers = audit.filter(item => item.detail === retentionMarker).map(item => item.action)
+    return markers.length === 1 && markers[0] === 'fixture_recent'
+  }, 'expired Vault audit backlog cleared after restart', 15000)
   const catchup = await until(async () => {
     const list = await call('/api/automations')
     return list.history.find(item => item.name === offlineName && item.status === 'completed')

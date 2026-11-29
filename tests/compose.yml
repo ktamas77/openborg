@@ -13,6 +13,7 @@ services:
       - ./tests/gemini-fixture.mjs:/gemini-fixture.mjs:ro
   dispatcher:
     environment:
+      OPENBORG_VAULT_AUDIT_RETENTION_DAYS: "30"
       OPENBORG_SLACK_SIGNING_SECRET: openborg-slack-fixture-signing-key
       SLACK_BASE_URL: http://claude-fixture:8080/slack/
       GOOGLE_OAUTH_TOKEN_URL: http://claude-fixture:8080/google/token
