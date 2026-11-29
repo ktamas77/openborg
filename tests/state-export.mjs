@@ -71,6 +71,8 @@ try {
     return true
   }, 'another export after cancelling a download')
   const global = await download(settings, 'settings.tar.gz')
+  const next = await download(settings, 'settings-next.tar.gz')
+  assert.equal(next.manifest.length, 1, 'A completed download releases the export lock')
   assert.equal(global.manifest.length, 1)
   const dump = global.get('database.dump')
   assert.equal(dump.subarray(0, 5).toString(), 'PGDMP')

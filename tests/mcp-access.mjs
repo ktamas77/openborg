@@ -62,7 +62,9 @@ try {
   assert.match(result.output, /Browser profile/)
   const web = await owner.request('/api/agents/' + alpha + '/runs')
   assert.equal(web.filter(item => item.id === run.id).length, 1)
-  assert.equal(web.find(item => item.id === run.id).mcp_source, 'One fixture agent')
+  const webRun = web.find(item => item.id === run.id)
+  assert.equal(webRun.mcp_source, 'One fixture agent')
+  assert.ok(Date.parse(webRun.finished_at) >= Date.parse(webRun.created_at))
 
   const lease = await owner.request('/api/agents/' + alpha + '/takeover', {})
   const blocked = await call(one.client, 'send_message', { ...turn, request_id: randomUUID() })

@@ -14,15 +14,15 @@ Launch the app, enter your server's HTTPS address or the local Docker URL (`http
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
-CI installs the Linux `.deb` and tests desktop viewing, takeover, reconnect, and sign-in with a virtual passkey authenticator against a Linux worker. The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
+CI installs the Linux `.deb` and tests desktop viewing, takeover, reconnect, and sign-in with a virtual passkey authenticator against a Linux worker. On Apple Silicon and Intel, the package workflow copies the app from the generated DMG, confirms its architecture, and signs in to a local test workspace. The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
 
 ## Signed desktop releases
 
-The **Desktop packages** workflow can build and verify signed installers from `main` with the `signed` input. Select `macos_only` for a macOS rehearsal on both CPU architectures. An official stable tag builds all platforms and requires a passing core CI run for the same commit. Match the stable tag to both package versions. The workflow verifies Apple signing and stapled notarization tickets for the app and DMG, the Windows installer’s Authenticode signature, and the Linux package’s detached signature before publishing.
+The **Desktop packages** workflow can build and verify signed installers from `main` with the `signed` input. Select `macos_only` for a macOS rehearsal on both CPU architectures. Before creating a stable tag, merge the matching application and desktop versions to `main`. Wait for core CI and **Install, upgrade and rollback rehearsal** to pass on that exact commit. Start the rehearsal manually on `main` if the push did not trigger it. The stable workflow checks these prerequisites before signing and verifies Apple notarization, Windows Authenticode, and the Linux detached signature before publishing.
 
 - macOS signing needs `MAC_CSC_LINK` (the base64 Developer ID Application certificate with its private key) and `MAC_CSC_KEY_PASSWORD`. For notarization, set either `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_SPECIFIC_PASSWORD`, or `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` for an App Store Connect team API key. The account holder must keep the required Apple agreements current. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/) · [Electron signing](https://www.electron.build/v26/docs/mac/)
 - Windows uses Azure Artifact Signing. Set `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET` as secrets. Set `OPENBORG_WIN_PUBLISHER`, `OPENBORG_WIN_ENDPOINT`, `OPENBORG_WIN_SIGNING_ACCOUNT`, and `OPENBORG_WIN_CERTIFICATE_PROFILE` as repository variables. Give the service principal permission on the relevant signing profile. [Electron Azure signing options](https://www.electron.build/v26/docs/features/code-signing/code-signing-win/)
-- Linux uses the base64 OpenPGP private key in `OPENBORG_LINUX_SIGNING_KEY`, its passphrase in `OPENBORG_LINUX_SIGNING_PASSPHRASE`, and the expected fingerprint in the `OPENBORG_LINUX_FINGERPRINT` variable. The release carries the detached `.deb.asc` and public key. Verify the fingerprint against the maintainer’s trusted copy before verifying the signature.
+- Linux uses the base64 OpenPGP private key in `OPENBORG_LINUX_SIGNING_KEY`, its passphrase in `OPENBORG_LINUX_SIGNING_PASSPHRASE`, and the expected fingerprint in the `OPENBORG_LINUX_FINGERPRINT` variable. Package CI rehearses detached signing against a disposable key on the generated `.deb` and rejects a modified copy. The release carries the detached `.deb.asc` and public key. Verify the fingerprint against the maintainer’s trusted copy before verifying the signature.
 
 ## OpenRouter
 
@@ -68,6 +68,10 @@ path "secret/data/openborg/cloudflare" {
 ```
 
 When rotating the OpenBao service token, update `.env` and recreate the API and dispatcher. Rotate referenced provider values at the secret store. OpenBorg reads their current values on the next allowed connector call.
+
+## Vault audit retention
+
+Set `OPENBORG_VAULT_AUDIT_RETENTION_DAYS` in `.env` to a whole number from 1 to 36500 and run `docker compose up -d dispatcher`. The dispatcher permanently removes older Vault audit records from the live database in batches. It checks at startup and daily, with more frequent checks while it clears a backlog. Leaving the setting empty keeps the audit history. Apply your backup retention policy separately.
 
 ## Network and storage limits
 
@@ -176,7 +180,7 @@ On a disposable installation, configure Claude and OpenAI, then run the live che
 node --env-file=.env tests/live-release.mjs --disposable-installation
 ```
 
-The check starts two agents, sends each to Example Domain, verifies independent workspace files, and inspects provider usage. It stops the test agents at the end and leaves their histories for inspection. For a live external-vault check, set `OPENBORG_LIVE_DOPPLER_CREDENTIAL` and `OPENBORG_LIVE_OPENBAO_CREDENTIAL` to the UUIDs of existing test vault credentials with those sources. Choose connectors that support **Test connection**.
+The check starts two agents, sends each to Example Domain, and verifies independent workspace files and provider usage. It checks that the recorded execution intervals overlap from each run's first provider call through completion. It stops the test agents at the end and leaves their histories for inspection. For a live external-vault check, set `OPENBORG_LIVE_DOPPLER_CREDENTIAL` and `OPENBORG_LIVE_OPENBAO_CREDENTIAL` to the UUIDs of existing test vault credentials with those sources. Choose connectors that support **Test connection**.
 
 Use a dedicated Google test spreadsheet and Slack test channel to verify a scheduled report. Give the agent only the exact sheet range and channel grants, schedule a one-time read and update, and check each preview before choosing **Allow once**. Verify one result in Sheets, one message in Slack, and one completed occurrence in OpenBorg.
 
@@ -211,7 +215,7 @@ bin/openborg restore /absolute/path/to/backup
 docker compose up -d --build
 ```
 
-Restore validates checksums before writing and requires an empty application database and absent agent volumes. Set the intended HTTPS origin and use the relevant ingress Compose overlay when restarting a server deployment. The Linux CI job exercises this flow on a disposable stack and starts the restored agent to verify an existing Chromium session, workspace file, and an encrypted vault credential.
+Backup requires Docker to confirm that agents are stopped and list their volumes. Restore validates checksums before writing and requires an empty application database and absent agent volumes. If Docker reports a volume creation or extraction failure, OpenBorg removes the volumes it confirmed creating in that attempt. Set the intended HTTPS origin and use the relevant ingress Compose overlay when restarting a server deployment. The Linux CI job exercises this flow on a disposable stack and starts the restored agent to verify an existing Chromium session, workspace file, and an encrypted vault credential.
 
 ## Upgrade a VM
 

@@ -24,7 +24,7 @@ try {
     prompt: 'Use the web tool to visit https://example.com/. Save the page title and the exact marker ' + agent.marker +
       ' to /workspace/' + agent.file + ' using the shell. Keep the response brief.',
   }, 201)))
-  await Promise.all(agents.map(async (agent, index) => {
+  const [claude, openai] = await Promise.all(agents.map(async (agent, index) => {
     const id = work[index].id
     const run = await waitFor(async () => (await request(agent.base + '/runs'))
       .find(item => item.id === id && !['queued', 'running'].includes(item.status)), agent.provider + ' live task', 300000)
@@ -36,11 +36,18 @@ try {
     const content = await (await response(agent.base + '/files/' + agent.file)).text()
     assert.ok(content.includes(agent.marker) && content.toLowerCase().includes('example domain'))
     const ledger = await request('/api/billing?days=7&provider=' + agent.provider)
-    const usage = ledger.runs.find(item => item.id === id)
-    assert.ok(usage && usage.calls > 0 && usage.inputTokens + usage.outputTokens > 0, 'Model usage should be recorded')
+    const usage = ledger.runs.filter(item => item.id === id)
+    assert.ok(usage.some(item => item.calls > 0 && item.inputTokens + item.outputTokens > 0), 'Model usage should be recorded')
     assert.ok(ledger.agents.some(item => item.id === agent.id && item.calls > 0))
+    const firstCall = Math.min(...usage.map(item => Date.parse(item.firstCallAt)))
+    const finished = Date.parse(run.finished_at)
+    assert.ok(firstCall < finished, 'Expected model calls and a recorded finish for ' + agent.provider)
     console.log(agent.provider + ' completed the live task and recorded usage')
+    return { firstCall, finished }
   }))
+  assert.ok(claude.firstCall < openai.finished && openai.firstCall < claude.finished,
+    'Claude and OpenAI must have overlapping execution intervals')
+  console.log('Claude and OpenAI execution overlapped on their separate computers')
 
   const { credentials } = await request('/api/vault')
   for (const [source, credentialId] of [
