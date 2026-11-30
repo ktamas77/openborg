@@ -42,7 +42,7 @@ async function useKey(hash: string, permission: string, agent: string | undefine
 
 async function readHistory(client: PoolClient, agent: string, run: string | undefined, before: string | undefined, limit: number, includeRoutines: boolean) {
   const { rows } = await client.query(`
-    SELECT r.id,r.prompt,left(r.output,20000) AS output,r.status,r.created_at,r.finished_at,
+    SELECT r.id,r.prompt,CASE WHEN $2::uuid IS NULL THEN left(r.output,20000) ELSE r.output END AS output,r.status,r.created_at,r.finished_at,
       CASE WHEN r.automation_id IS NOT NULL THEN 'routine' WHEN e.run_id IS NOT NULL THEN 'slack' WHEN r.mcp_key_id IS NOT NULL THEN 'mcp'
         WHEN cardinality(r.team_path)>0 THEN 'team' ELSE 'web' END AS source,
       CASE WHEN e.run_id IS NOT NULL OR n.shared_conversation IS NOT NULL THEN CASE

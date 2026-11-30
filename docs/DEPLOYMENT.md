@@ -162,7 +162,7 @@ Copy the key when issued. Configure your MCP client for Streamable HTTP with the
 
 A client can call `list_agents`, `read_conversation`, and the operations granted to its key. Use `read_conversation` to read the latest 20 conversation runs or look up a specific run by ID. Scheduled executions stay in the automation history. Use the same `request_id` when retrying an identical `send_message` call. The task keeps running when the client disconnects. [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
-MCP chat history accepts a `before` run ID for older pages. A key with **Read routine history** can also browse routine executions through `read_history`. **Start and stop computers** controls the Linux worker. **Pause and resume work** holds new tasks while an active run finishes and the desktop stays available.
+MCP chat history accepts a `before` run ID for older pages. Look up a single `run_id` to read a long response in full. A key with **Read routine history** can also browse routine executions through `read_history`. **Start and stop computers** controls the Linux worker. **Pause and resume work** holds new tasks while an active run finishes and the desktop stays available.
 
 To create agents through MCP, open **MCP keys → Manage agent templates** and approve a snapshot of an existing agent’s model, instructions, and resolution. Attach the selected templates when creating an all-agent key. New agents start with fresh storage. Revoking a template prevents further creations using it.
 

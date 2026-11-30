@@ -614,7 +614,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
                   <p>Browser profile · {run.routine_proposal.profile}</p>
                 </> : <p>{routineTimingText(run.routine_proposal)} · {run.profile}</p>}
               </ApprovalCard>}
-              {run.slack_reply && <small>Slack delivery · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
+              {run.slack_reply && <small>{run.slack_user ? 'Slack reply' : 'Slack delivery'} · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
                 destination={run.approval.connection + ' · ' + run.approval.channel}
                 canDecide={waitingApproval === 'slack' && running?.id === run.id} disabled={!!pending}
