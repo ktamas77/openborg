@@ -6,6 +6,11 @@ on:
         description: Build signed installers for verification
         type: boolean
         default: false
+      platform:
+        description: Platform to build and verify
+        type: choice
+        options: [all, macos, windows, linux]
+        default: all
       macos_only:
         description: Build only the Apple Silicon and Intel macOS installers
         type: boolean
@@ -58,7 +63,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(inputs.macos_only && '["macos-15","macos-15-intel"]' || '["ubuntu-24.04","macos-15","macos-15-intel","windows-2025"]') }}
+        runner: ${{ fromJSON('{"all":["ubuntu-24.04","macos-15","macos-15-intel","windows-2025"],"macos":["macos-15","macos-15-intel"],"windows":["windows-2025"],"linux":["ubuntu-24.04"]}')[inputs.macos_only && 'macos' || inputs.platform || 'all'] }}
     runs-on: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true') && matrix.runner || 'ubuntu-24.04' }}
     env:
       BUILD_DESKTOP: ${{ github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' }}
