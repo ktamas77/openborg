@@ -553,7 +553,13 @@ test('the agent Activity tab shows only its own routines and linked pull request
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   const agents = page.getByRole('navigation', { name: 'Agents' })
-  await agents.getByRole('button', { name: first.name }).click()
+  const menu = page.getByRole('button', { name: 'Menu', exact: true })
+  async function selectAgent(name) {
+    await menu.tap()
+    await agents.getByRole('button', { name, exact: true }).tap()
+    await menu.waitFor()
+  }
+  await selectAgent(first.name)
   const activity = page.getByRole('button', { name: 'Activity', exact: true })
   await activity.click()
   const panel = page.getByRole('region', { name: 'Agent activity' })
@@ -580,7 +586,7 @@ test('the agent Activity tab shows only its own routines and linked pull request
   assert.deepEqual(own.automations.map(item => [item.agent_id, item.cron, item.paused]), [[first.id, '35 ' + hour + ' * * *', false]])
   assert.equal((await request('/api/agents/' + first.id + '/computer')).status, 'stopped')
   await request('/api/automations/' + otherId + '/run', {})
-  await agents.getByRole('button', { name: second.name }).click()
+  await selectAgent(second.name)
   await activity.click()
   await panel.getByText(other, { exact: true }).first().waitFor()
   await panel.getByRole('region', { name: 'Recent runs' }).getByText(other, { exact: true }).waitFor()
@@ -589,7 +595,7 @@ test('the agent Activity tab shows only its own routines and linked pull request
   assert.deepEqual(otherHistory.history.map(item => item.agent_id), [second.id])
   assert.deepEqual((await request('/api/automations?agent=' + first.id)).history, [])
 
-  await agents.getByRole('button', { name: first.name }).click()
+  await selectAgent(first.name)
   await page.getByRole('button', { name: 'Start computer', exact: true }).click()
   await page.getByRole('textbox', { name: 'Message ' + first.name }).fill('Propose a background routine.')
   await page.getByRole('button', { name: 'Send task', exact: true }).click({ timeout: 60000 })
