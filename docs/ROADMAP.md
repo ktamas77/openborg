@@ -143,7 +143,7 @@ Add agent email sends through SepiaSend and Resend. Verify their shared send con
 
 ## Coordinating and organizing agents
 
-Owners can create and reorder sidebar sections, assign agents to sections, and designate one coordinator. Explicit sender-to-recipient grants gate informational messages and task delegation. Team inboxes show the sender, recipient, message, task status, and result. Delegation uses the existing run queue, with at most two handoffs and two sub-tasks per task. The coordinator uses the same grants and audit trail as other agents. The next slice extends continuity between the web workspace, Slack, and MCP.
+Owners can create and reorder sidebar sections, assign agents to sections, and designate one coordinator. Explicit sender-to-recipient grants gate informational messages and task delegation. Team inboxes show the sender, recipient, message, task status, and result. Delegation uses the existing run queue, with at most two handoffs and two sub-tasks per task. The coordinator uses the same grants and audit trail as other agents. The owner can share new conversation turns across the web workspace, Slack, and MCP.
 
 ## Later — Voice conversations
 

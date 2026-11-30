@@ -85,15 +85,11 @@ Use the signed-in agent browser to open and edit Google Docs.
 
 Rename an agent from its workspace, or ask it to suggest its own name and approve the suggestion in the conversation. Renaming preserves its computer and history.
 
-Download an agent’s persistent state from its workspace or export the installation database from the web app. Both downloads are `.tar.gz` files with checksums. [Backup and restore](docs/DEPLOYMENT.md#back-up-and-restore)
+Download an agent’s persistent state from its workspace or export the installation database from the web app. Both downloads are `.tar.gz` files with checksums. The host CLI saves encrypted restic snapshots and syncs selected workspace files to a private GitHub or Gitea repository. [Backup and restore](docs/DEPLOYMENT.md#back-up-and-restore) · [Off-site backups](docs/DEPLOYMENT.md#encrypted-off-site-backups) · [Selected-file sync](docs/DEPLOYMENT.md#sync-selected-files)
 
 ## Connect a local assistant to OpenBorg
 
 Create an **MCP key** for one agent, a selection, or all agents. Give the key only the capabilities the client needs. Send tasks, browse earlier messages, and resume the conversation from the web workspace. Grant computer power, work pausing, or routine history individually. You can also authorize creation from selected templates and revoke any key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
-
-## Back up and sync your data
-
-Download an agent or global settings from the workspace. The host CLI can save encrypted restic snapshots of one agent or the installation, and sync selected workspace files to a private GitHub or Gitea repository. [Backup and restore guide](docs/DEPLOYMENT.md#encrypted-off-site-backups) · [Selected-file sync](docs/DEPLOYMENT.md#sync-selected-files)
 
 ## Connect a custom MCP tool
 
