@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
+- Refreshed the README screenshots for the workspace, live desktop takeover, and remote terminal.
 - Organized the sidebar into primary navigation, collapsible agent groups, Settings, and Account. Added short descriptions for setup actions and a compact mobile menu. Simplified the agent header with inline rename and model controls, grouped settings, and computer status at the right.
 - Added encrypted off-site agent and installation backups with restic, restore rehearsals, and selected-file sync to private GitHub and Gitea repositories.
 - Added optional daily, weekly, and monthly limits on estimated model spending, with independent agent and installation budgets, remaining amounts, and reset times.
