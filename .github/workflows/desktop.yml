@@ -62,7 +62,6 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true') && matrix.runner || 'ubuntu-24.04' }}
     env:
       BUILD_DESKTOP: ${{ github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' }}
-      ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.desktop-cache/builder
     timeout-minutes: 20
     defaults:
       run:
@@ -94,10 +93,12 @@ jobs:
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: |
-            .desktop-cache
             ~/.cache/electron
             ~/Library/Caches/electron
             ~/AppData/Local/electron/Cache
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron-builder/Cache
           key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package-lock.json') }}
       - if: env.BUILD_DESKTOP == 'true'
         run: npm ci
