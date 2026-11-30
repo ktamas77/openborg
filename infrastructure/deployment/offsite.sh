@@ -17,7 +17,7 @@ backup_offsite() (
   offsite_config
   local archive="$offsite_stage/$name.tar.gz"
   if [[ -n "$id" ]]; then
-    docker compose exec -T api node apps/control/export-agent-cli.ts "$id" > "$archive"
+    docker compose exec -T api node apps/control/export-agent-cli.ts "$id" </dev/null > "$archive"
   else
     "$repo/bin/openborg" backup "$offsite_stage/state"
     tar -czf "$archive" -C "$offsite_stage/state" .
@@ -139,7 +139,7 @@ sync_files() (
   for name in "$@"; do
     [[ "$name" =~ ^[a-zA-Z0-9][a-zA-Z0-9_.\ -]{0,127}$ ]] || fail 'Choose a top-level workspace filename.'
     [[ ! -e "$offsite_stage/files/$name" ]] || fail 'Choose each file only once.'
-    docker compose exec -T api node apps/control/export-agent-cli.ts "$id" "$name" > "$offsite_stage/files/$name"
+    docker compose exec -T api node apps/control/export-agent-cli.ts "$id" "$name" </dev/null > "$offsite_stage/files/$name"
   done
   printf 'Private repository %s\nAgent branch openborg/%s\n' "$remote" "$id"
   (cd "$offsite_stage/files" && checksum "$@")
