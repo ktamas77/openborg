@@ -50,7 +50,7 @@ try {
   await waitFor(async () => (await byId(web.id))?.slack_reply === 'working', 'Slack starting message')
   assert.equal((await complete(web.id)).output, 'Conversation reply web')
   const slack = JSON.stringify({
-    type: 'event_callback', team_id: 'T0123456789', event_id: 'Ev000000012345',
+    type: 'event_callback', team_id: 'T0123456789', event_id: 'Ev' + randomUUID().replaceAll('-', '').toUpperCase(),
     event: {
       type: 'app_mention', user, channel, text: '<@U9999999999> Conversation fixture slack',
       ts: '1795960000.000002', thread_ts: '1795960000.000001',
