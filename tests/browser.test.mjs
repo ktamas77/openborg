@@ -87,7 +87,9 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await limits.getByText('Spending limits', { exact: true }).click()
   const day = limits.getByLabel(/^Daily limit/)
   await day.fill('25')
+  const reloadedLimits = page.waitForResponse(response => response.url().endsWith('/api/billing/limits') && response.request().method() === 'GET')
   await limits.getByRole('button', { name: 'Save limits' }).click()
+  assert.equal((await (await reloadedLimits).json()).limits[0].cap, 25_000_000)
   await waitFor(async () => {
     const response = await page.request.get(origin + '/api/billing/limits')
     return response.ok() && (await response.json()).limits[0].cap === 25_000_000
