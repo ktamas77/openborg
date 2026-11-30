@@ -11,8 +11,18 @@ jobs:
     name: Code quality
     runs-on: ubuntu-24.04
     timeout-minutes: 6
+    outputs:
+      desktop: ${{ steps.paths.outputs.desktop }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+      - id: paths
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          desktop=$(bash bin/needs-desktop-build "$BASE")
+          printf 'desktop=%s\n' "$desktop" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
@@ -37,6 +47,9 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
       - run: npm ci
       - name: Verify the broker against OpenBao over TLS
         run: bash tests/openbao-live.sh
@@ -65,6 +78,7 @@ jobs:
           --security-opt seccomp=infrastructure/agent-image/chromium-seccomp.json -e HOME=/home/borgdesk
           --entrypoint node openborg-agent:local --input-type=module < tests/browser-addons.mjs
       - name: Test desktop takeover from the installed Linux package
+        if: needs.quality.outputs.desktop != 'false'
         run: |
           npm --prefix apps/desktop ci
           npm --prefix apps/desktop run package

@@ -24,6 +24,20 @@ env:
   SIGNED: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.signed) || (github.ref_type == 'tag' && !startsWith(github.ref_name, 'v0.') && !contains(github.ref_name, '-')) }}
 
 jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    outputs:
+      desktop: ${{ steps.paths.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 2
+      - id: paths
+        run: |
+          desktop=$(bash bin/needs-desktop-build HEAD^1)
+          printf 'desktop=%s\n' "$desktop" >> "$GITHUB_OUTPUT"
+
   release-check:
     if: github.ref_type == 'tag' && !startsWith(github.ref_name, 'v0.') && !contains(github.ref_name, '-')
     runs-on: ubuntu-24.04
@@ -39,30 +53,61 @@ jobs:
         run: bash bin/verify-desktop-release "$GITHUB_REF_NAME"
 
   build:
-    needs: release-check
+    needs: [changes, release-check]
     if: ${{ !cancelled() && (needs.release-check.result == 'success' || needs.release-check.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
         runner: ${{ fromJSON(inputs.macos_only && '["macos-15","macos-15-intel"]' || '["ubuntu-24.04","macos-15","macos-15-intel","windows-2025"]') }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true') && matrix.runner || 'ubuntu-24.04' }}
+    env:
+      BUILD_DESKTOP: ${{ github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' }}
     timeout-minutes: 20
     defaults:
       run:
         working-directory: apps/desktop
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - name: Confirm desktop change detection
+        if: github.event_name == 'pull_request'
+        working-directory: .
+        shell: bash
+        env:
+          CHANGE_CHECK: ${{ needs.changes.result }}
+          DESKTOP_PATHS: ${{ needs.changes.outputs.desktop }}
+        run: |
+          test "$CHANGE_CHECK" = success
+          [[ "$DESKTOP_PATHS" == true || "$DESKTOP_PATHS" == false ]]
+          if [[ "$BUILD_DESKTOP" == false ]]; then echo 'No desktop build inputs changed.'; fi
+      - if: env.BUILD_DESKTOP == 'true'
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - if: env.BUILD_DESKTOP == 'true'
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: apps/desktop/package-lock.json
-      - run: npm ci
-      - run: npm test
-      - if: env.SIGNED != 'true'
+          cache-dependency-path: |
+            package-lock.json
+            apps/desktop/package-lock.json
+      - name: Cache Electron downloads
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true'
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: |
+            ~/.cache/electron
+            ~/Library/Caches/electron
+            ~/AppData/Local/electron/Cache
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron-builder/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/package-lock.json') }}
+      - if: env.BUILD_DESKTOP == 'true'
+        run: npm ci
+      - if: env.BUILD_DESKTOP == 'true'
+        run: npm test
+      - if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true'
         run: npm run package
       - name: Sign and verify macOS installer
-        if: env.SIGNED == 'true' && runner.os == 'macOS'
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED == 'true' && runner.os == 'macOS'
         env:
           CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
@@ -101,7 +146,7 @@ jobs:
           done
       - name: Sign and verify Windows installer
         shell: pwsh
-        if: env.SIGNED == 'true' && runner.os == 'Windows'
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED == 'true' && runner.os == 'Windows'
         env:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
@@ -117,7 +162,7 @@ jobs:
             if ((Get-AuthenticodeSignature $_.FullName).Status -ne 'Valid') { throw "Invalid installer signature" }
           }
       - name: Sign and verify Linux installer
-        if: env.SIGNED == 'true' && runner.os == 'Linux'
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED == 'true' && runner.os == 'Linux'
         env:
           OPENBORG_LINUX_SIGNING_KEY: ${{ secrets.OPENBORG_LINUX_SIGNING_KEY }}
           OPENBORG_LINUX_SIGNING_PASSPHRASE: ${{ secrets.OPENBORG_LINUX_SIGNING_PASSPHRASE }}
@@ -126,10 +171,10 @@ jobs:
           npm run package
           bash sign-linux.sh
       - name: Rehearse detached signing of the Linux installer
-        if: env.SIGNED != 'true' && runner.os == 'Linux'
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true' && runner.os == 'Linux'
         run: bash ../../tests/linux-package-signing.sh dist/*.deb
       - name: Install and launch macOS desktop package
-        if: runner.os == 'macOS'
+        if: env.BUILD_DESKTOP == 'true' && runner.os == 'macOS'
         working-directory: .
         run: |
           shopt -s nullglob
@@ -140,14 +185,14 @@ jobs:
           bash tests/desktop-macos-package.sh "${installers[0]}"
       - name: Rehearse Authenticode signing of the Windows installer
         timeout-minutes: 3
-        if: env.SIGNED != 'true' && runner.os == 'Windows' && runner.environment == 'github-hosted'
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true' && runner.os == 'Windows' && runner.environment == 'github-hosted'
         shell: pwsh
         run: |
           $installers = @(Get-ChildItem dist/*.exe)
           if ($installers.Count -ne 1) { throw "Expected one Windows installer" }
           & ../../tests/windows-package-signing.ps1 -Installer $installers[0].FullName
       - name: Install and launch Windows desktop package
-        if: runner.os == 'Windows'
+        if: env.BUILD_DESKTOP == 'true' && runner.os == 'Windows'
         shell: pwsh
         run: |
           $installers = @(Get-ChildItem dist/*.exe)
@@ -163,7 +208,8 @@ jobs:
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test tests/desktop-package.test.mjs
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      - if: env.BUILD_DESKTOP == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-${{ matrix.runner }}
           path: |

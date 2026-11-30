@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Build when the base is unavailable, including first pushes and shallow history.
+if [[ $# == 1 ]] && git rev-parse --verify "$1^{commit}" >/dev/null 2>&1 &&
+  git diff --quiet --no-renames "$1" HEAD -- \
+    apps Dockerfile docker-compose.yml .dockerignore .env.example \
+    infrastructure/agent-image package.json package-lock.json tsconfig.json \
+    .github/workflows/ci.yml .github/workflows/desktop.yml \
+    bin/openborg bin/verify-desktop-release bin/needs-desktop-build \
+    'tests/desktop*' tests/linux-package-signing.sh tests/windows-package-signing.ps1 \
+    tests/compose.yml tests/owner-client.mjs; then
+  printf 'false\n'
+else
+  printf 'true\n'
+fi
