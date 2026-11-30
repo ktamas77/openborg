@@ -67,6 +67,7 @@ jobs:
     runs-on: ${{ (github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true') && matrix.runner || 'ubuntu-24.04' }}
     env:
       BUILD_DESKTOP: ${{ github.event_name != 'pull_request' || needs.changes.outputs.desktop == 'true' }}
+      SIGN_WINDOWS: ${{ github.event_name == 'workflow_dispatch' && inputs.platform == 'windows' }}
     timeout-minutes: 20
     defaults:
       run:
@@ -109,7 +110,7 @@ jobs:
         run: npm ci
       - if: env.BUILD_DESKTOP == 'true'
         run: npm test
-      - if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true'
+      - if: env.BUILD_DESKTOP == 'true' && (env.SIGNED != 'true' || (runner.os == 'Windows' && env.SIGN_WINDOWS != 'true'))
         run: npm run package
       - name: Sign and verify macOS installer
         if: env.BUILD_DESKTOP == 'true' && env.SIGNED == 'true' && runner.os == 'macOS'
@@ -151,7 +152,7 @@ jobs:
           done
       - name: Sign and verify Windows installer
         shell: pwsh
-        if: env.BUILD_DESKTOP == 'true' && env.SIGNED == 'true' && runner.os == 'Windows'
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED == 'true' && env.SIGN_WINDOWS == 'true' && runner.os == 'Windows'
         env:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
@@ -202,6 +203,10 @@ jobs:
         run: |
           $installers = @(Get-ChildItem dist/*.exe)
           if ($installers.Count -ne 1) { throw "Expected one Windows installer" }
+          if (($env:SIGNED -ne 'true' -or $env:SIGN_WINDOWS -ne 'true') -and
+              (Get-AuthenticodeSignature $installers[0].FullName).Status -ne 'NotSigned') {
+            throw "Expected an unsigned Windows installer"
+          }
           $installDir = Join-Path $env:RUNNER_TEMP 'openborg-install'
           $installer = Start-Process -FilePath $installers[0].FullName -ArgumentList '/S', "/D=$installDir" -Wait -PassThru
           if ($installer.ExitCode -ne 0) { throw "Installer exited with code $($installer.ExitCode)" }
@@ -245,6 +250,7 @@ jobs:
           test "$TAG" = "v$(node -p "require('./apps/desktop/package.json').version")"
           flags=(--prerelease)
           title="OpenBorg $TAG desktop preview"
+          notes="The Windows installer is unsigned."
           assets=(packages/*.dmg packages/*.deb packages/*.exe)
           if [[ "$SIGNED" == true ]]; then
             test -f packages/OpenBorg-Linux-key.asc
@@ -252,6 +258,7 @@ jobs:
             assets+=(packages/*.asc)
             flags=()
             title="OpenBorg $TAG"
+            notes="The Windows installer is unsigned. The macOS installers are notarized and the Linux package includes a detached OpenPGP signature."
           fi
           sha256sum "${assets[@]}" | sed 's|  packages/|  |' > packages/SHA256SUMS
-          gh release create "$TAG" --verify-tag "${flags[@]}" --generate-notes --title "$title" "${assets[@]}" packages/SHA256SUMS
+          gh release create "$TAG" --verify-tag "${flags[@]}" --generate-notes --notes "$notes" --title "$title" "${assets[@]}" packages/SHA256SUMS
