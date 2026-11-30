@@ -117,12 +117,15 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   assert.equal((await releasing).status(), 204, 'Release desktop control')
   await page.getByText('Watch only', { exact: true }).waitFor()
 
-  const stopping = page.waitForResponse(response =>
-    response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/computer'),
-    { timeout: 40_000 },
+  const stopRequest = page.waitForRequest(request =>
+    request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/computer'),
+    { timeout: 10_000 },
   )
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
-  const stopped = await stopping
+  const requestedStop = await stopRequest
+  assert.deepEqual(requestedStop.postDataJSON(), { action: 'stop' })
+  const stopped = await requestedStop.response()
+  assert.ok(stopped, 'The stop request did not receive an HTTP response')
   const result = await stopped.json()
   assert.equal(stopped.status(), 200, result.error ?? 'Stop the Linux computer')
   assert.equal(result.status, 'stopped')
