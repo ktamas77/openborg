@@ -72,6 +72,8 @@ jobs:
           '
       - name: Test the workspace in Chromium and WebKit
         run: node --env-file=.env --test tests/browser.test.mjs
+      - name: Test agent teamwork in the browser and dispatcher
+        run: node --env-file=.env tests/teamwork.mjs
       - name: Verify official add-on bookmarks in the guest browser
         run: >-
           docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges

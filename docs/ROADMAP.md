@@ -146,11 +146,7 @@ Add agent email sends through SepiaSend and Resend. Verify their shared send con
 
 ## Coordinating and organizing agents
 
-The first teamwork release will use explicit directed grants and bounded delegation through the existing run queue. The coordinator designation identifies an agent in the workspace. An owner chooses its outbound grants.
-
-- Let agents send messages and delegate tasks to other agents through explicit owner grants. Keep sender attribution, task status, and limits on delegation depth and concurrency.
-- Let the owner designate a coordinating agent, choose which agents it can direct, and change or remove that designation. Coordination uses the same grants, audit trail, and approval rules as direct tasks.
-- Let the owner create and reorder named agent sections in the web sidebar, such as Marketing, Coding, and Jobs. Sections organize the workspace without changing permissions.
+Owners can create and reorder sidebar sections, assign agents to sections, and designate one coordinator. Explicit sender-to-recipient grants gate informational messages and task delegation. Team inboxes show the sender, recipient, message, task status, and result. Delegation uses the existing run queue, with at most two handoffs and two sub-tasks per task. The coordinator uses the same grants and audit trail as other agents. The next slice extends continuity between the web workspace, Slack, and MCP.
 
 ## Later — Voice conversations
 

@@ -24,6 +24,7 @@ Grok Bot’s current documentation describes one cloud computer per user, with b
 
 Ask your agent to research a site and save a report. Follow along in the live desktop, take the keyboard for a sign-in, and hand it back when you’re ready. Close your browser and return later to the same conversation, browser profile, and files. Use **Emergency stop** to halt an agent and its automations until you explicitly resume it.
 
+- **Give agents teammates.** Organize the sidebar into sections, choose a coordinator, and grant selected agents permission to message or delegate. [Teamwork setup](docs/DEPLOYMENT.md#agent-teamwork)
 - **Pick up where you left off.** Conversation history, browser sessions, and workspace files survive restarts.
 - **Hands-on whenever you need it.** Switch between watch-only and private keyboard and mouse takeover. Open an interactive shell from the same workspace. On phones, expand the remote desktop and use the touch keyboard.
 - **Hand off files.** Upload inputs or download reports through **Files** in the agent workspace. Each agent keeps its own copies.

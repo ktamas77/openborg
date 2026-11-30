@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added agent messages, task delegation, a coordinator designation, and ordered sidebar sections. Owners approve each direction of agent-to-agent access.
+
 ## 1.0.0
 
 - Verified desktop and terminal reconnect, remote input, and worker shutdown from the installed Windows app against a Linux worker.

@@ -16,6 +16,12 @@ To run the desktop client from source, use `npm --prefix apps/desktop ci` follow
 
 CI installs the Linux `.deb` and tests password sign-in, desktop viewing, takeover, and reconnect against a Linux worker. On Apple Silicon and Intel, the package workflow copies the app from the generated DMG, confirms its architecture, and signs in to a local test workspace. The Windows package workflow installs the generated executable, checks password sign-in, and tests desktop and terminal reconnect against a Linux worker running in WSL.
 
+## Agent teamwork
+
+Open **Teamwork** in the sidebar. Add sections, move them into order, assign agents, and optionally select a coordinator. Under **Agent permissions**, choose a sender and recipient, then enable **Send messages** or **Delegate tasks**. The reverse direction requires a separate grant.
+
+Ask an agent from its web or desktop workspace to message a teammate or delegate a task. A message appears in both agents' **Team inbox**. Delegation queues work for an available recipient and prepares its selected browser profile if necessary. Check the inbox for task status and output. Replies to a message can be sent in a later owner task. A halted or busy recipient cannot accept a delegated task.
+
 ## Signed desktop releases
 
 The **Desktop packages** workflow can build and verify signed installers from `main` with the `signed` input. Select `platform` to build all platforms or run macOS, Windows, or Linux independently. With `signed` enabled, the all-platform run signs macOS and Linux and installs and smoke-tests the unsigned Windows package. macOS verifies both CPU architectures. The previous `macos_only` input still selects macOS. Before creating a stable tag, merge the matching application and desktop versions to `main`. Wait for core CI and **Install, upgrade and rollback rehearsal** to pass on that exact commit. Start the rehearsal manually on `main` if the push did not trigger it. The stable workflow checks these prerequisites before signing and verifies Apple notarization and the Linux detached signature before publishing. It also verifies that the unsigned Windows installer installs and opens the workspace.

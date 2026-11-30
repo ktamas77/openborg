@@ -171,6 +171,18 @@ h3 {
   display: grid;
   gap: 0.35rem;
 }
+.agent-section {
+  display: grid;
+  gap: 0.35rem;
+}
+.agent-section h3, .agent-role {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.agent-section h3 {
+  margin: 0.35rem 0.4rem 0;
+}
 .sidebar nav button {
   text-align: left;
   display: flex;
@@ -590,6 +602,11 @@ dialog::backdrop {
     position: absolute;
     right: 0.7rem;
     top: 0.7rem;
+  }
+  .agent-section {
+    display: flex;
+    align-items: center;
+    flex: none;
   }
   .sidebar nav button {
     flex: none;

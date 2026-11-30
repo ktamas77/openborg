@@ -163,7 +163,22 @@ createServer(async (request, response) => {
   const keyEcho = slackPrompt === 'Run the split provider key fixture.'
   const echoedKey = keyEcho && (request.headers['x-api-key'] ||
     /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1])
-  if (keyEcho) {
+  const teamwork = /^Teamwork fixture ([a-f0-9-]{36}) ([a-f0-9-]{36})\.$/.exec(slackPrompt)
+  if (teamwork) {
+    if (!tools.some(tool => tool.name === 'message_agent') || !tools.some(tool => tool.name === 'delegate_task') ||
+        !payload.system.includes('designated you as coordinator')) return response.writeHead(422).end()
+    const content = 'The verified handoff message.'
+    if (!priorAssistantTurns) block = call('toolu_team_denied', 'message_agent', { recipient: teamwork[2], content })
+    else if (priorAssistantTurns === 1 && last[0].content[0].text.includes('not granted')) {
+      block = call('toolu_team_message', 'message_agent', { recipient: teamwork[1], content })
+    } else if (priorAssistantTurns === 2 && last[0].content[0].text.startsWith('Sent message')) {
+      block = call('toolu_team_retry', 'message_agent', { recipient: teamwork[1], content })
+    } else if (priorAssistantTurns === 3 && last[0].content[0].text.startsWith('Already recorded')) {
+      block = call('toolu_team_delegate', 'delegate_task', { recipient: teamwork[1], content: 'Finish the teamwork fixture.' })
+    } else block = { type: 'text', text: last[0].content[0].text }
+  } else if (/^Delegated by .*:\nFinish the teamwork fixture\.$/.test(slackPrompt)) {
+    block = { type: 'text', text: 'Delegated work is complete.' }
+  } else if (keyEcho) {
     if (echoedKey !== 'test-only') return response.writeHead(401).end()
     block = { type: 'text', text: '' }
   } else if (pull) {

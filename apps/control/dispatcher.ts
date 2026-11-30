@@ -17,6 +17,7 @@ import { proposeSheetUpdate, proposeSlackMessage, recoverApprovals } from './wri
 import { deliverNotification } from './notifications.ts'
 import { proposeAgentName } from './agent-name.ts'
 import { db, migrate } from './db.ts'
+import { teamActivity, teamRecipients, transferToAgent } from './teamwork.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
 import { maintainVaultAudit, vaultAuditRetentionDays } from './audit-retention.ts'
@@ -25,7 +26,8 @@ import { importSlackAttachments, queueSlackRun, reactToSlackTask, slackTaskAllow
 type Run = {
   id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
   automation_id: string | null; mcp_key_id: string | null; ready_attempts: number; current_profile: string; resolution: string
-  slack_binding: string | null; slack_thread: string | null
+  slack_binding: string | null; slack_thread: string | null; team_path: string[]; sender_name: string | null
+  teamwork_allowed: boolean; team_coordinator: boolean
 }
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
@@ -47,7 +49,7 @@ async function execute(run: Run) {
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
-  let preparing = !!(run.automation_id || run.mcp_key_id || run.slack_binding)
+  let preparing = !!(run.automation_id || run.mcp_key_id || run.slack_binding || run.team_path.length)
   const timer = setInterval(async () => {
     try {
       const snapshot = output
@@ -63,6 +65,9 @@ async function execute(run: Run) {
   try {
     if (run.slack_binding && !await slackTaskAllowed(run.slack_binding, run.agent_id, run.id)) {
       throw new RuntimeError(403, 'The Slack channel connection is no longer available')
+    }
+    if (run.team_path.length && !run.teamwork_allowed) {
+      throw new RuntimeError(403, 'The owner revoked this delegation grant')
     }
     if (run.slack_binding) await updateSlackRunSession(run.id, 'processing', signal)
     signal.throwIfAborted()
@@ -87,16 +92,19 @@ async function execute(run: Run) {
     `, [run.agent_id, run.browser_profile, run.slack_binding, run.slack_thread])
     const attachments = run.slack_thread ? await importSlackAttachments(run.id, key, signal) : ''
     const reactions = run.slack_binding && run.slack_thread ? await slackThreadReactions(run.slack_binding, run.slack_thread) : ''
+    const ownerTask = !run.automation_id && !run.mcp_key_id && !run.slack_binding
+    const recipients = ownerTask ? await teamRecipients(run.agent_id) : []
     await runModel[run.provider]({
       model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackThread: !!run.slack_thread,
+      teamwork: ownerTask, teamCoordinator: ownerTask && run.team_coordinator, teamRecipients: recipients,
       slackConnections: await slackConnections(run.agent_id),
       serviceConnections: await serviceConnections(run.agent_id),
       mcpConnections: await mcpConnections(run.agent_id),
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
-      ]), { role: 'user', content: run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
+      ]), { role: 'user', content: (run.sender_name ? 'Delegated by ' + JSON.stringify(run.sender_name) + ':\n' : '') + run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
       output: delta => { output += filter.write(delta) },
       beginCall: async round => {
         const { rowCount } = await db.query(`
@@ -122,6 +130,14 @@ async function execute(run: Run) {
         )
         if (!rowCount) abort.abort()
         signal.throwIfAborted()
+        if (ownerTask && name === 'team_inbox') return { text: JSON.stringify((await teamActivity(run.agent_id, 8)).map(item => ({
+          ...item, content: item.content.slice(0, 1000), output: item.output?.slice(0, 1000),
+        }))) }
+        if (ownerTask && (name === 'message_agent' || name === 'delegate_task')) {
+          return transferToAgent(run.id, run.agent_id, name === 'message_agent' ? 'message' : 'delegate', {
+            recipient: input.recipient, content: typeof input.content === 'string' ? filter.redact(input.content) : input.content,
+          })
+        }
         if (name === 'list_routines') return listRoutines(run.agent_id, input)
         if (name === 'propose_routine' || name === 'propose_routine_update') {
           const proposal = { ...input,
@@ -219,12 +235,12 @@ try {
   if (!shutdown.signal.aborted) {
     const recovered = await db.query<{ run_id: string }>(`
     WITH orphaned AS (
-      SELECT r.id, r.automation_id, r.mcp_key_id, r.cancel_requested, r.ready_attempts,
+      SELECT r.id, r.automation_id, r.mcp_key_id, r.cancel_requested, r.ready_attempts, r.team_path,
         EXISTS (SELECT 1 FROM slack_events e WHERE e.run_id=r.id) AS slack_task,
         EXISTS (SELECT 1 FROM model_calls c WHERE c.run_id = r.id) AS model_started
       FROM runs r WHERE r.status='running' FOR UPDATE
     ), decisions AS (
-      SELECT id, model_started, (automation_id IS NOT NULL OR mcp_key_id IS NOT NULL OR slack_task) AND NOT cancel_requested AND ready_attempts < 3
+      SELECT id, model_started, (automation_id IS NOT NULL OR mcp_key_id IS NOT NULL OR slack_task OR cardinality(team_path)>0) AND NOT cancel_requested AND ready_attempts < 3
         AND NOT model_started AS retry_setup FROM orphaned
     ), recovered AS (
     UPDATE runs SET status=CASE WHEN o.retry_setup THEN 'queued' WHEN cancel_requested AND NOT o.model_started
@@ -279,9 +295,14 @@ try {
             COALESCE(claimed.model, agents.model) AS model,
             COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions,
             claimed.automation_id, claimed.mcp_key_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution,
-            e.binding_id AS slack_binding,e.thread_ts AS slack_thread
+            e.binding_id AS slack_binding,e.thread_ts AS slack_thread,
+            claimed.team_path, sender.name AS sender_name, COALESCE(g.delegate,false) AS teamwork_allowed,
+            EXISTS (SELECT 1 FROM teamwork_coordinator WHERE agent_id=claimed.agent_id) AS team_coordinator
           FROM claimed JOIN agents ON agents.id = claimed.agent_id
           LEFT JOIN slack_events e ON e.run_id=claimed.id
+          LEFT JOIN teamwork_activity t ON t.child_run=claimed.id
+          LEFT JOIN agents sender ON sender.id=t.sender
+          LEFT JOIN teamwork_grants g ON g.sender=t.sender AND g.recipient=claimed.agent_id
         `)
         const run = next.rows[0]
         if (!run) break

@@ -24,6 +24,11 @@ Agents run independently of browser tabs. An agent’s **Activity** tab shows it
 
 The vault covers website logins, API keys, SSH keys, environment variables, OAuth credentials, and secure notes. The operator controls grants and revocation and can inspect credential use. Prefer applying credentials through a scoped broker where the integration permits it. Treat an authenticated browser session as sensitive data.
 
+
+### Agent teamwork
+
+Open **Teamwork** to create and reorder sidebar sections, assign agents, and choose one coordinator. Set separate send and delegate permissions for each sender and recipient. Agents can send messages or queue work during owner web and desktop tasks. Each workspace has a **Team inbox** with sender attribution, messages, task status, and recent results.
+
 ## MVP acceptance
 
 1. Install locally using Compose or provision an internet-facing Linux deployment, then sign in to the web app. Complete the same workflow on a fresh VPS.

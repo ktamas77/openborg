@@ -77,6 +77,7 @@ async function* agentRecords(client: PoolClient, id: string, agent: unknown) {
     ['automations', 'SELECT * FROM automations WHERE agent_id=$1 ORDER BY id'],
     ['automation_occurrences', 'SELECT o.* FROM automation_occurrences o JOIN automations a ON a.id=o.automation_id WHERE a.agent_id=$1 ORDER BY o.scheduled_for'],
     ['runs', 'SELECT * FROM runs WHERE agent_id=$1 ORDER BY created_at,id'],
+    ['teamwork_activity', 'SELECT * FROM teamwork_activity WHERE sender=$1 OR recipient=$1 ORDER BY created_at,id'],
     ['model_calls', 'SELECT c.* FROM model_calls c JOIN runs r ON r.id=c.run_id WHERE r.agent_id=$1 ORDER BY r.created_at,c.round'],
     ['pull_requests', 'SELECT * FROM agent_pull_requests WHERE agent_id=$1 ORDER BY reported_at,id'],
     ['vault_grants', 'SELECT credential_id FROM vault_grants WHERE agent_id=$1 ORDER BY credential_id'],

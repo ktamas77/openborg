@@ -8,6 +8,7 @@ import staticFiles from '@fastify/static'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
 import { db, migrate } from './db.ts'
+import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
 import { backupRoutes } from './backup.ts'
 import { mcpAccessRoutes } from './mcp-access.ts'
@@ -177,6 +178,8 @@ app.get('/health', async () => {
   await db.query('SELECT 1')
   return { ready: true }
 })
+
+teamworkRoutes(app)
 
 app.get('/api/agents', async () => {
   const result = await db.query('SELECT id, name, provider, model, resolution FROM agents ORDER BY created_at')
@@ -356,7 +359,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
   const result = await db.query(`
     SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.finished_at, r.cancel_requested,
-      r.routine_proposal, k.name AS mcp_source,
+      r.routine_proposal, k.name AS mcp_source, sender.name AS agent_source,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN rn.run_id IS NOT NULL THEN jsonb_build_object('name',rn.name,'original',rn.original,'status',rn.status) END AS rename_proposal,
       e.user_id AS slack_user, CASE WHEN e.run_id IS NOT NULL THEN n.state END AS slack_reply,
@@ -369,6 +372,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
     LEFT JOIN run_reviews v ON v.id=r.id
     LEFT JOIN agent_rename_proposals rn ON rn.run_id=r.id
     LEFT JOIN mcp_access_keys k ON k.id=r.mcp_key_id
+    LEFT JOIN teamwork_activity t ON t.child_run=r.id LEFT JOIN agents sender ON sender.id=t.sender
     LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
     LEFT JOIN slack_events e ON e.run_id=r.id LEFT JOIN notification_outbox n ON n.run_id=r.id
     WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40

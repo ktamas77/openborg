@@ -14,6 +14,7 @@ import { Vault } from './vault.tsx'
 import { AgentActivity, Automations } from './automations.tsx'
 import { Files } from './files.tsx'
 import { DownloadDesktop } from './desktop-downloads.tsx'
+import { TeamInbox, TeamSettings, type Team } from './teamwork.tsx'
 import type { Lease } from './computer-stream.ts'
 import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
@@ -33,6 +34,7 @@ type RoutineProposal = { name: string; status: string } & (
 )
 type Run = {
   mcp_source?: string | null
+  agent_source?: string | null
   routine_proposal: RoutineProposal | null
   rename_proposal: { name: string; original: string; status: string } | null
   slack_user?: string | null; slack_reply?: string | null
@@ -377,6 +379,7 @@ function routineTimingText(schedule: RoutineTiming) {
 }
 
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
+  const [teamInbox, setTeamInbox] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [editingModel, setEditingModel] = useState(false)
   const [sharingFile, setSharingFile] = useState<string>()
@@ -513,6 +516,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       <div><div className="breadcrumb">Agents / Workspace</div><h1>{agent.name}</h1><p>{agent.model}</p></div>
       <div className="actions">
         <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
+        <button onClick={() => setTeamInbox(true)}>Team inbox</button>
         <button onClick={() => setRenaming(true)}>Rename</button>
         <button onClick={() => setEditingModel(true)}>Model</button>
         <button onClick={() => setExporting(true)}>Export</button>
@@ -528,6 +532,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           : <><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('restart')}>Restart</button><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('stop')}>Stop</button></>}
       </div>
     </header>
+    {teamInbox && <TeamInbox agent={agent.id} close={() => setTeamInbox(false)} request={api} />}
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
     {renaming && <RenameAgent agent={agent} close={() => setRenaming(false)} saved={updated => { onUpdate(updated); setRenaming(false) }} />}
@@ -546,7 +551,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         <div className="history" aria-live="polite" ref={historyPane}>
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {runs.map(run => <article className="run" key={run.id}>
-            <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : 'You'}</span><p>{run.prompt}</p></div>
+            <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
@@ -642,6 +647,8 @@ function App() {
   // Electron exposes WebAuthn even when the desktop authenticator is unavailable.
   const passkeysAvailable = !navigator.userAgent.includes(' openborg-desktop/') && browserSupportsWebAuthn()
   const [agents, setAgents] = useState<Agent[]>()
+  const [team, setTeam] = useState<Team>()
+  const [teamSettings, setTeamSettings] = useState(false)
   const [working, setWorking] = useState<Set<string>>(() => new Set())
   const hasAgents = Boolean(agents?.length)
   useEffect(() => {
@@ -681,10 +688,12 @@ function App() {
   const [create, setCreate] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const refreshTeam = async () => setTeam(await api<Team>('/teamwork'))
   const load = async () => {
     const list = await api<Agent[]>('/agents')
     setAgents(list)
     setCurrent(id => list.some(agent => agent.id === id) ? id : list[0]?.id ?? '')
+    void refreshTeam().catch(() => {})
   }
   useEffect(() => { load().catch(error => { if (error.message !== 'Sign in required') setError(error.message) }) }, [])
   const agent = agents?.find(item => item.id === current)
@@ -727,24 +736,38 @@ function App() {
       <Brand />
       <div className="side-label"><h2>Agents</h2><button onClick={() => setCreate(true)} aria-label="Create agent">+</button></div>
       <span id="agent-working" className="visually-hidden">Working</span>
-      <nav aria-label="Agents">{agents.map(agent => {
-        const isWorking = working.has(agent.id)
-        return <button className={agent.id === current ? 'selected' : ''} aria-current={agent.id === current ? 'page' : undefined}
-          aria-describedby={isWorking ? 'agent-working' : undefined} key={agent.id} onClick={() => setCurrent(agent.id)}>
-          <span className={isWorking ? 'avatar avatar-working' : 'avatar'} aria-hidden="true">{agent.name.slice(0, 2).toUpperCase()}</span>{agent.name}
-        </button>
+      <nav aria-label="Agents">{[
+        ...(team?.sections ?? []), { id: null, name: '' },
+      ].map(section => {
+        const members = agents.filter(agent => (team?.agents.find(peer => peer.id === agent.id)?.section_id ?? null) === section.id)
+        if (!members.length && !section.id) return null
+        return <section className="agent-section" key={section.id ?? 'unsectioned'}>
+          {section.name && <h3>{section.name}</h3>}
+          {members.map(agent => {
+            const isWorking = working.has(agent.id)
+            return <button className={agent.id === current ? 'selected' : ''} aria-current={agent.id === current ? 'page' : undefined}
+              aria-describedby={isWorking ? 'agent-working' : undefined} key={agent.id} onClick={() => setCurrent(agent.id)}>
+              <span className={isWorking ? 'avatar avatar-working' : 'avatar'} aria-hidden="true">{agent.name.slice(0, 2).toUpperCase()}</span>
+              <span>{agent.name}{team?.coordinator === agent.id && <small className="agent-role">Coordinator</small>}</span>
+            </button>
+          })}
+        </section>
       })}</nav>
       <button className="automation-nav" onClick={() => setAutomations(true)}>Automations</button>
       <div className="account">
       <button onClick={() => setVault(true)}>Vault</button>
       <button onClick={() => setBilling(true)}>Profile</button>
+      <button onClick={async () => {
+        try { await refreshTeam(); setTeamSettings(true) }
+        catch (failure) { setError((failure as Error).message) }
+      }}>Teamwork</button>
       <button onClick={() => setSlackWorkspaces(true)}>Settings</button>
       <button onClick={() => setExportSettings(true)}>Export settings</button>
       <button onClick={() => setMcpKeys(true)}>MCP keys</button>
       {passkeysAvailable && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
       <button onClick={() => setDownloads(true)}>Desktop app</button>
       <button className="signout" onClick={async () => {
-        try { await api('/logout', {}); setAgents(undefined); setError('') }
+        try { await api('/logout', {}); setAgents(undefined); setTeam(undefined); setError('') }
         catch (failure) { setError((failure as Error).message) }
       }}>Sign out</button></div>
     </aside>
@@ -754,6 +777,7 @@ function App() {
       <p>Give an agent its own Linux desktop, a browser, and a workspace.</p>
       <button className="primary" onClick={() => setCreate(true)}>Create agent</button>
     </div>}
+    {teamSettings && team && <TeamSettings team={team} request={api} refresh={refreshTeam} close={() => setTeamSettings(false)} />}
     {automations && <Automations agents={agents} close={() => setAutomations(false)} request={api} />}
     {mcpKeys && <McpKeys agents={agents} close={() => setMcpKeys(false)} request={api} />}
     {exportSettings && <StateExport close={() => setExportSettings(false)} />}

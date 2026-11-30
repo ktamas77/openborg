@@ -110,6 +110,8 @@ The egress proxy can limit each public HTTP request and HTTPS CONNECT target to 
 
 Manual renames change the display name on the stable agent ID. A proposed rename belongs to one run and records the exact previous and proposed names. Approval validates the run and updates the agent in the same transaction.
 
+Directed teamwork grants, coordinator designation, sections, and activity live in PostgreSQL. The dispatcher supplies model tools with granted recipients, but validates each transfer independently. A delegation records its sender and enqueues the recipient run in one transaction. Parent task paths prevent loops and cap delegation depth. Messages and delegated results are available through the team inbox. The full database backup includes grants and team settings.
+
 The owner can export the global PostgreSQL dump or one agent’s settings, history, and stopped volumes. The runtime manager streams fixed export commands and mounts only the selected agent’s volumes read-only. The API checksums the collected parts before it streams the tarball.
 
 ## Vault, connectors, and MCP
