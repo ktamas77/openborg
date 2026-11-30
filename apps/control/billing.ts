@@ -1,9 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { db } from './db.ts'
+import { spendingRoutes } from './spending.ts'
 import { providerIds } from './providers.ts'
 
 export function billing(app: FastifyInstance) {
+  spendingRoutes(app)
   app.get('/api/billing', async request => {
     const filters = z.object({
       days: z.enum(['7', '30', '90', 'all']).default('30'),

@@ -5,7 +5,7 @@ export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
 
 // Advance this version when the schema DDL changes.
-const schemaVersion = 13
+const schemaVersion = 14
 
 export async function migrate() {
   const client = await db.connect()
@@ -113,6 +113,12 @@ export async function migrate() {
         input_tokens bigint, output_tokens bigint, cache_read_tokens bigint, cache_write_tokens bigint,
         reasoning_tokens bigint, estimated_micros bigint, rate jsonb,
         created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (run_id, round)
+      );
+      ALTER TABLE model_calls ADD COLUMN IF NOT EXISTS reserved_micros bigint;
+      CREATE TABLE IF NOT EXISTS spending_limits (
+        agent_id uuid REFERENCES agents(id), period text NOT NULL CHECK (period IN ('day','week','month')),
+        cap_micros bigint NOT NULL CHECK (cap_micros >= 0),
+        UNIQUE NULLS NOT DISTINCT (agent_id,period)
       );
       CREATE INDEX IF NOT EXISTS model_calls_created_at ON model_calls (created_at);
       CREATE INDEX IF NOT EXISTS runs_agent_history ON runs (agent_id, created_at DESC);

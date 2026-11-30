@@ -17,7 +17,7 @@ export type ModelTurn = {
   signal: AbortSignal
   output: (delta: string) => void
   tool: (name: string, input: Record<string, unknown>) => Promise<ToolResult>
-  beginCall: (round: number) => Promise<void>
+  beginCall: (round: number, request: unknown, maxOutput: number) => Promise<void>
   reportUsage: (round: number, usage: ProviderUsage) => Promise<void>
 }
 

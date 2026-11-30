@@ -6,7 +6,8 @@ import { runGemini } from './gemini.ts'
 import { runClaude } from './claude.ts'
 import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
 import type { ToolResult } from './model-tools.ts'
-import { summarizeUsage } from './usage.ts'
+import { reserveCall } from './spending.ts'
+import { estimateCallMicros, summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
 import { providerOutputFilter } from './provider-output.ts'
 import { serviceConnections, githubConnections, slackConnections, mcpConnections, useService, useSlack, useMCP } from './vault.ts'
@@ -107,12 +108,10 @@ async function execute(run: Run) {
         { role: 'assistant' as const, content: record.output || '(No response)' },
       ]), { role: 'user', content: (run.sender_name ? 'Delegated by ' + JSON.stringify(run.sender_name) + ':\n' : '') + run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
       output: delta => { output += filter.write(delta) },
-      beginCall: async round => {
-        const { rowCount } = await db.query(`
-          INSERT INTO model_calls (run_id, round, provider, model)
-          SELECT id,$2,$3,$4 FROM runs WHERE id = $1 AND NOT cancel_requested
-        `, [run.id, round, run.provider, run.model])
-        if (!rowCount) abort.abort()
+      beginCall: async (round, request, maxOutput) => {
+        signal.throwIfAborted()
+        const reserve = estimateCallMicros(run.provider, run.model, request, maxOutput)
+        if (!await reserveCall(run.id, run.agent_id, round, run.provider, run.model, reserve)) abort.abort()
         signal.throwIfAborted()
       },
       reportUsage: async (round, usage) => {

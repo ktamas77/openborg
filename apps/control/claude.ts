@@ -9,8 +9,9 @@ export async function runClaude(turn: ModelTurn, client?: Anthropic) {
   const tools = availableTools(turn)
   for (let round = 0; round < 12; round++) {
     turn.signal.throwIfAborted()
-    await turn.beginCall(round)
-    const stream = api.messages.stream({ model: turn.model, system, max_tokens: 1800, tools, messages }, { signal: turn.signal })
+    const request = { model: turn.model, system, max_tokens: 1800, tools, messages }
+    await turn.beginCall(round, request, request.max_tokens)
+    const stream = api.messages.stream(request, { signal: turn.signal })
     stream.on('text', delta => turn.output(delta))
     const response = await stream.finalMessage()
     const usage = response.usage

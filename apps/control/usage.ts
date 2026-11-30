@@ -31,11 +31,25 @@ const standardRates: Record<Provider, Record<string, readonly [number, number, n
   compatible: {},
 }
 
+function modelRates(provider: Provider, model: string, now: Date) {
+  if (!Object.hasOwn(standardRates[provider], model)) return
+  return provider === 'gemini' && model === 'gemini-3.8-flash' && now >= new Date('2027-01-01')
+    ? [1.50, 7.50, 0.15] as const : standardRates[provider][model]
+}
+
+export function estimateCallMicros(provider: Provider, model: string, request: unknown, maxOutput: number, now = new Date()) {
+  const rates = modelRates(provider, model.replace(/-\d{4}-\d{2}-\d{2}$/, ''), now)
+  if (!rates) return null
+  // shortcut: conservative byte-based token estimate, add provider token counting when it is available without a charge.
+  const input = Buffer.byteLength(JSON.stringify(request)) + 512
+  const [standardInput, output, cacheRead, cacheWrite5m = 0, cacheWrite1h = 0] = rates
+  return Math.ceil(input * Math.max(standardInput, cacheRead, cacheWrite5m, cacheWrite1h) + maxOutput * output)
+}
+
 export function summarizeUsage(provider: Provider, usage: ProviderUsage, now = new Date()) {
   const cacheWrite = Math.max(usage.cacheWriteUnclassified, usage.cacheWrite5m + usage.cacheWrite1h)
   const model = usage.model.replace(/-\d{4}-\d{2}-\d{2}$/, '')
-  const rates = provider === 'gemini' && model === 'gemini-3.8-flash' && now >= new Date('2027-01-01')
-    ? [1.50, 7.50, 0.15] as const : standardRates[provider][model]
+  const rates = modelRates(provider, model, now)
   const completePricing = rates && cacheWrite === usage.cacheWrite5m + usage.cacheWrite1h
   const billed = (provider === 'xai' || provider === 'openrouter') && usage.billedUsdTicks !== undefined &&
     Number.isSafeInteger(usage.billedUsdTicks) && usage.billedUsdTicks >= 0 ? usage.billedUsdTicks : undefined

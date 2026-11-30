@@ -62,6 +62,7 @@ jobs:
       - name: Build and test the Compose slice
         run: |
           COMPOSE_FILE=docker-compose.yml:tests/compose.yml bin/openborg install
+          node --env-file=.env tests/spending.mjs
           OPENBORG_TEST_RECOVERY=1 node --env-file=.env tests/smoke.mjs
           OPENBORG_TEST_RECOVERY=1 node --env-file=.env tests/state-export.mjs
           node --env-file=.env tests/mcp-access.mjs

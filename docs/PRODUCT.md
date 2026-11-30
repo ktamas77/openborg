@@ -18,7 +18,7 @@ Owners and authorized MCP clients can pause new tasks without powering off the L
 
 The owner can download an agent’s stopped workspace, browser profiles, settings, and timeline as a tarball. A separate global settings download contains the installation database.
 
-Profile → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage, records reported xAI and OpenRouter request costs when available, and flags missing usage or pricing.
+Profile → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage, records reported xAI and OpenRouter request costs when available, and flags missing usage or pricing. The owner can set or disable daily, weekly, and monthly limits per agent and across the installation. Billing shows the remaining estimated budget and reset time.
 
 Agent creation and the model settings dialog use a provider-backed model dropdown. The owner can refresh the dropdown from the same dialog.
 

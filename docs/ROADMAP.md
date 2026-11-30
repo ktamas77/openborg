@@ -25,7 +25,7 @@ The Compose smoke test verifies that private takeover disconnects existing viewe
 
 1. Named profiles, safe profile switching, manual run bindings, and top-level file transfers are implemented. Automations bind to a profile explicitly. Expand per-agent settings and permissions, persistent memory, and workspace directory navigation.
 2. Anthropic, OpenAI, xAI, Gemini, OpenRouter, and operator-configured OpenAI-compatible Responses endpoints are implemented. The model picker uses refreshed provider catalogs. Concurrent Claude and OpenAI runs passed on separate worker computers. Verify OpenRouter and Ollama model compatibility.
-3. Profile → Billing records provider-reported tokens per call and shows per-agent and installation totals, filters, run detail, and estimated costs. Extend cancellation and retry accounting tests as durable retries are added. Add optional daily, weekly, and monthly spending limits in Profile → Billing, independently for each agent and for the whole installation. Allow limits to be turned off, show remaining budget and reset time, and account for concurrent runs and providers with unavailable pricing.
+3. Profile → Billing records provider-reported tokens per call and shows per-agent and installation totals, filters, run detail, and estimated costs. Extend cancellation and retry accounting tests as durable retries are added. Optional daily, weekly, and monthly limits in Profile → Billing apply independently to the installation and each agent. Limits can be disabled. Billing shows the remaining estimate and reset time, and reservations account for concurrent calls.
 4. Encrypted storage, grants, revocation, and audit trails are implemented. Doppler and OpenBao references work for GitHub, Slack, DigitalOcean, Cloudflare, and New Relic. Selected Google connectors use operator-supplied OAuth credentials. Extend brokering to model-provider keys, website logins, SSH and environment variables, and add managed key and bootstrap-token rotation.
 
 **Acceptance:** Two live agents using different model providers have distinct browser state and workspaces, even against the same origin. Switching named profiles within an agent preserves both sessions. Changing or revoking a grant affects the next request. An injected web instruction cannot grant access to credentials or another agent's browser.
@@ -130,10 +130,6 @@ Build native clients for iOS and Android. Start with workspace sign-in, the shar
 ## Server addresses across clients
 
 Keep every web and app client usable with an owner-supplied OpenBorg URL. Support localhost for local Docker and HTTPS for remote self-hosted servers, including private Tailscale addresses. Desktop and native mobile clients should retain a small list of recently used servers and keep sign-in state separate by origin. Later, let the same clients connect to an owner’s managed instance on `openborg.cloud`. Self-hosted sign-in and remote control must work without a managed account.
-
-## Spending limits implementation
-
-Reserve estimated model call costs before dispatch and reconcile them with recorded usage. Show remaining USD and UTC reset times for installation and agent caps.
 
 ## Per-agent workspace sync and backups
 

@@ -15,14 +15,15 @@ export async function runGemini(turn: ModelTurn) {
   }))
   for (let round = 0; round < 12; round++) {
     turn.signal.throwIfAborted()
-    await turn.beginCall(round)
-    const stream = await api.models.generateContentStream({
+    const request = {
       model: turn.model, contents,
       config: {
         abortSignal: turn.signal, systemInstruction: systemPrompt(turn), maxOutputTokens: 4096,
         automaticFunctionCalling: { disable: true }, tools: [{ functionDeclarations }],
       },
-    })
+    }
+    await turn.beginCall(round, request, request.config.maxOutputTokens)
+    const stream = await api.models.generateContentStream(request)
     const parts: Part[] = []
     let finish: FinishReason | undefined
     let usage: GenerateContentResponseUsageMetadata | undefined

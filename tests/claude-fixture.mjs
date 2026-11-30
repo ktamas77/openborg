@@ -237,6 +237,11 @@ createServer(async (request, response) => {
   } else if (['Slack recovery fixture', 'Slack stop fixture'].includes(slackPrompt)) {
     if (priorAssistantTurns) return
     block = call('toolu_slack_recovery', 'shell', { command: 'true' })
+  } else if (slackPrompt === 'Budget reservation fixture') {
+    await new Promise(resolve => setTimeout(resolve, 7500))
+    block = { type: 'text', text: 'Budget fixture completed.' }
+  } else if (slackPrompt === 'Budget quick fixture') {
+    block = { type: 'text', text: 'Budget fixture completed.' }
   } else if (slackPrompt?.startsWith('Conversation fixture ')) {
     const from = slackPrompt.split(' ').at(-1)
     const earlier = messages.slice(0, promptIndex).map(item => item.content)

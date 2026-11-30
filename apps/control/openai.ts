@@ -1,5 +1,5 @@
 import OpenAI from 'openai'
-import type { Response, ResponseInput } from 'openai/resources/responses/responses'
+import type { Response, ResponseCreateParamsStreaming, ResponseInput } from 'openai/resources/responses/responses'
 import { availableTools, systemPrompt, type ModelTurn } from './model-tools.ts'
 
 export function runOpenAI(turn: ModelTurn) {
@@ -50,8 +50,7 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
   const instructions = systemPrompt(turn)
   for (let round = 0; round < 12; round++) {
     turn.signal.throwIfAborted()
-    await turn.beginCall(round)
-    const stream = await api.responses.create({
+    const request: ResponseCreateParamsStreaming = {
       model: turn.model, instructions, stream: true, store: false,
       max_output_tokens: 4096, parallel_tool_calls: false,
       include: provider === 'OpenAI' || provider === 'xAI' ? ['reasoning.encrypted_content'] : undefined,
@@ -59,7 +58,9 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
       tools: availableTools(turn).map(tool => ({
         type: 'function', name: tool.name, description: tool.description, parameters: tool.input_schema, strict: false,
       })),
-    }, { signal: turn.signal })
+    }
+    await turn.beginCall(round, request, 4096)
+    const stream = await api.responses.create(request, { signal: turn.signal })
 
     let response: Response | undefined
     for await (const event of stream) {

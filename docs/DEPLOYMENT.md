@@ -103,7 +103,13 @@ Create a Slack bot and invite it to the channels it should access. Use the corre
 
 Use **Test connection** to verify that Slack accepts the token, including tokens resolved from Doppler or OpenBao. Verify channel membership and permissions separately with a scoped workflow. [Slack authentication check](https://docs.slack.dev/reference/methods/auth.test/)
 
-### Talk to an agent in Slack
+### Set spending limits
+
+In **Profile → Billing → Spending limits**, choose the entire installation or one agent. Enter a USD limit for any period and leave a field blank to disable that limit. Enter 0 to block model calls in that period. Installation and agent limits both apply. Daily limits reset at UTC midnight, weekly limits at Monday UTC midnight, and monthly limits at UTC midnight on the first of the month. The app displays reset times in your local time zone.
+
+OpenBorg reserves an estimated cost for each model call before sending it. The estimate uses the model's standard rate, the request size, and the maximum output length. An interrupted or unpriced response keeps its reservation for the rest of the window. An estimate may need more room than a provider eventually charges. Models without a rate estimate and windows with unpriced historical calls can block capped work. The provider invoice is authoritative for actual charges.
+
+## Talk to an agent in Slack
 
 1. Add the `app_mentions:read` and `chat:write` bot scopes to your Slack app, reinstall the app, and invite the bot to each channel you want to connect.
 2. Save the matching bot token in **Vault** with its allowed channel IDs. Open **Settings → Slack workspaces**, choose the credential, enter the Slack app signing secret, and add the workspace. Repeat for other Slack workspaces.
