@@ -133,6 +133,10 @@ h3 {
   min-height: 100vh;
 }
 .sidebar {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  height: 100dvh;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
   padding: 1.2rem 0.85rem;
@@ -152,6 +156,7 @@ h3 {
 .sidebar-menu { display: none; }
 .sidebar-content {
   display: flex;
+  min-height: 0;
   flex: 1;
   flex-direction: column;
   gap: .6rem;
@@ -168,7 +173,8 @@ h3 {
 .sidebar .side-label { margin-top: .35rem; }
 .sidebar .side-label h2 { font-size: .79rem; }
 .sidebar .side-label button { min-width: 32px; min-height: 32px; }
-.sidebar-footer { margin-top: auto; padding-top: 1rem; }
+.sidebar-agents { min-height: 0; overflow-y: auto; }
+.sidebar-footer { flex-shrink: 0; margin-top: auto; padding-top: 1rem; }
 .sidebar-link, .sidebar-account-actions button {
   width: 100%;
   min-height: 38px;
@@ -650,6 +656,9 @@ dialog::backdrop {
     flex-direction: column;
   }
   .sidebar {
+    position: static;
+    align-self: stretch;
+    height: auto;
     min-height: 0;
     border-right: 0;
     border-bottom: 1px solid var(--line);
@@ -658,6 +667,7 @@ dialog::backdrop {
   }
   .sidebar-menu { display: inline-block; }
   .sidebar-content:not(.expanded) { display: none; }
+  .sidebar-agents { max-height: 45dvh; }
   .sidebar-footer { padding-top: .45rem; }
   .sidebar nav button, .sidebar-link, .sidebar-account-actions button { min-height: 44px; }
   .workspace-header {
