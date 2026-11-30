@@ -109,7 +109,7 @@ A webhook uses its own Bearer token and an `Idempotency-Key` for each delivery. 
 
 ## Talk to agents in Slack
 
-Add Slack workspaces in global Settings, then connect each agent to one workspace and channel. Allowed members can mention the bot, see when it’s working, stop the current task, and receive replies in the same thread. Exchange emoji reactions and attachments. Approve an exact workspace file before sharing it back to the thread. [Slack setup](docs/DEPLOYMENT.md#talk-to-an-agent-in-slack)
+Add Slack workspaces in global Settings, then connect each agent to one workspace and channel. Allowed members can mention the bot, see when it’s working, stop the current task, and receive replies in the same thread. Exchange emoji reactions and attachments. Approve an exact workspace file before sharing it back to the thread. Enable shared conversation for an agent to continue new turns across the web, desktop, Slack, and MCP. [Slack setup](docs/DEPLOYMENT.md#talk-to-an-agent-in-slack)
 
 ## Deploy on your server
 

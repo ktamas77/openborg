@@ -49,9 +49,14 @@ function mcpTools(hash: string, access: Access) {
     description: 'Read recent messages, replies, and status for an agent. Use run_id to look up a specific run.',
     inputSchema: { agent_id: z.uuid(), run_id: z.uuid().optional(), limit: z.number().int().min(1).max(20).default(10) },
   }, ({ agent_id, run_id, limit }) => useKey(hash, 'read', agent_id, async (_key, client) => (await client.query(
-    `SELECT id,prompt,left(output,20000) AS output,status,created_at,finished_at FROM runs
-      WHERE agent_id=$1 AND ($2::uuid IS NULL OR id=$2) AND automation_id IS NULL
-      ORDER BY created_at DESC,id DESC LIMIT $3`, [agent_id, run_id ?? null, limit],
+    `SELECT r.id,r.prompt,left(r.output,20000) AS output,r.status,r.created_at,r.finished_at,
+        CASE WHEN e.run_id IS NOT NULL THEN 'slack' WHEN r.mcp_key_id IS NOT NULL THEN 'mcp'
+          WHEN cardinality(r.team_path)>0 THEN 'team' ELSE 'web' END AS source,
+        CASE WHEN e.run_id IS NOT NULL OR n.shared_conversation IS NOT NULL THEN CASE WHEN n.state='sent' AND n.starter_ts IS NOT NULL AND NOT n.conversation_finished
+        THEN 'working' ELSE n.state END END AS slack_delivery
+      FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id LEFT JOIN notification_outbox n ON n.run_id=r.id
+      WHERE r.agent_id=$1 AND ($2::uuid IS NULL OR r.id=$2) AND r.automation_id IS NULL
+      ORDER BY r.created_at DESC,r.id DESC LIMIT $3`, [agent_id, run_id ?? null, limit],
   )).rows.reverse()))
   if (access.scopes.includes('chat')) server.registerTool('send_message', {
     description: 'Send a message to an agent. Supply a unique request_id and reuse it on transport retries. The task continues after disconnect.',
@@ -70,8 +75,8 @@ function mcpTools(hash: string, access: Access) {
     const computer = await runtime<{ ownerControl: boolean }>('/agents/' + agent_id)
     if (computer.ownerControl) throw new RuntimeError(409, 'Release desktop takeover before sending work')
     const { rows: [run] } = await client.query(`
-      INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile,mcp_key_id,mcp_request_id)
-      VALUES ($1,$2,$3,'queued',$4,$5,$6,$7,$8) RETURNING id,status
+      INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile,mcp_key_id,mcp_request_id,shared_conversation)
+      VALUES ($1,$2,$3,'queued',$4,$5,$6,$7,$8,(SELECT conversation_id FROM slack_bindings WHERE agent_id=$2)) RETURNING id,status
     `, [randomUUID(), agent_id, prompt, agent.provider, agent.model, agent.browser_profile, key.id, request_id])
     return run
   }))

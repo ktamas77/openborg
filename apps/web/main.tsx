@@ -219,7 +219,7 @@ function RenameAgent({ agent, close, saved }: { agent: Agent; close: () => void;
 function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => void }) {
   type Settings = {
     configured: boolean; connections: { id: string; name: string; channels: string[] }[]
-    binding: { credential_id: string; channel: string; allowed_users: string[] } | null
+    binding: { credential_id: string; channel: string; allowed_users: string[]; share_conversation: boolean } | null
   }
   const dialog = useRef<HTMLDialogElement>(null)
   const path = '/agents/' + agent.id + '/slack'
@@ -246,7 +246,7 @@ function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => voi
     <form className="create-form" onSubmit={event => {
       event.preventDefault()
       const form = new FormData(event.currentTarget)
-      void save({ credential, channel: form.get('channel'), users: String(form.get('users') ?? '').split(/[\s,]+/).filter(Boolean) })
+      void save({ credential, channel: form.get('channel'), users: String(form.get('users') ?? '').split(/[\s,]+/).filter(Boolean), share_conversation: form.has('share_conversation') })
     }}>
       <h2 id="slack-channel-title">Slack channel</h2>
       {settings && !settings.configured && <p>Add a Slack workspace in Settings to connect this agent.</p>}
@@ -262,6 +262,8 @@ function SlackChannelSettings({ agent, close }: { agent: Agent; close: () => voi
         </select></label>
         <label>Allowed Slack member IDs<input name="users" defaultValue={settings.binding?.allowed_users.join(', ')}
           placeholder="U0123456789, U9876543210" maxLength={800} required /></label>
+        <label className="checkbox-label"><input name="share_conversation" type="checkbox" defaultChecked={settings.binding?.share_conversation} /> Share new conversations in this channel</label>
+        <p>Everyone in the channel can read new chat messages and replies from web, desktop, and MCP. Earlier conversations stay private.</p>
       </>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions">
@@ -583,7 +585,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
                   <p>Browser profile · {run.routine_proposal.profile}</p>
                 </> : <p>{routineTimingText(run.routine_proposal)} · {run.profile}</p>}
               </ApprovalCard>}
-              {run.slack_reply && <small>Slack reply · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
+              {run.slack_reply && <small>Slack delivery · {run.slack_reply === 'uncertain' ? 'unconfirmed' : run.slack_reply}</small>}
               {run.approval && <ApprovalCard label="Slack message" status={run.approval.status}
                 destination={run.approval.connection + ' · ' + run.approval.channel}
                 canDecide={waitingApproval === 'slack' && running?.id === run.id} disabled={!!pending}

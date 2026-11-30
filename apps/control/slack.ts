@@ -149,9 +149,9 @@ export async function addSlackReaction(connection: SlackConnection, channel: str
   await slackApi(connection, channel, 'reactions.add', signal, { channel, timestamp, name })
 }
 
-export async function replyInSlackThread(connection: SlackConnection, channel: string, thread: string, text: string, signal: AbortSignal) {
+export async function replyInSlackThread(connection: SlackConnection, channel: string, thread: string | null, text: string, signal: AbortSignal) {
   const response = await slackApi(connection, channel, 'chat.postMessage', signal, {
-    channel, thread_ts: thread, text, mrkdwn: false, link_names: false, unfurl_links: false, unfurl_media: false,
+    channel, thread_ts: thread ?? undefined, text, mrkdwn: false, link_names: false, unfurl_links: false, unfurl_media: false,
   })
   return slackTimestamp.safeParse(response.ts).data
 }

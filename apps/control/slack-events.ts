@@ -14,7 +14,7 @@ const slackUser = z.string().trim().regex(/^[UW][A-Z0-9]{8,24}$/)
 const bindingInput = z.union([
   z.object({ disconnect: z.literal(true) }),
   z.object({ credential: z.uuid(), channel: slackChannel,
-    users: z.array(slackUser).min(1).max(30).transform(users => [...new Set(users)]) }),
+    share_conversation: z.boolean().default(false), users: z.array(slackUser).min(1).max(30).transform(users => [...new Set(users)]) }),
 ])
 const envelope = z.object({
   type: z.literal('event_callback'), team_id: z.string().regex(/^T[A-Z0-9]{8,24}$/),
@@ -47,7 +47,7 @@ export function verifySlackRequest(secret: string, raw: Buffer, timestamp: unkno
 export function slackRoutes(app: FastifyInstance) {
   app.get<{ Params: { id: string } }>('/api/agents/:id/slack', async request => {
     const agent = z.uuid().parse(request.params.id)
-    const { rows: [binding] } = await db.query('SELECT credential_id, channel, allowed_users FROM slack_bindings WHERE agent_id=$1', [agent])
+    const { rows: [binding] } = await db.query('SELECT credential_id, channel, allowed_users, conversation_id IS NOT NULL AS share_conversation FROM slack_bindings WHERE agent_id=$1', [agent])
     const { rows: workspaces } = await db.query<{ credential_id: string; name: string }>('SELECT credential_id,name FROM slack_workspaces')
     const granted = await slackConnections(agent)
     const connections = workspaces.length ? workspaces.flatMap(workspace => {
@@ -79,16 +79,20 @@ export function slackRoutes(app: FastifyInstance) {
         }
         if (registry.team && registry.team !== team) throw new RuntimeError(422, 'The bot token belongs to a different Slack workspace')
         await client.query(`
-        INSERT INTO slack_bindings (agent_id,id,credential_id,team_id,channel,allowed_users)
-        VALUES ($1,$2,$3,$4,$5,$6)
+        INSERT INTO slack_bindings (agent_id,id,credential_id,team_id,channel,allowed_users,conversation_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7)
         ON CONFLICT (agent_id) DO UPDATE SET id=CASE
           WHEN (slack_bindings.credential_id,slack_bindings.team_id,slack_bindings.channel)
             IS DISTINCT FROM (EXCLUDED.credential_id,EXCLUDED.team_id,EXCLUDED.channel)
           THEN EXCLUDED.id ELSE slack_bindings.id END,credential_id=EXCLUDED.credential_id,
-          team_id=EXCLUDED.team_id,channel=EXCLUDED.channel,allowed_users=EXCLUDED.allowed_users
-        WHERE (slack_bindings.credential_id,slack_bindings.team_id,slack_bindings.channel,slack_bindings.allowed_users)
-          IS DISTINCT FROM (EXCLUDED.credential_id,EXCLUDED.team_id,EXCLUDED.channel,EXCLUDED.allowed_users)
-        `, [agent, randomUUID(), input.credential, team, input.channel, input.users])
+          team_id=EXCLUDED.team_id,channel=EXCLUDED.channel,allowed_users=EXCLUDED.allowed_users,
+          conversation_id=CASE WHEN EXCLUDED.conversation_id IS NOT NULL
+            AND (slack_bindings.credential_id,slack_bindings.team_id,slack_bindings.channel)
+                = (EXCLUDED.credential_id,EXCLUDED.team_id,EXCLUDED.channel)
+            THEN COALESCE(slack_bindings.conversation_id,EXCLUDED.conversation_id) ELSE EXCLUDED.conversation_id END
+        WHERE (slack_bindings.credential_id,slack_bindings.team_id,slack_bindings.channel,slack_bindings.allowed_users,slack_bindings.conversation_id IS NOT NULL)
+          IS DISTINCT FROM (EXCLUDED.credential_id,EXCLUDED.team_id,EXCLUDED.channel,EXCLUDED.allowed_users,EXCLUDED.conversation_id IS NOT NULL)
+        `, [agent, randomUUID(), input.credential, team, input.channel, input.users, input.share_conversation ? randomUUID() : null])
       })
     } catch (error) {
       if ((error as { code?: string }).code === '23505') throw new RuntimeError(409, 'This Slack channel already belongs to an agent')
@@ -188,8 +192,8 @@ export function slackRoutes(app: FastifyInstance) {
       const prompt = text.replace(/^<@[A-Z0-9]+>\s*/, '').trim() || (files.length ? 'Inspect the attached Slack files.' : '')
       if (!prompt) return { ok: true }
       await db.query(`
-        INSERT INTO slack_events (event_id,binding_id,thread_ts,prompt,user_id,message_ts,file_ids)
-        SELECT $1,b.id,$2,$3,$6,$8,$9 FROM slack_bindings b JOIN agents a ON a.id=b.agent_id
+        INSERT INTO slack_events (event_id,binding_id,thread_ts,prompt,user_id,message_ts,file_ids,shared_conversation)
+        SELECT $1,b.id,$2,$3,$6,$8,$9,b.conversation_id FROM slack_bindings b JOIN agents a ON a.id=b.agent_id
         JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
         JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
         WHERE b.team_id=$4 AND b.channel=$5 AND $6=ANY(b.allowed_users) AND a.halt_state='enabled'
@@ -206,7 +210,7 @@ export function slackRoutes(app: FastifyInstance) {
 export async function queueSlackRun() {
   await db.query(`
     WITH candidate AS (
-      SELECT e.event_id,e.prompt,a.id AS agent_id,a.provider,a.model,a.browser_profile
+      SELECT e.event_id,e.prompt,a.id AS agent_id,a.provider,a.model,a.browser_profile,e.shared_conversation
       FROM slack_events e JOIN slack_bindings b ON b.id=e.binding_id
       JOIN agents a ON a.id=b.agent_id
       JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
@@ -215,8 +219,8 @@ export async function queueSlackRun() {
         AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.agent_id=a.id AND r.status IN ('queued','running'))
       ORDER BY e.created_at,e.event_id FOR UPDATE OF a SKIP LOCKED LIMIT 1
     ), queued AS (
-      INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile)
-      SELECT $1,agent_id,prompt,'queued',provider,model,browser_profile FROM candidate
+      INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile,shared_conversation)
+      SELECT $1,agent_id,prompt,'queued',provider,model,browser_profile,conversation_id FROM candidate
       ON CONFLICT DO NOTHING RETURNING id
     )
     UPDATE slack_events e SET run_id=q.id FROM candidate c, queued q WHERE e.event_id=c.event_id

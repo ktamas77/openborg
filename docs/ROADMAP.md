@@ -99,7 +99,7 @@ Register one or more Slack workspaces in global Settings. Keep the bot token and
 
 ## One timeline per agent
 
-Web, mobile web, and desktop use the same agent timeline. The timeline includes Slack tasks and replies, and scoped MCP clients can read recent conversation runs. Extend Slack and MCP to resume the full shared timeline across clients. Keep the timeline durable and ordered by server events, with explicit source attribution, reconnection cursors, and idempotent Slack deliveries. Show the channel audience before connecting it and require a separate owner decision about publishing existing history. Keep connection credentials, approval details, and diagnostic logs outside the timeline. Verify that a task started from any client appears on the others and can be continued or stopped without submitting it twice. The first rollout starts a new shared Slack conversation after the owner enables sharing for that agent. Existing private turns stay in OpenBorg.
+Web, mobile web, and desktop use the same agent timeline. Scoped MCP clients can read recent turns with source attribution. Owners can opt into publishing new chat turns to one Slack channel per agent. A mention there can continue a turn from the web or MCP. Slack receives a starting message and a threaded result for longer tasks. Earlier private turns remain available in OpenBorg. The next slice adds MCP history pagination and lifecycle controls.
 
 ## Agent Activity
 

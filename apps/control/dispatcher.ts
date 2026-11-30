@@ -26,7 +26,7 @@ import { importSlackAttachments, queueSlackRun, reactToSlackTask, slackTaskAllow
 type Run = {
   id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
   automation_id: string | null; mcp_key_id: string | null; ready_attempts: number; current_profile: string; resolution: string
-  slack_binding: string | null; slack_thread: string | null; team_path: string[]; sender_name: string | null
+  slack_binding: string | null; slack_thread: string | null; shared_conversation: string | null; team_path: string[]; sender_name: string | null
   teamwork_allowed: boolean; team_coordinator: boolean
 }
 const active = new Map<string, Promise<void>>()
@@ -87,12 +87,13 @@ async function execute(run: Run) {
     const history = await db.query<{ prompt: string; output: string }>(`
       SELECT r.prompt, r.output FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id
       WHERE r.agent_id=$1 AND r.status='completed' AND COALESCE(r.browser_profile,'default')=$2
-        AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END)
+        AND (CASE WHEN $5::uuid IS NOT NULL THEN r.shared_conversation=$5
+          ELSE r.shared_conversation IS NULL AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END) END)
       ORDER BY r.created_at DESC LIMIT 8
-    `, [run.agent_id, run.browser_profile, run.slack_binding, run.slack_thread])
+    `, [run.agent_id, run.browser_profile, run.slack_binding, run.slack_thread, run.shared_conversation])
     const attachments = run.slack_thread ? await importSlackAttachments(run.id, key, signal) : ''
     const reactions = run.slack_binding && run.slack_thread ? await slackThreadReactions(run.slack_binding, run.slack_thread) : ''
-    const ownerTask = !run.automation_id && !run.mcp_key_id && !run.slack_binding
+    const ownerTask = !run.automation_id && !run.mcp_key_id && !run.slack_binding && !run.shared_conversation
     const recipients = ownerTask ? await teamRecipients(run.agent_id) : []
     await runModel[run.provider]({
       model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
@@ -196,12 +197,14 @@ async function execute(run: Run) {
         error = CASE WHEN cancel_requested THEN NULL ELSE $4 END,
         finished_at = CASE WHEN $3 = 'queued' AND NOT cancel_requested THEN NULL ELSE now() END,
         available_at = CASE WHEN $3 = 'queued' THEN now() + ($5::int * interval '5 seconds') ELSE available_at END
-      WHERE id = $1 RETURNING id, agent_id, status, automation_id)
-      INSERT INTO notification_outbox (run_id,credential_id,channel,state)
-      SELECT f.id,COALESCE(a.notification_credential,b.credential_id),COALESCE(a.notification_channel,b.channel),'pending'
+      WHERE id = $1 RETURNING id, agent_id, status, automation_id, shared_conversation)
+      INSERT INTO notification_outbox (run_id,credential_id,channel,state,shared_conversation)
+      SELECT f.id,COALESCE(a.notification_credential,b.credential_id),COALESCE(a.notification_channel,b.channel),'pending',f.shared_conversation
       FROM final f JOIN agents g ON g.id=f.agent_id
       LEFT JOIN automations a ON a.id=f.automation_id
-      LEFT JOIN slack_events e ON e.run_id=f.id LEFT JOIN slack_bindings b ON b.id=e.binding_id
+      LEFT JOIN slack_events e ON e.run_id=f.id
+      LEFT JOIN slack_bindings b ON b.agent_id=f.agent_id AND (CASE WHEN f.shared_conversation IS NOT NULL
+        THEN b.conversation_id=f.shared_conversation ELSE b.id=e.binding_id END)
       WHERE g.halt_state = 'enabled'
         AND (f.status IN ('completed','failed','cancelled') OR f.status='interrupted' AND b.id IS NOT NULL)
         AND NOT EXISTS (SELECT 1 FROM slack_approvals s WHERE s.run_id=f.id AND s.status='uncertain')
@@ -248,12 +251,14 @@ try {
       available_at=now(), finished_at=CASE WHEN o.retry_setup THEN NULL ELSE now() END,
       error=CASE WHEN o.retry_setup THEN 'Retrying computer setup after restart' WHEN NOT cancel_requested
         THEN 'The dispatcher stopped during this task.' END
-    FROM decisions o WHERE runs.id=o.id RETURNING runs.id,runs.agent_id,runs.status
+    FROM decisions o WHERE runs.id=o.id RETURNING runs.id,runs.agent_id,runs.status,runs.shared_conversation
     ), notices AS (
-      INSERT INTO notification_outbox (run_id,credential_id,channel,state)
-      SELECT r.id,b.credential_id,b.channel,'pending'
+      INSERT INTO notification_outbox (run_id,credential_id,channel,state,shared_conversation)
+      SELECT r.id,b.credential_id,b.channel,'pending',r.shared_conversation
       FROM recovered r JOIN agents a ON a.id=r.agent_id
-      JOIN slack_events e ON e.run_id=r.id JOIN slack_bindings b ON b.id=e.binding_id
+      LEFT JOIN slack_events e ON e.run_id=r.id
+      JOIN slack_bindings b ON b.agent_id=r.agent_id AND (CASE WHEN r.shared_conversation IS NOT NULL
+        THEN b.conversation_id=r.shared_conversation ELSE b.id=e.binding_id END)
       WHERE a.halt_state='enabled' AND r.status IN ('cancelled','interrupted')
       ON CONFLICT DO NOTHING
     )
@@ -290,12 +295,18 @@ try {
             ORDER BY r.available_at, r.created_at FOR UPDATE OF r SKIP LOCKED LIMIT 1
           ), claimed AS (
             UPDATE runs SET status = 'running', ready_attempts = ready_attempts + 1, error = NULL FROM next WHERE runs.id = next.id RETURNING runs.*
+          ), conversation_notice AS (
+            INSERT INTO notification_outbox (run_id,credential_id,channel,state,shared_conversation)
+            SELECT c.id,b.credential_id,b.channel,'pending',c.shared_conversation
+            FROM claimed c JOIN slack_bindings b ON b.agent_id=c.agent_id AND b.conversation_id=c.shared_conversation
+            WHERE NOT EXISTS (SELECT 1 FROM slack_events e WHERE e.run_id=c.id)
+            ON CONFLICT DO NOTHING
           )
           SELECT claimed.id, claimed.agent_id, claimed.prompt, COALESCE(claimed.provider, agents.provider) AS provider,
             COALESCE(claimed.model, agents.model) AS model,
             COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions,
             claimed.automation_id, claimed.mcp_key_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution,
-            e.binding_id AS slack_binding,e.thread_ts AS slack_thread,
+            e.binding_id AS slack_binding,e.thread_ts AS slack_thread,claimed.shared_conversation,
             claimed.team_path, sender.name AS sender_name, COALESCE(g.delegate,false) AS teamwork_allowed,
             EXISTS (SELECT 1 FROM teamwork_coordinator WHERE agent_id=claimed.agent_id) AS team_coordinator
           FROM claimed JOIN agents ON agents.id = claimed.agent_id

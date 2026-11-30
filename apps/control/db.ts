@@ -5,7 +5,7 @@ export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
 
 // Advance this version when the schema DDL changes.
-const schemaVersion = 11
+const schemaVersion = 12
 
 export async function migrate() {
   const client = await db.connect()
@@ -132,10 +132,13 @@ export async function migrate() {
         team_id text NOT NULL, channel text NOT NULL, allowed_users text[] NOT NULL,
         UNIQUE (team_id, channel)
       );
+      ALTER TABLE slack_bindings ADD COLUMN IF NOT EXISTS conversation_id uuid;
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS shared_conversation uuid;
       CREATE TABLE IF NOT EXISTS slack_events (
         event_id text PRIMARY KEY, binding_id uuid NOT NULL, thread_ts text NOT NULL, user_id text NOT NULL,
         prompt text NOT NULL, run_id uuid UNIQUE REFERENCES runs(id), created_at timestamptz NOT NULL DEFAULT now()
       );
+      ALTER TABLE slack_events ADD COLUMN IF NOT EXISTS shared_conversation uuid;
       ALTER TABLE slack_events ADD COLUMN IF NOT EXISTS file_ids text[] NOT NULL DEFAULT '{}';
       ALTER TABLE slack_events ADD COLUMN IF NOT EXISTS message_ts text;
       ALTER TABLE slack_events ADD COLUMN IF NOT EXISTS reply_ts text;
@@ -173,6 +176,9 @@ export async function migrate() {
         channel text NOT NULL, state text NOT NULL CHECK (state IN ('pending','sending','sent','failed','uncertain')),
         attempts int NOT NULL DEFAULT 0, available_at timestamptz NOT NULL DEFAULT now(), error text
       );
+      ALTER TABLE notification_outbox ADD COLUMN IF NOT EXISTS shared_conversation uuid;
+      ALTER TABLE notification_outbox ADD COLUMN IF NOT EXISTS starter_ts text;
+      ALTER TABLE notification_outbox ADD COLUMN IF NOT EXISTS conversation_finished boolean NOT NULL DEFAULT false;
       CREATE INDEX IF NOT EXISTS notification_outbox_pending ON notification_outbox (available_at) WHERE state = 'pending';
       CREATE OR REPLACE VIEW run_reviews AS
         SELECT r.id, r.agent_id, r.automation_id, r.created_at,

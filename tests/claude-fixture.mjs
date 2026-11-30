@@ -110,6 +110,13 @@ createServer(async (request, response) => {
         [mrkdwn, link_names, unfurl_links, unfurl_media].some(value => value !== false)) {
       return response.writeHead(400).end()
     }
+    if (text.startsWith('OpenBorg\nConversation fixture web\n\n') && text.endsWith('Working…') && !payload.thread_ts ||
+        text === 'Conversation reply web' && payload.thread_ts === '1795960000.000001' ||
+        text === 'Conversation reply slack' && payload.thread_ts === '1795960000.000001' ||
+        text.startsWith('MCP\nConversation fixture mcp\n\n') && !payload.thread_ts ||
+        text === 'Conversation reply mcp' && payload.thread_ts === '1795960000.000001') {
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, ts: '1795960000.000001' }))
+    }
     if ((payload.thread_ts === '1795950000.000005' && text.endsWith(' cancelled.')) ||
         (payload.thread_ts === '1795950000.000004' && text.endsWith(' interrupted.'))) {
       const state = slackSessions.get(payload.thread_ts)
@@ -230,6 +237,14 @@ createServer(async (request, response) => {
   } else if (['Slack recovery fixture', 'Slack stop fixture'].includes(slackPrompt)) {
     if (priorAssistantTurns) return
     block = call('toolu_slack_recovery', 'shell', { command: 'true' })
+  } else if (slackPrompt?.startsWith('Conversation fixture ')) {
+    const from = slackPrompt.split(' ').at(-1)
+    const earlier = messages.slice(0, promptIndex).map(item => item.content)
+    const expected = { private: [], web: [], slack: ['web'], mcp: ['web', 'slack'], after: ['private'] }[from]
+    if (!expected || JSON.stringify(earlier) !== JSON.stringify(expected.flatMap(source =>
+      ['Conversation fixture ' + source, 'Conversation reply ' + source]))) return response.writeHead(422).end()
+    if (from === 'web') await new Promise(resolve => setTimeout(resolve, 3300))
+    block = { type: 'text', text: 'Conversation reply ' + from }
   } else if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {
     const earlier = messages.slice(0, promptIndex).map(item => item.content)
     const hasThread = earlier.includes('Slack first fixture') && earlier.includes('Slack first reply')

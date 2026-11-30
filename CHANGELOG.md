@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added opt-in Slack conversation sharing with live task starts and threaded results from web and MCP. The connected clients can pick up context from the same chat.
 - Added agent messages, task delegation, a coordinator designation, and ordered sidebar sections. Owners approve each direction of agent-to-agent access.
 
 ## 1.0.0

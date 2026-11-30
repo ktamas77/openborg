@@ -362,7 +362,8 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
       r.routine_proposal, k.name AS mcp_source, sender.name AS agent_source,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN rn.run_id IS NOT NULL THEN jsonb_build_object('name',rn.name,'original',rn.original,'status',rn.status) END AS rename_proposal,
-      e.user_id AS slack_user, CASE WHEN e.run_id IS NOT NULL THEN n.state END AS slack_reply,
+      e.user_id AS slack_user, CASE WHEN e.run_id IS NOT NULL OR n.shared_conversation IS NOT NULL THEN CASE WHEN n.state='sent' AND n.starter_ts IS NOT NULL AND NOT n.conversation_finished
+        THEN 'working' ELSE n.state END END AS slack_reply,
       CASE WHEN a.run_id IS NOT NULL THEN jsonb_build_object('channel',a.channel,'message',a.message,
         'connection',c.name,'status',a.status) END AS approval,
       CASE WHEN w.run_id IS NOT NULL THEN jsonb_build_object('resource',w.resource,'rows',w.cells,
@@ -388,7 +389,8 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, rep
     if (computer.status !== 'running' || computer.ownerControl) throw new RuntimeError(409, 'Start the computer and release takeover before running a task')
     try {
       const result = await client.query(
-        "INSERT INTO runs (id, agent_id, prompt, status, provider, model, browser_profile) VALUES ($1,$2,$3,'queued',$4,$5,$6) RETURNING id,status",
+        `INSERT INTO runs (id, agent_id, prompt, status, provider, model, browser_profile, shared_conversation) VALUES ($1,$2,$3,'queued',$4,$5,$6,
+          (SELECT conversation_id FROM slack_bindings WHERE agent_id=$2)) RETURNING id,status`,
         [randomUUID(), id, prompt, provider, model, browser_profile],
       )
       return result.rows[0]
