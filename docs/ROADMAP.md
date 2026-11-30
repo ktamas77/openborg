@@ -91,6 +91,14 @@ An agent can propose a routine from a conversation. The owner reviews the task, 
 
 Activity lists recent pull requests linked to the agent’s runs. GitHub verifies the open, closed, or merged status at link time and on owner refresh, through the same scoped repository grant.
 
+## Desktop app updates
+
+Have the installed macOS, Windows, and Linux clients check for newer compatible versions from official OpenBorg releases. Show the version and release notes when an update is available. Download and install it only when the user chooses **Update**, then ask before restarting the app.
+
+Verify publisher signatures and package integrity before installation. Use the platform's update mechanism, including package-manager approval for Linux packages where required. Keep saved server addresses and sessions and let remote agents continue running during the update.
+
+**Acceptance:** Start from a prior release on each supported platform. Verify that the app detects a newer compatible version, waits for user approval, and updates successfully. Exercise interrupted downloads and invalid packages and confirm that the current app remains usable.
+
 ## Native iOS and Android apps
 
 Build native clients for iOS and Android. Start with workspace sign-in, the shared agent timeline, live Linux desktop viewing, touch takeover, the soft keyboard, and reconnect. Verify both apps on physical devices. Add mobile notifications and voice once the core client flows are stable.
