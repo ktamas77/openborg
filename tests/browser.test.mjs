@@ -83,11 +83,36 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('button', { name: 'Profile', exact: true }).click()
   await page.getByRole('heading', { name: 'Billing', exact: true }).waitFor()
   await page.getByText('Estimated cost', { exact: true }).first().waitFor()
+  const limits = page.getByRole('dialog', { name: 'Billing' })
+  await limits.getByText('Spending limits', { exact: true }).click()
+  const day = limits.getByLabel(/^Daily limit/)
+  await day.fill('25')
+  const reloadedLimits = page.waitForResponse(response => response.url().endsWith('/api/billing/limits') && response.request().method() === 'GET')
+  await limits.getByRole('button', { name: 'Save limits' }).click()
+  assert.equal((await (await reloadedLimits).json()).limits[0].cap, 25_000_000)
+  await waitFor(async () => {
+    const response = await page.request.get(origin + '/api/billing/limits')
+    return response.ok() && (await response.json()).limits[0].cap === 25_000_000
+  }, 'saved billing limit')
+  await day.fill('')
+  await limits.getByRole('button', { name: 'Save limits' }).click()
+  await waitFor(async () => {
+    const response = await page.request.get(origin + '/api/billing/limits')
+    return response.ok() && (await response.json()).limits[0].cap === null
+  }, 'disabled billing limit')
+
   const filters = page.getByRole('form', { name: 'Billing filters' })
   await filters.getByLabel('Model', { exact: true }).fill('no-such-model')
   await filters.getByRole('button', { name: 'Apply' }).click()
   await page.getByText('No model calls in this period.').waitFor()
   await page.getByRole('button', { name: 'Close', exact: true }).click()
+
+  await page.getByRole('button', { name: 'MCP keys', exact: true }).click()
+  const mcpSettings = page.getByRole('dialog', { name: 'MCP keys' })
+  await mcpSettings.getByLabel('Start and stop computers').waitFor()
+  await mcpSettings.getByLabel('Pause and resume work').waitFor()
+  await mcpSettings.getByLabel('Read routine history').waitFor()
+  await mcpSettings.getByRole('button', { name: 'Close', exact: true }).click()
 
   await page.getByRole('button', { name: 'Automations', exact: true }).click()
   await page.getByRole('dialog', { name: 'Automations', exact: true }).waitFor()
@@ -207,6 +232,13 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const first = 'Proposed Browser A ' + suffix
   const second = 'Browser check B ' + suffix
   await boot(originalFirst)
+  const desktopConversation = page.getByRole('region', { name: 'Conversation' })
+  await desktopConversation.getByRole('button', { name: 'Pause work', exact: true }).click()
+  await desktopConversation.getByRole('button', { name: 'Resume work', exact: true }).waitFor()
+  await page.getByLabel('Read-only Linux desktop').locator('canvas').waitFor()
+  await desktopConversation.getByRole('button', { name: 'Resume work', exact: true }).click()
+  await desktopConversation.getByRole('button', { name: 'Pause work', exact: true }).waitFor()
+
   const originalAgents = await (await page.request.get(origin + '/api/agents')).json()
   const originalId = originalAgents.find(agent => agent.name === originalFirst).id
   await page.getByRole('button', { name: 'Rename', exact: true }).click()

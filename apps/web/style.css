@@ -311,6 +311,9 @@ h3 {
   height: min(720px, calc(100vh - 148px));
   min-height: 540px;
 }
+.conversation .panel-title {
+  flex-wrap: wrap;
+}
 .history {
   overflow: auto;
   flex: 1;
