@@ -136,6 +136,8 @@ Scopes in this table use the `https://www.googleapis.com/auth/` prefix.
 | Google AdSense | `adsense.readonly` | Estimated earnings in USD for a `pub-` account over the last seven complete days. |
 | Google Search Console | `webmasters.readonly` | Clicks, impressions, click-through rate and position for a registered property over a recent seven-day window ending three days ago. |
 
+For Google Docs content, use the agent’s signed-in Chromium profile. The Drive connector lists metadata and the Docs editor runs in the browser.
+
 The use of information received from Google Workspace scopes will adhere to the Google Workspace User Data and Developer Policy, including the Limited Use requirements. Keep data in authorized task results and avoid using it for training or unrelated transfers. [Google Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
 
 ## Connect an MCP client to OpenBorg
