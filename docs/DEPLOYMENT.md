@@ -154,6 +154,19 @@ In **Vault**, add a **Custom MCP tool**, enter the server URL and its bearer tok
 
 If a tool’s contract changes, revoke the old credential and inspect and register the updated tool. Tool results are text or bounded structured JSON. OAuth discovery and stdio are planned. [MCP TypeScript client](https://ts.sdk.modelcontextprotocol.io/client)
 
+## Choose a VM size
+
+For the single-host Docker Compose deployment, start with Ubuntu 24.04 amd64, **2 vCPUs, 4 GiB RAM, and 50 GiB of disk** for one active desktop. For two concurrent desktops, the recommended starting point is **4 vCPUs, 8 GiB RAM, and at least 80 GiB of disk**. Size up for heavier browser workloads, development tools, and retained files or backups.
+
+| Workload | DigitalOcean Basic Droplet | AWS EC2 on demand in `us-east-1` |
+| --- | --- | --- |
+| Minimum for one active desktop | `s-2vcpu-4gb` with 2 vCPUs, 4 GiB RAM, and 80 GiB SSD. **$24/month**. | `t3.medium` with 2 vCPUs, 4 GiB RAM, and 50 GiB gp3. **About $38/month**. |
+| Recommended starting point for two concurrent desktops | `s-4vcpu-8gb` with 4 vCPUs, 8 GiB RAM, and 160 GiB SSD. **$48/month**. | `c7i.xlarge` with 4 vCPUs, 8 GiB RAM, and 80 GiB gp3. **About $140/month**. |
+
+USD estimates checked November 30, 2026. DigitalOcean figures are monthly caps for the listed plans. AWS estimates use 730 hours of Linux instance time, one public IPv4 address, and baseline gp3 storage. Taxes, additional data transfer, snapshots, and model API charges are extra. EC2 burst credits can also incur charges in Unlimited mode. [DigitalOcean Droplet pricing](https://www.digitalocean.com/pricing/droplets) · [EC2 pricing](https://aws.amazon.com/ec2/pricing/on-demand/) · [EBS pricing](https://aws.amazon.com/ebs/pricing/) · [Public IPv4 pricing](https://aws.amazon.com/vpc/pricing/)
+
+The single-agent DigitalOcean pilot used the minimum Droplet above. Both minimum instance types are CLI defaults. Set `DO_SIZE=s-4vcpu-8gb` or `AWS_INSTANCE_TYPE=c7i.xlarge` for the larger examples. The EC2 CLI provisions a 50 GiB root volume. [Expand the EBS volume and filesystem](https://docs.aws.amazon.com/ebs/latest/userguide/recognize-expanded-volume-linux.html) to reach the recommended disk size.
+
 ## Provision a VM
 
 Sign in to your cloud CLI and choose the public DNS hostname you will use. The deploy command uses the current checkout's commit, or the exact 40-character Git commit in `OPENBORG_REF`. The commit must be published in the OpenBorg repository.
