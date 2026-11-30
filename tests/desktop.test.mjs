@@ -96,6 +96,20 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   await page.keyboard.type('for n in {1..10}; do test -s /workspace/native-controls.txt && { cat /workspace/native-controls.txt; break; }; sleep 1; done')
   await page.keyboard.press('Enter')
   await terminal.getByText('desktop-keystrokes-confirmed', { exact: true }).waitFor()
+  // Delay a poll that read the control lease before the owner released it.
+  const heldPoll = Promise.withResolvers()
+  const resumePoll = Promise.withResolvers()
+  t.after(() => resumePoll.resolve())
+  await page.route('**/api/agents/*/computer', async route => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const response = await route.fetch()
+    if (!(await response.json()).ownerControl) return route.fulfill({ response })
+    heldPoll.resolve()
+    await resumePoll.promise
+    await route.fulfill({ response })
+  })
+  await heldPoll.promise
+
   const releasing = page.waitForResponse(response =>
     response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/release'),
   )
@@ -112,5 +126,12 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   const result = await stopped.json()
   assert.equal(stopped.status(), 200, result.error ?? 'Stop the Linux computer')
   assert.equal(result.status, 'stopped')
-  await page.getByRole('button', { name: 'Start computer', exact: true }).waitFor()
+  const start = page.getByRole('button', { name: 'Start computer', exact: true })
+  await start.waitFor()
+  const refreshing = page.waitForResponse(response =>
+    response.request().method() === 'GET' && new URL(response.url()).pathname.endsWith('/computer'),
+  )
+  resumePoll.resolve()
+  assert.equal((await (await refreshing).json()).ownerControl, true, 'The delayed poll carries the old lease')
+  await start.waitFor()
 })

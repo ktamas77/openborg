@@ -4,6 +4,7 @@
 
 ## 1.0.0
 
+- Restore computer controls as soon as the server confirms desktop control was released.
 - Use password sign-in in the desktop apps. Passkey sign-in remains available in supported web browsers.
 - Verified live desktop viewing, touch takeover, and remote keyboard input in Safari on a physical iPhone and Chrome on a physical Android phone. Verified passkey sign-in on the iPhone.
 - Verified per-agent XFS quotas and concurrent live desktop viewing and takeover on a fresh DigitalOcean Droplet.

@@ -386,6 +386,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [profiles, setProfiles] = useState(false)
   const [files, setFiles] = useState(false)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false, haltState: 'enabled' })
+  const computerRevision = useRef(0)
   const [runs, setRuns] = useState<Run[]>([])
   const [prompt, setPrompt] = useState('')
   const [tab, setTab] = useState<'desktop' | 'terminal' | 'activity'>('desktop')
@@ -404,9 +405,10 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
     const update = async () => {
+      const revision = computerRevision.current
       const [state, history] = await Promise.allSettled([api<Computer>(base + '/computer'), api<Run[]>(base + '/runs')])
       if (stopped) return
-      if (state.status === 'fulfilled') {
+      if (state.status === 'fulfilled' && revision === computerRevision.current) {
         setComputer(state.value)
         if (state.value.haltState !== 'enabled') {
           setLease(undefined)
@@ -448,7 +450,18 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   }
   function lifecycle(actionName: string) {
     action(actionName, async () => {
-      setComputer(await api<Computer>(base + '/computer', { action: actionName }))
+      const updated = await api<Computer>(base + '/computer', { action: actionName })
+      computerRevision.current++
+      setComputer(updated)
+    })
+  }
+  function releaseControl(lease: Lease) {
+    void action('release', async () => {
+      await api(base + '/release', { key: lease.key })
+      computerRevision.current++
+      setComputer(current => ({ ...current, ownerControl: false }))
+      setLease(undefined)
+      setTab('desktop')
     })
   }
   function emergency(actionName: 'halt' | 'resume') {
@@ -604,7 +617,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
               onClick={() => setTab('activity')}>Activity</button>
           </div>
           {tab !== 'activity' && (lease
-            ? <button onClick={() => action('release', async () => { await api(base + '/release', { key: lease.key }); setLease(undefined); setTab('desktop') })} disabled={!!pending}>Release control</button>
+            ? <button onClick={() => releaseControl(lease)} disabled={!!pending}>Release control</button>
             : <button onClick={() => takeOver('desktop')} disabled={!online || !!pending || computer.ownerControl}>{running ? 'Cancel and take over' : 'Take over'}</button>)}
         </div>
         {tab === 'activity' ? <AgentActivity agent={agent} request={api} /> : online && (lease || !computer.ownerControl)
