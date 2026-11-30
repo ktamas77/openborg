@@ -74,9 +74,11 @@ The Compose smoke test verifies that private takeover disconnects existing viewe
 
 - On the exact `a3ab075` candidate through a temporary HTTPS tunnel, the owner verified password sign-in, live desktop viewing, touch takeover, remote keyboard input in Chromium, and release of control using Chrome on a physical Android phone. The test used a fresh database with synthetic data.
 
-### Remaining for 1.0
-- Finish desktop and terminal reconnect checks on the remaining desktop clients. The signed Apple Silicon 1.0.0 installer passed both checks.
-- Publish the approved 1.0.0 candidate and verify the installers, signatures, and checksums on the public release.
+### Published 1.0.0
+
+OpenBorg 1.0.0 was published from `b276ad3`. The exact commit passed main CI, the install, upgrade, and rollback rehearsal, and all four installer jobs. The installed Windows client recovered both desktop and terminal connections and stopped a real Linux worker. The regression test delayed an older ownership response until after shutdown. The installed Linux client also passed desktop and terminal reconnect. The notarized Mac installers passed reconnect against a Linux worker with the updated workspace. The Intel installer ran under Rosetta for that check. [Main CI](https://github.com/ktamas77/openborg/actions/runs/46473562788) · [Install, upgrade, and rollback](https://github.com/ktamas77/openborg/actions/runs/46473576637) · [Desktop release build](https://github.com/ktamas77/openborg/actions/runs/46476355794)
+
+Public downloads matched the published SHA-256 manifest. Both Mac installers passed Developer ID and notarization verification, the Linux package passed detached-signature verification against the release key, and the Windows installer was confirmed unsigned. [Release downloads](https://github.com/ktamas77/openborg/releases/tag/v1.0.0)
 
 The first release targets the local Docker and single-host VPS paths. Managed container deployment pilots and native mobile apps remain tracked separately.
 
