@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 1.0.0
+
 - Stable releases include an unsigned Windows installer alongside notarized macOS installers and a Linux package with a detached signature.
 - Added per-platform signed desktop rehearsals. Verified Developer ID and notarization for both macOS architectures and the release OpenPGP signature for Linux.
 - Verified a scheduled live Google Sheets read, an owner-approved update, and a separately approved Slack message in a private test channel.

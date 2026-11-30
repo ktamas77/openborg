@@ -38,7 +38,7 @@ Ask your agent to research a site and save a report. Follow along in the live de
 
 ## Desktop app
 
-Use OpenBorg in your browser or install the desktop preview for macOS, Linux, or Windows. In the web workspace, choose **Desktop app** for the latest published installers and checksums. Enter your server’s HTTPS address, or `http://localhost:4080` for local Docker. Both clients open the same workspace with full Linux desktop viewing, keyboard and mouse takeover, and the terminal. Windows installers ship unsigned. [Desktop downloads](https://github.com/ktamas77/openborg/releases) · [Setup and platform notes](docs/DEPLOYMENT.md#desktop-app)
+Use OpenBorg in your browser or install the desktop app for macOS, Linux, or Windows. In the web workspace, choose **Desktop app** for the latest published installers and checksums. Enter your server’s HTTPS address, or `http://localhost:4080` for local Docker. Both clients open the same workspace with full Linux desktop viewing, keyboard and mouse takeover, and the terminal. Windows installers ship unsigned. [Desktop downloads](https://github.com/ktamas77/openborg/releases) · [Setup and platform notes](docs/DEPLOYMENT.md#desktop-app)
 
 ## Quick start
 
