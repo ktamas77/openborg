@@ -75,7 +75,8 @@ The Compose smoke test verifies that private takeover disconnects existing viewe
 ### Remaining for 1.0
 
 - Test mobile web sign-in, viewing, and takeover in Chrome on a physical Android phone.
-- Complete native passkey and reconnect checks on the remaining desktop clients. Apple Silicon desktop and terminal reconnect passed, and its native authenticator still needs verification.
+- Verify platform-backed passkey sign-in in the Electron desktop apps. The physical iPhone Safari passkey check is complete.
+- Finish desktop and terminal reconnect checks on the remaining desktop clients. The signed Apple Silicon 1.0.0 installer passed both checks.
 - Publish the approved 1.0.0 candidate and verify the installers, signatures, and checksums on the public release.
 
 The first release targets the local Docker and single-host VPS paths. Managed container deployment pilots and native mobile apps remain tracked separately.
