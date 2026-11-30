@@ -124,7 +124,8 @@ sync_files() (
     need curl
     [[ -n "${GITEA_TOKEN_FILE:-}" && -n "${GITEA_USERNAME:-}" ]] || fail 'Set GITEA_TOKEN_FILE and GITEA_USERNAME.'
     gitea_sync_token=$(cat -- "$GITEA_TOKEN_FILE")
-    [[ "$gitea_sync_token" =~ ^[a-zA-Z0-9_-]{16,512}$ && "$GITEA_USERNAME" =~ ^[a-zA-Z0-9_.-]{1,100}$ ]] || fail 'Invalid Gitea credentials.'
+    [[ "$gitea_sync_token" =~ ^[a-zA-Z0-9_-]+$ && ${#gitea_sync_token} -ge 16 && ${#gitea_sync_token} -le 512 &&
+      "$GITEA_USERNAME" =~ ^[a-zA-Z0-9_.-]{1,100}$ ]] || fail 'Invalid Gitea credentials.'
     # The helper reads the token via stdin to git and never puts it in a command argument or URL.
     export GITEA_TOKEN_FILE GITEA_USERNAME
     # shellcheck disable=SC2016
