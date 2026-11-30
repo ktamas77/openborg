@@ -317,6 +317,10 @@ h3 {
   padding: 0.85rem;
   min-height: 0;
 }
+.load-history {
+  display: block;
+  margin: 0 auto 0.75rem;
+}
 .conversation-empty {
   display: grid;
   justify-items: start;

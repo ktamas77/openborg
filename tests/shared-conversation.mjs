@@ -40,6 +40,7 @@ try {
     requestInit: { headers: { authorization: 'Bearer ' + key.token } },
   }))
   await owner.request(base + '/computer', { action: 'start' })
+  await waitFor(async () => (await owner.request(base + '/computer')).status === 'running', 'web computer')
   await owner.request(base + '/slack', binding)
   const prior = await submit('Conversation fixture private')
   assert.equal((await complete(prior.id, false)).slack_reply, null)
@@ -76,6 +77,8 @@ try {
     [prior.id, 'web'], [web.id, 'web'], [slackRun.id, 'slack'], [mcp.id, 'mcp'],
   ])
   assert.equal(remoteHistory.at(-1).slack_delivery, 'sent')
+  const earlier = await owner.request(base + '/runs?before=' + slackRun.id)
+  assert.deepEqual(earlier.map(run => run.id), [prior.id, web.id])
   await owner.request(base + '/slack', { ...binding, share_conversation: false })
   const after = await submit('Conversation fixture after')
   assert.equal((await complete(after.id, false)).slack_reply, null)

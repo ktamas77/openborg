@@ -357,6 +357,7 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/release', async (request, 
 })
 app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
+  const { before } = z.object({ before: z.uuid().optional() }).parse(request.query)
   const result = await db.query(`
     SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.finished_at, r.cancel_requested,
       r.routine_proposal, k.name AS mcp_source, sender.name AS agent_source,
@@ -376,8 +377,10 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
     LEFT JOIN teamwork_activity t ON t.child_run=r.id LEFT JOIN agents sender ON sender.id=t.sender
     LEFT JOIN browser_profiles p ON p.id::text = r.browser_profile AND p.agent_id = r.agent_id
     LEFT JOIN slack_events e ON e.run_id=r.id LEFT JOIN notification_outbox n ON n.run_id=r.id
-    WHERE r.agent_id = $1 ORDER BY r.created_at DESC LIMIT 40
-  `, [id])
+    WHERE r.agent_id=$1 AND ($2::uuid IS NULL OR (r.created_at,r.id)<(
+      SELECT created_at,id FROM runs WHERE agent_id=$1 AND id=$2
+    )) ORDER BY r.created_at DESC,r.id DESC LIMIT 40
+  `, [id, before ?? null])
   return result.rows.reverse()
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, reply) => {

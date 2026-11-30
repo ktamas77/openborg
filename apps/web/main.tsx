@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   browserSupportsWebAuthn, startAuthentication, startRegistration,
@@ -393,6 +393,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false, haltState: 'enabled' })
   const computerRevision = useRef(0)
   const [runs, setRuns] = useState<Run[]>([])
+  const [olderRuns, setOlderRuns] = useState<Run[]>([])
+  const [olderAvailable, setOlderAvailable] = useState(true)
+  const olderAnchor = useRef<{ top: number; height: number }>(undefined)
   const [prompt, setPrompt] = useState('')
   const [tab, setTab] = useState<'desktop' | 'terminal' | 'activity'>('desktop')
   const [lease, setLease] = useState<Lease>()
@@ -405,7 +408,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     : undefined
   const base = '/agents/' + agent.id
   const historyPane = useRef<HTMLDivElement>(null)
-  const previousCount = useRef(0)
+  const latestRun = runs.at(-1)?.id
+  const previousLatestRun = useRef<string>(undefined)
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
@@ -442,9 +446,26 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   }, [base, lease])
   useEffect(() => {
     const pane = historyPane.current
-    if (pane && (runs.length > previousCount.current || waitingApproval)) pane.scrollTop = pane.scrollHeight
-    previousCount.current = runs.length
-  }, [runs.length, waitingApproval])
+    if (pane && (latestRun !== previousLatestRun.current || waitingApproval) && !olderRuns.length) pane.scrollTop = pane.scrollHeight
+    previousLatestRun.current = latestRun
+  }, [latestRun, olderRuns.length, waitingApproval])
+
+  useLayoutEffect(() => {
+    const pane = historyPane.current
+    const anchor = olderAnchor.current
+    if (pane && anchor) pane.scrollTop = anchor.top + pane.scrollHeight - anchor.height
+    olderAnchor.current = undefined
+  }, [olderRuns])
+
+  async function loadOlder() {
+    const pane = historyPane.current
+    const first = (olderRuns[0] ?? runs[0])?.id
+    if (!first || !pane) return
+    const page = await api<Run[]>(base + '/runs?before=' + first)
+    olderAnchor.current = { top: pane.scrollTop, height: pane.scrollHeight }
+    setOlderAvailable(page.length === 40)
+    setOlderRuns(previous => [...page, ...previous])
+  }
 
   async function action(label: string, task: () => Promise<void>) {
     setPending(label)
@@ -552,7 +573,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         </div>
         <div className="history" aria-live="polite" ref={historyPane}>
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
-          {runs.map(run => <article className="run" key={run.id}>
+          {olderAvailable && runs.length === 40 && <button className="load-history" disabled={pending === 'older'}
+            onClick={() => void action('older', loadOlder)}>Load earlier messages</button>}
+          {[...olderRuns.filter(run => !runs.some(current => current.id === run.id)), ...runs].map(run => <article className="run" key={run.id}>
             <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}

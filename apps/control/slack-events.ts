@@ -220,7 +220,7 @@ export async function queueSlackRun() {
       ORDER BY e.created_at,e.event_id FOR UPDATE OF a SKIP LOCKED LIMIT 1
     ), queued AS (
       INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile,shared_conversation)
-      SELECT $1,agent_id,prompt,'queued',provider,model,browser_profile,conversation_id FROM candidate
+      SELECT $1,agent_id,prompt,'queued',provider,model,browser_profile,shared_conversation FROM candidate
       ON CONFLICT DO NOTHING RETURNING id
     )
     UPDATE slack_events e SET run_id=q.id FROM candidate c, queued q WHERE e.event_id=c.event_id
