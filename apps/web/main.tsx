@@ -41,6 +41,7 @@ type Run = {
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
   approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
 type Computer = {
+  workPaused?: boolean
   status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted'
 }
 type Passkey = { id: string; label: string }
@@ -569,6 +570,11 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         <div className="panel-title">
           <h2>Conversation</h2>
           {running && <span className="chip">{running.cancel_requested ? 'Cancelling…' : waitingApproval ? 'Approval needed' : running.status}</span>}
+          <button disabled={!!pending} aria-pressed={!!computer.workPaused} title="Pause starting new tasks. Work already running can finish."
+            onClick={() => void action('pause', async () => {
+              const { workPaused } = await api<{ workPaused: boolean }>(base + '/work-pause', { paused: !computer.workPaused })
+              setComputer(current => ({ ...current, workPaused }))
+            })}>{computer.workPaused ? 'Resume work' : 'Pause work'}</button>
           {!halted && <button disabled={pending === 'halt'} onClick={() => emergency('halt')}>Emergency stop</button>}
         </div>
         <div className="history" aria-live="polite" ref={historyPane}>
@@ -634,7 +640,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           <textarea id="prompt" rows={3} placeholder={'Message ' + agent.name + '…'} value={prompt} maxLength={10000} onChange={event => setPrompt(event.target.value)} />
           <div className="actions">
             {running ? <button type="button" disabled={!!pending || running.cancel_requested} onClick={() => action('cancel', async () => { await api(base + '/runs/' + running.id + '/cancel', {}) })}>Cancel run</button>
-              : <button className="primary" disabled={!online || !!pending || computer.ownerControl || !prompt.trim()}>Send task</button>}
+              : <button className="primary" disabled={!online || computer.workPaused || !!pending || computer.ownerControl || !prompt.trim()}>Send task</button>}
           </div>
         </form>
       </section>

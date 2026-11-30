@@ -291,8 +291,8 @@ try {
         const next = await db.query<Run>(`
           WITH next AS (
             SELECT r.id FROM runs r JOIN agents g ON g.id = r.agent_id
-            WHERE r.status = 'queued' AND r.available_at <= now() AND g.halt_state = 'enabled'
-            ORDER BY r.available_at, r.created_at FOR UPDATE OF r SKIP LOCKED LIMIT 1
+            WHERE r.status = 'queued' AND r.available_at <= now() AND g.halt_state = 'enabled' AND NOT g.work_paused
+            ORDER BY r.available_at, r.created_at FOR UPDATE OF r,g SKIP LOCKED LIMIT 1
           ), claimed AS (
             UPDATE runs SET status = 'running', ready_attempts = ready_attempts + 1, error = NULL FROM next WHERE runs.id = next.id RETURNING runs.*
           ), conversation_notice AS (

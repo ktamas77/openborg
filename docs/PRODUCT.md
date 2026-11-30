@@ -14,6 +14,8 @@ Agents take tasks in the web conversation. Register Slack workspaces in global S
 
 Each desktop has a persistent Chromium profile, independent cookies and sessions, configurable resolution, screenshots, and a keyboard and mouse takeover mode. Operator input and agent control are coordinated so credentials can be entered in private. Browser and filesystem state is isolated by default for every agent. An agent can retain named profiles for separate accounts, such as Work and Personal. Manual runs reuse the agent’s selected profile. Scheduled runs bind to an explicit profile. The MVP supports one active profile per agent, with different agents using their own browsers concurrently.
 
+Owners and authorized MCP clients can pause new tasks without powering off the Linux desktop. MCP keys can also be granted computer power, routine history, or permission to create agents from specific templates.
+
 The owner can download an agent’s stopped workspace, browser profiles, settings, and timeline as a tarball. A separate global settings download contains the installation database.
 
 Profile → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage, records reported xAI and OpenRouter request costs when available, and flags missing usage or pricing.

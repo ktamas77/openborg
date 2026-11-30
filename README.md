@@ -89,7 +89,7 @@ Download an agent’s persistent state from its workspace or export the installa
 
 ## Connect a local assistant to OpenBorg
 
-Create an **MCP key** for one agent, a selection, or all agents. Give the key only the capabilities the client needs. Send tasks, resume the conversation from the web workspace, and revoke the key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
+Create an **MCP key** for one agent, a selection, or all agents. Give the key only the capabilities the client needs. Send tasks, browse earlier messages, and resume the conversation from the web workspace. Grant computer power, work pausing, or routine history individually. You can also authorize creation from selected templates and revoke any key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
 
 ## Connect a custom MCP tool
 

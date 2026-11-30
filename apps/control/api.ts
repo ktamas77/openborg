@@ -8,6 +8,7 @@ import staticFiles from '@fastify/static'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
 import { db, migrate } from './db.ts'
+import { changeComputer } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
 import { backupRoutes } from './backup.ts'
@@ -66,8 +67,8 @@ function resolveModel(provider: Provider, model: string) {
 async function getAgent(value: string, client?: PoolClient) {
   const id = z.uuid().parse(value)
   const { rows } = await (client ?? db).query<{
-    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string; halt_state: 'enabled' | 'stopping' | 'halted'
-  }>('SELECT id, name, resolution, provider, model, browser_profile, halt_state FROM agents WHERE id = $1' + (client ? ' FOR UPDATE' : ''), [id])
+    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string; work_paused: boolean; halt_state: 'enabled' | 'stopping' | 'halted'
+  }>('SELECT id, name, resolution, provider, model, browser_profile, halt_state, work_paused FROM agents WHERE id = $1' + (client ? ' FOR UPDATE' : ''), [id])
   if (!rows[0]) throw new RuntimeError(404, 'Agent not found')
   return rows[0]
 }
@@ -301,19 +302,20 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/profile', async request =>
 app.get<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
   const agent = await getAgent(request.params.id)
   if (agent.halt_state !== 'enabled') {
-    return { status: agent.halt_state === 'halted' ? 'stopped' : 'starting', ownerControl: false, haltState: agent.halt_state }
+    return { status: agent.halt_state === 'halted' ? 'stopped' : 'starting', ownerControl: false, haltState: agent.halt_state, workPaused: agent.work_paused }
   }
   const computer = await runtime<{ status: string; ownerControl: boolean }>('/agents/' + agent.id)
-  return { ...computer, haltState: agent.halt_state }
+  return { ...computer, haltState: agent.halt_state, workPaused: agent.work_paused }
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
   const body = z.object({ action: z.enum(['start', 'stop', 'restart']) }).parse(request.body)
-  return lockAgent(request.params.id, async agent => {
-    requireEnabled(agent)
-    const computer = await runtime('/agents/' + agent.id, 'POST', {
-      ...body, resolution: agent.resolution, profile: agent.browser_profile,
-    })
-    return { ...computer, haltState: agent.halt_state }
+  return lockAgent(request.params.id, agent => changeComputer(agent, body.action))
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/work-pause', async request => {
+  const { paused } = z.object({ paused: z.boolean() }).parse(request.body)
+  return lockAgent(request.params.id, async (agent, client) => {
+    await client.query('UPDATE agents SET work_paused=$2 WHERE id=$1', [agent.id, paused])
+    return { workPaused: paused }
   })
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/halt', async request => {
@@ -387,6 +389,7 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, rep
   const { prompt } = z.object({ prompt: z.string().trim().min(1).max(10000) }).parse(request.body)
   const run = await lockAgent(request.params.id, async (agent, client) => {
     requireEnabled(agent)
+    if (agent.work_paused) throw new RuntimeError(409, 'Resume work before sending a task')
     const { id, provider, model, browser_profile } = agent
     const computer = await runtime<{ status: string; ownerControl: boolean }>('/agents/' + id)
     if (computer.status !== 'running' || computer.ownerControl) throw new RuntimeError(409, 'Start the computer and release takeover before running a task')

@@ -215,7 +215,7 @@ export async function queueSlackRun() {
       JOIN agents a ON a.id=b.agent_id
       JOIN vault_credentials c ON c.id=b.credential_id AND c.revoked_at IS NULL
       JOIN vault_grants g ON g.credential_id=b.credential_id AND g.agent_id=b.agent_id
-      WHERE e.run_id IS NULL AND e.user_id=ANY(b.allowed_users) AND a.halt_state='enabled'
+      WHERE e.run_id IS NULL AND e.user_id=ANY(b.allowed_users) AND a.halt_state='enabled' AND NOT a.work_paused
         AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.agent_id=a.id AND r.status IN ('queued','running'))
       ORDER BY e.created_at,e.event_id FOR UPDATE OF a SKIP LOCKED LIMIT 1
     ), queued AS (

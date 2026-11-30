@@ -161,10 +161,10 @@ async function enqueue(client: PoolClient, item: Automation, key: string, source
     'SELECT run_id FROM automation_occurrences WHERE automation_id = $1 AND trigger_key = $2', [item.id, key],
   )
   if (prior.rows[0]) return { duplicate: true, run: prior.rows[0].run_id }
-  const { rows: [agent] } = await client.query<{ provider: string; model: string; halt_state: string }>(
-    'SELECT provider, model, halt_state FROM agents WHERE id = $1 FOR UPDATE', [item.agent_id],
+  const { rows: [agent] } = await client.query<{ provider: string; model: string; halt_state: string; work_paused: boolean }>(
+    'SELECT provider, model, halt_state, work_paused FROM agents WHERE id = $1 FOR UPDATE', [item.agent_id],
   )
-  if (agent.halt_state !== 'enabled') {
+  if (agent.halt_state !== 'enabled' || agent.work_paused) {
     if (source !== 'schedule') throw new RuntimeError(409, 'Resume the agent before running this automation')
     return { duplicate: false, run: null, deferred: true }
   }
@@ -201,7 +201,7 @@ export async function scheduleDue() {
   return inTransaction(async client => {
     const result = await client.query<Automation>(`
       SELECT a.* FROM automations a JOIN agents g ON g.id = a.agent_id
-      WHERE NOT a.paused AND a.next_run_at <= now() AND g.halt_state = 'enabled'
+      WHERE NOT a.paused AND a.next_run_at <= now() AND g.halt_state = 'enabled' AND NOT g.work_paused
         AND NOT EXISTS (SELECT 1 FROM run_reviews v WHERE v.automation_id=a.id)
       ORDER BY a.next_run_at FOR UPDATE OF a SKIP LOCKED LIMIT 1
     `)

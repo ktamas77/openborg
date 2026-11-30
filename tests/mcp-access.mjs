@@ -13,8 +13,8 @@ const agents = await Promise.all(['Alpha', 'Beta', 'Gamma'].map(suffix =>
 const [alpha, beta, gamma] = agents.map(agent => agent.id)
 const endpoint = new URL('/mcp', origin)
 const clients = []
-async function open(name, ids, scopes) {
-  const issued = await owner.request(keys, { name, agents: ids, scopes }, 201)
+async function open(name, ids, scopes, templates) {
+  const issued = await owner.request(keys, { name, agents: ids, scopes, templates }, 201)
   assert.equal(issued.endpoint, endpoint.href)
   const client = new Client({ name: 'OpenBorg integration test', version: '1.0' })
   clients.push(client)
@@ -31,7 +31,7 @@ const value = result => {
 const list = async client => new Set(value(await call(client, 'list_agents', {})).map(agent => agent.id))
 
 try {
-  const one = await open('One fixture agent', [alpha], ['chat', 'rename'])
+  const one = await open('One fixture agent', [alpha], ['chat', 'rename', 'work', 'computer', 'history'])
   const selected = await open('Selected fixture agents', [alpha, beta], [])
   const all = await open('All fixture agents', null, ['cancel'])
   assert.deepEqual(await list(one.client), new Set([alpha]))
@@ -44,6 +44,40 @@ try {
   assert.deepEqual(value(await call(one.client, 'rename_agent', { agent_id: alpha, name: 'Renamed through MCP' })),
     { id: alpha, name: 'Renamed through MCP' })
   assert.equal((await owner.request('/api/agents')).find(agent => agent.id === alpha).name, 'Renamed through MCP')
+
+  const template = await owner.request(keys + '/templates', { name: 'Approved fixture', agent: alpha }, 201)
+  await owner.response(keys, { name: 'Forbidden creation grant', agents: [alpha], scopes: [], templates: [template.id] }, 400)
+  const creator = await open('Template fixture', null, [], [template.id])
+  assert.deepEqual(value(await call(creator.client, 'list_agent_templates', {})).map(item => item.id), [template.id])
+  assert.ok(!(await one.client.listTools()).tools.some(tool => tool.name === 'create_agent'))
+  const creation = { name: 'Created from MCP template', template_id: template.id, request_id: randomUUID() }
+  assert.ok((await call(creator.client, 'create_agent', { ...creation, template_id: randomUUID() })).isError)
+  const [created, retried] = await Promise.all([call(creator.client, 'create_agent', creation), call(creator.client, 'create_agent', creation)])
+  const agent = value(created)
+  assert.equal(value(retried).id, agent.id)
+  assert.equal(agent.model, agents[0].model)
+  assert.equal((await owner.request('/api/agents/' + agent.id + '/computer')).status, 'stopped')
+  await owner.response(keys + '/templates/' + template.id + '/revoke', {}, 204)
+  assert.ok((await call(creator.client, 'create_agent', { ...creation, request_id: randomUUID() })).isError)
+
+  assert.ok((await call(one.client, 'set_computer', { agent_id: beta, action: 'start' })).isError)
+  assert.ok((await call(one.client, 'set_work_paused', { agent_id: beta, paused: true })).isError)
+  assert.ok(!(await selected.client.listTools()).tools.some(tool => tool.name === 'set_work_paused'))
+  const alphaPath = '/api/agents/' + alpha
+  value(await call(one.client, 'set_computer', { agent_id: alpha, action: 'start' }))
+  await waitFor(async () => (await owner.request(alphaPath + '/computer')).status === 'running', 'MCP computer start')
+  value(await call(one.client, 'set_work_paused', { agent_id: alpha, paused: true }))
+  const paused = await owner.request(alphaPath + '/computer')
+  assert.equal(paused.workPaused, true)
+  assert.equal(paused.status, 'running')
+  assert.ok((await call(one.client, 'send_message', { agent_id: alpha, request_id: randomUUID(), prompt: 'Blocked while paused' })).isError)
+  await owner.response(alphaPath + '/runs', { prompt: 'Blocked while paused' }, 409)
+  const routine = await owner.request('/api/automations', {
+    name: 'MCP history fixture', agent: alpha, prompt: 'Report the browser profile ID.', kind: 'webhook',
+  }, 201)
+  await owner.response('/api/automations/' + routine.id + '/run', {}, 409)
+  value(await call(one.client, 'set_work_paused', { agent_id: alpha, paused: false }))
+
 
   const next = await owner.request('/api/agents', { name: 'MCP future fixture' }, 201)
   assert.ok((await list(all.client)).has(next.id))
@@ -66,11 +100,24 @@ try {
   assert.equal(webRun.mcp_source, 'One fixture agent')
   assert.ok(Date.parse(webRun.finished_at) >= Date.parse(webRun.created_at))
 
+  await owner.request('/api/automations/' + routine.id + '/run', {})
+  const routineRun = await waitFor(async () => {
+    const [item] = value(await call(one.client, 'read_history', { agent_id: alpha, limit: 1 }))
+    return item?.source === 'routine' && item.status === 'completed' && item
+  }, 'MCP routine history')
+  assert.deepEqual(value(await call(one.client, 'read_conversation', { agent_id: alpha, limit: 1 })).map(item => item.id), [run.id])
+  assert.deepEqual(value(await call(one.client, 'read_history', { agent_id: alpha, before: routineRun.id })).map(item => item.id), [run.id])
+  assert.ok(!(await selected.client.listTools()).tools.some(tool => tool.name === 'read_history'))
+
+
   const lease = await owner.request('/api/agents/' + alpha + '/takeover', {})
   const blocked = await call(one.client, 'send_message', { ...turn, request_id: randomUUID() })
   assert.ok(blocked.isError)
   assert.match(blocked.content[0].text, /Release desktop takeover/)
   await owner.response('/api/agents/' + alpha + '/release', { key: lease.key }, 204)
+
+  value(await call(one.client, 'set_computer', { agent_id: alpha, action: 'stop' }))
+  await waitFor(async () => (await owner.request(alphaPath + '/computer')).status === 'stopped', 'MCP computer stop')
 
   const issuedKeys = JSON.stringify(await owner.request(keys))
   assert.ok(!issuedKeys.includes(one.token) && !issuedKeys.includes('digest'))
@@ -82,7 +129,7 @@ try {
   await owner.response(keys + '/' + one.id + '/revoke', {}, 204)
   assert.equal((await fetch(endpoint, { method: 'POST', headers, body })).status, 401)
   await owner.request('/api/agents/' + alpha + '/computer', { action: 'stop' })
-  console.log('Verified scoped MCP keys, shared web history, request deduplication, independent rename permission, and revocation')
+  console.log('Verified scoped MCP keys, shared web history, request deduplication, independent controls, historical pagination, template grants, and revocation')
 } finally {
   await Promise.all(clients.map(client => client.close()))
 }

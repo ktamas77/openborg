@@ -78,3 +78,5 @@ Distribute pinned images, scan dependencies, and run backup restore drills. Use 
 ## Agent-to-agent access
 
 Teamwork requires an explicit grant for each sender, recipient, and action. The coordinator designation and sidebar sections confer no permissions. The dispatcher accepts teamwork tools only in owner workspace tasks and their delegated descendants. Agents exchange text and delegated results, and each agent keeps its own workspace, provider settings, and connector grants. A task may delegate at most twice and a delegation chain may hand off twice. The server rejects delegation cycles and revoked grants. Repeating the same transfer in one run reuses the recorded result. Revocation affects new transfers and queued delegations. Recipients treat messages and tool output as untrusted data.
+
+Inbound MCP keys scope computer power, work pausing, and routine history independently. Agent creation requires an all-agent key with an active owner-approved template. Templates copy only model, instructions, and resolution.

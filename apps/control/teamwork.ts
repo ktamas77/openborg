@@ -69,7 +69,7 @@ export async function transferToAgent(run: string, agent: string, kind: 'message
       if (activity.length >= (kind === 'delegate' ? 2 : 8)) return { text: 'This task reached its teamwork limit.' }
       const child = kind === 'delegate' ? randomUUID() : null
       if (child) {
-        const target = await client.query("SELECT id FROM agents WHERE id=$1 AND halt_state='enabled' FOR SHARE", [recipient])
+        const target = await client.query("SELECT id FROM agents WHERE id=$1 AND halt_state='enabled' AND NOT work_paused FOR SHARE", [recipient])
         if (!target.rowCount) return { text: 'That agent is halted.' }
         const { rowCount } = await client.query(`
           INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile,team_path)

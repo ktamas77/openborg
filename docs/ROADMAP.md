@@ -99,7 +99,7 @@ Register one or more Slack workspaces in global Settings. Keep the bot token and
 
 ## One timeline per agent
 
-Web, mobile web, and desktop use the same agent timeline. Scoped MCP clients can read recent turns with source attribution. Owners can opt into publishing new chat turns to one Slack channel per agent. A mention there can continue a turn from the web or MCP. Slack receives a starting message and a threaded result for longer tasks. Earlier private turns remain available in OpenBorg. The web workspace can load earlier pages of its saved conversation. The next slice adds MCP history pagination and lifecycle controls. Computer power and task pausing will be independent permissions. Creation will require an owner-approved template.
+Web, mobile web, and desktop use the same agent timeline. Scoped MCP clients can read recent turns with source attribution. Owners can opt into publishing new chat turns to one Slack channel per agent. A mention there can continue a turn from the web or MCP. Slack receives a starting message and a threaded result for longer tasks. Earlier private turns remain available in OpenBorg. The web workspace can load earlier pages of its saved conversation. MCP can page through saved chat. Separate key grants permit computer power, pausing new work, and reading routine runs. Owners can authorize individual templates for an all-agent key.
 
 ## Agent Activity
 

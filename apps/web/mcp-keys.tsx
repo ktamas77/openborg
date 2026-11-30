@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 
-type Key = { id: string; name: string; agents: string[] | null; scopes: string[] }
+type Key = { id: string; name: string; agents: string[] | null; scopes: string[]; templates: string[] }
+type Template = { id: string; name: string; model: string }
 type Issued = { token: string; endpoint: string }
 type Agent = { id: string; name: string }
 type Request = <T>(path: string, data?: unknown) => Promise<T>
 
 export function McpKeys({ agents, close, request }: { agents: Agent[]; close: () => void; request: Request }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [keys, setKeys] = useState<Key[]>()
+  const [settings, setSettings] = useState<{ keys: Key[]; templates: Template[] }>()
   const [scope, setScope] = useState<'one' | 'selected' | 'all'>('one')
   const [issued, setIssued] = useState<Issued>()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const path = '/settings/mcp'
-  const refresh = async () => setKeys((await request<{ keys: Key[] }>(path)).keys)
+  const refresh = async () => setSettings(await request<typeof settings>(path))
   useEffect(() => {
     dialog.current?.showModal()
     void refresh().catch(failure => setError(failure.message))
@@ -33,10 +34,11 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
         <label>MCP endpoint<input readOnly value={issued.endpoint} /></label>
         <label>Bearer key<input readOnly value={issued.token} /></label>
       </div>}
-      {keys?.map(key => <section key={key.id}>
+      {settings?.keys.map(key => <section key={key.id}>
         <strong>{key.name}</strong>
         <p>{key.agents ? key.agents.map(id => agents.find(agent => agent.id === id)?.name ?? id).join(', ') : 'All agents, including future agents'}</p>
         <small>{['Read', ...key.scopes.map(permission => permission[0].toUpperCase() + permission.slice(1))].join(' · ')}</small>
+        {!!key.templates.length && <p>Creation templates · {key.templates.map(id => settings.templates.find(item => item.id === id)?.name ?? 'Revoked').join(', ')}</p>}
         <div className="actions"><button type="button" disabled={pending} onClick={() => {
           if (confirm('Revoke ' + key.name + '?')) void update(async () => { await request(path + '/' + key.id + '/revoke', {}) })
         }}>Revoke</button></div>
@@ -48,7 +50,7 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
         const selected = scope === 'all' ? null : data.getAll('agent').filter(Boolean)
         if (selected && !selected.length) { setError('Choose at least one agent'); return }
         void update(async () => {
-          setIssued(await request<Issued>(path, { name: data.get('name'), agents: selected, scopes: data.getAll('permissions') }))
+          setIssued(await request<Issued>(path, { name: data.get('name'), agents: selected, scopes: data.getAll('permissions'), templates: data.getAll('templates') }))
           form.reset()
           setScope('one')
         })
@@ -72,9 +74,44 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
           <label><input type="checkbox" name="permissions" value="chat" />Send messages</label>
           <label><input type="checkbox" name="permissions" value="rename" />Rename agents</label>
           <label><input type="checkbox" name="permissions" value="cancel" />Cancel runs</label>
+          <label><input type="checkbox" name="permissions" value="computer" />Start and stop computers</label>
+          <label><input type="checkbox" name="permissions" value="work" />Pause and resume work</label>
+          <label><input type="checkbox" name="permissions" value="history" />Read routine history</label>
         </fieldset>
+        {scope === 'all' && !!settings?.templates.length && <fieldset>
+          <legend>Create agents from templates</legend>
+          {settings.templates.map(template => <label key={template.id}>
+            <input type="checkbox" name="templates" value={template.id} />{template.name}
+          </label>)}
+        </fieldset>}
         <div className="actions"><button className="primary" disabled={pending}>Generate key</button></div>
       </form>
+      {!!agents.length && <details>
+        <summary>Manage agent templates</summary>
+        <p>Save an agent’s model, instructions, and resolution for new agents.</p>
+        {settings?.templates.map(template => <div key={template.id} className="actions">
+          <span>{template.name} · {template.model}</span>
+          <button type="button" disabled={pending} onClick={() => {
+            if (confirm('Revoke the ' + template.name + ' template?')) void update(async () => { await request(path + '/templates/' + template.id + '/revoke', {}) })
+          }}>Revoke template</button>
+        </div>)}
+        <form className="create-form" onSubmit={event => {
+          event.preventDefault()
+          const form = event.currentTarget
+          const data = new FormData(form)
+          void update(async () => {
+            await request(path + '/templates', { name: data.get('templateName'), agent: data.get('sourceAgent') })
+            form.reset()
+          })
+        }}>
+          <label>Template name<input name="templateName" maxLength={80} required /></label>
+          <label>Copy settings from<select name="sourceAgent" required>
+            <option value="">Choose agent</option>
+            {agents.map(agent => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
+          </select></label>
+          <div className="actions"><button disabled={pending}>Approve template</button></div>
+        </form>
+      </details>}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions"><button onClick={close}>Close</button></div>
     </div>

@@ -5,7 +5,7 @@ export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
 db.on('error', () => console.error('Database connection lost'))
 
 // Advance this version when the schema DDL changes.
-const schemaVersion = 12
+const schemaVersion = 13
 
 export async function migrate() {
   const client = await db.connect()
@@ -23,6 +23,7 @@ export async function migrate() {
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS provider text NOT NULL DEFAULT 'anthropic';
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS halt_state text NOT NULL DEFAULT 'enabled'
         CHECK (halt_state IN ('enabled','stopping','halted'));
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS work_paused boolean NOT NULL DEFAULT false;
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS browser_profile text NOT NULL DEFAULT 'default';
       CREATE TABLE IF NOT EXISTS browser_profiles (
         id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), name text NOT NULL,
@@ -41,6 +42,16 @@ export async function migrate() {
       CREATE TABLE IF NOT EXISTS mcp_access_keys (
         id uuid PRIMARY KEY, name text NOT NULL, digest text NOT NULL UNIQUE, agents uuid[],
         scopes text[] NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), revoked_at timestamptz
+      );
+      CREATE TABLE IF NOT EXISTS mcp_agent_templates (
+        id uuid PRIMARY KEY, name text NOT NULL, model text NOT NULL, provider text NOT NULL,
+        instructions text NOT NULL, resolution text NOT NULL, revoked_at timestamptz
+      );
+      ALTER TABLE mcp_access_keys ADD COLUMN IF NOT EXISTS templates uuid[] NOT NULL DEFAULT '{}';
+      CREATE TABLE IF NOT EXISTS mcp_agent_requests (
+        key_id uuid NOT NULL REFERENCES mcp_access_keys(id), request_id uuid NOT NULL,
+        template_id uuid NOT NULL REFERENCES mcp_agent_templates(id), agent_id uuid NOT NULL REFERENCES agents(id),
+        requested_name text NOT NULL, PRIMARY KEY (key_id,request_id)
       );
       CREATE TABLE IF NOT EXISTS runs (
         id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), prompt text NOT NULL,
