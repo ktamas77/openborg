@@ -100,6 +100,8 @@ Open **Automations**, choose an agent and browser profile, and enter a task. Use
 
 Add a **Slack bot** credential in Vault, allow automation notifications, and grant it to the agent. A configured automation can post run status to an allowed channel. The same credential supports reads of allowed channels when the bot has history access. Enable **Allow agent messages with approval** to review a draft and its destination in the conversation before sending. [Slack setup](docs/DEPLOYMENT.md#slack)
 
+A scheduled agent can read a granted Google Sheets range, propose an update, and send the result to a Slack channel. Review the exact sheet edit and message separately. The live release check verified the saved values, one Slack message, and one completed run. [Reproduce the live check](docs/DEPLOYMENT.md#live-release-checks)
+
 A webhook uses its own Bearer token and an `Idempotency-Key` for each delivery. A repeated key returns the original run. The configured task and profile stay the same across webhook deliveries.
 
 ## Talk to agents in Slack
@@ -126,7 +128,7 @@ OpenBorg currently targets a trusted, single owner. Linux deployments can cap ea
 
 **Today** — Persistent agent computers, browser and terminal access, live takeover, password and passkey sign-in, Claude, OpenAI, Grok, Gemini, and OpenRouter, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler and OpenBao references for supported connector credentials, and Slack status notifications.
 
-**Planned** — Broader connector operations and approvals, sandboxed stdio MCP, production-signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md)
+**Planned** — Broader connector operations and approvals, sandboxed stdio MCP, production-signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md) · [1.0 release checklist](docs/ROADMAP.md#remaining-for-10)
 
 ## Tests
 
