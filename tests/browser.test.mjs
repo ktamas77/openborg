@@ -89,6 +89,13 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByText('No model calls in this period.').waitFor()
   await page.getByRole('button', { name: 'Close', exact: true }).click()
 
+  await page.getByRole('button', { name: 'MCP keys', exact: true }).click()
+  const mcpSettings = page.getByRole('dialog', { name: 'MCP keys' })
+  await mcpSettings.getByLabel('Start and stop computers').waitFor()
+  await mcpSettings.getByLabel('Pause and resume work').waitFor()
+  await mcpSettings.getByLabel('Read routine history').waitFor()
+  await mcpSettings.getByRole('button', { name: 'Close', exact: true }).click()
+
   await page.getByRole('button', { name: 'Automations', exact: true }).click()
   await page.getByRole('dialog', { name: 'Automations', exact: true }).waitFor()
   await page.getByRole('button', { name: 'New automation' }).waitFor()
@@ -207,6 +214,13 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const first = 'Proposed Browser A ' + suffix
   const second = 'Browser check B ' + suffix
   await boot(originalFirst)
+  const desktopConversation = page.getByRole('region', { name: 'Conversation' })
+  await desktopConversation.getByRole('button', { name: 'Pause work', exact: true }).click()
+  await desktopConversation.getByRole('button', { name: 'Resume work', exact: true }).waitFor()
+  await page.getByLabel('Read-only Linux desktop').locator('canvas').waitFor()
+  await desktopConversation.getByRole('button', { name: 'Resume work', exact: true }).click()
+  await desktopConversation.getByRole('button', { name: 'Pause work', exact: true }).waitFor()
+
   const originalAgents = await (await page.request.get(origin + '/api/agents')).json()
   const originalId = originalAgents.find(agent => agent.name === originalFirst).id
   await page.getByRole('button', { name: 'Rename', exact: true }).click()
