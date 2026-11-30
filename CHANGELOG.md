@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Verified concurrent live Claude and OpenAI runs on separate Linux desktops with independent workspace files and recorded token usage.
 - Skip desktop installer builds when their inputs have not changed and cache Electron downloads for unsigned builds.
 - Add a standalone release check for configured Doppler and OpenBao credentials that runs without model access.
 - Close desktop and terminal connections that are still opening when the owner signs out.
