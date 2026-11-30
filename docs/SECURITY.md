@@ -25,6 +25,21 @@ Signing out closes that session’s open and connecting desktop and terminal str
 
 This slice gives the model broad desktop and per-agent shell capabilities. Use it with public data and accounts you can safely entrust to the agent. Slack messages and Google Sheets updates have owner approval gates. Broader action approvals and enforcement for privileged GUI and shell access remain release work. On a compatible Linux Docker host, XFS project quotas can cap both persistent volumes together. Enable a quota for each agent on production hosts. Docker, Chromium and the runtime manager still share the host's kernel.
 
+## Worker isolation choices
+
+OpenBorg uses Docker’s standard OCI runtime, `runc`, with one container per agent. Each container has a non-root desktop, its own network and persistent volumes, and a read-only root filesystem. Chromium retains its own process sandbox. The worker and host share a Linux kernel. [runc](https://github.com/opencontainers/runc)
+
+Docker is the default for the trusted single-owner release. The same Compose deployment works on local Docker, DigitalOcean, and EC2. The runtime can use Docker directly to manage desktops, browser profiles, terminals, and backup volumes. Each deployment needs a Linux Docker host and can use a standard cloud VM.
+
+| Model | Isolation boundary | Fit for OpenBorg |
+| --- | --- | --- |
+| Bubblewrap or NsJail | Sandboxes a Linux process with namespaces or syscall controls. The processes share the host kernel. | A candidate for limiting individual commands inside a worker that already has its own desktop. [Bubblewrap](https://github.com/containers/bubblewrap) · [NsJail](https://github.com/google/nsjail) |
+| gVisor | The Docker-compatible `runsc` runtime adds a userspace kernel to handle guest system calls. | The first candidate for stronger worker isolation because it can reuse OCI images. Verify Chromium sandboxing, desktop streaming and takeover, egress policy, volumes, restore, and resource overhead on supported hosts. [gVisor architecture](https://gvisor.dev/docs/) |
+| Kata Containers | Runs an OCI workload in a lightweight VM with a separate guest kernel. | A candidate for VM-backed workers on hosts with suitable virtualization. Verify mounts, networking, and recovery with the selected hypervisor. [Kata Containers requirements](https://katacontainers.io/software/) |
+| Firecracker | Runs a separate guest kernel in a microVM. The Linux KVM deployment needs host virtualization. | A candidate for a dedicated worker service that manages guest images, networking, persistent disks, and desktop transport. [Firecracker](https://github.com/firecracker-microvm/firecracker) |
+
+Before hosting hostile multi-tenant workloads, validate the selected runtime and conduct a separate security review of guest isolation, the privileged manager, network policy, and credential boundaries.
+
 ## Credential custody
 
 DigitalOcean, Cloudflare, and New Relic use fixed provider endpoints and read operations. Each request checks the agent grant and resource allowlist before obtaining the token. Only projected health or metadata fields are returned to the model.

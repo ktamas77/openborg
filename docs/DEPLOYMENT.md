@@ -165,7 +165,7 @@ For the single-host Docker Compose deployment, start with Ubuntu 24.04 amd64, **
 
 USD estimates checked November 30, 2026. DigitalOcean figures are monthly caps for the listed plans. AWS estimates use 730 hours of Linux instance time, one public IPv4 address, and baseline gp3 storage. Taxes, additional data transfer, snapshots, and model API charges are extra. EC2 burst credits can also incur charges in Unlimited mode. [DigitalOcean Droplet pricing](https://www.digitalocean.com/pricing/droplets) · [EC2 pricing](https://aws.amazon.com/ec2/pricing/on-demand/) · [EBS pricing](https://aws.amazon.com/ebs/pricing/) · [Public IPv4 pricing](https://aws.amazon.com/vpc/pricing/)
 
-The single-agent DigitalOcean pilot used the minimum Droplet above. Both minimum instance types are CLI defaults. Set `DO_SIZE=s-4vcpu-8gb` or `AWS_INSTANCE_TYPE=c7i.xlarge` for the larger examples. The EC2 CLI provisions a 50 GiB root volume. [Expand the EBS volume and filesystem](https://docs.aws.amazon.com/ebs/latest/userguide/recognize-expanded-volume-linux.html) to reach the recommended disk size.
+The single-agent DigitalOcean and EC2 pilots used the minimum instance types above. Both minimum instance types are CLI defaults. Set `DO_SIZE=s-4vcpu-8gb` or `AWS_INSTANCE_TYPE=c7i.xlarge` for the larger examples. The EC2 CLI provisions a 50 GiB root volume. [Expand the EBS volume and filesystem](https://docs.aws.amazon.com/ebs/latest/userguide/recognize-expanded-volume-linux.html) to reach the recommended disk size.
 
 ## Provision a VM
 

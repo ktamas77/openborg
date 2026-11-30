@@ -30,6 +30,8 @@ Browser -- HTTPS / WSS --> Caddy --> API + React web app
 
 Use `apps/web`, `apps/control`, `apps/runtime-manager`, and `infrastructure/agent-image` initially. Keep shared types and adapters with their callers until a second consumer makes extraction worthwhile.
 
+Docker with `runc` is the default for the current single-owner scope. The [worker isolation comparison](SECURITY.md#worker-isolation-choices) explains the host requirements and verification needed for alternative runtimes.
+
 ## Desktop and browser
 
 | Option | Fit for OpenBorg | Decision |
@@ -92,7 +94,7 @@ Emergency stop records the agent's halted state in PostgreSQL before contacting 
 | ECS Fargate | Possible control-plane host with remote VM workers, or a separate runtime adapter that creates one ECS task per agent. Validate task IAM, private ingress, Chromium sandboxing, EFS profile persistence, and single-writer access. Fargate restricts privileged containers and Docker-in-Docker, so the latter design needs ECS task lifecycle APIs. [Fargate restrictions](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-security-considerations.html) · [ECS EFS storage](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/efs-volumes.html) |
 | Cloudflare Containers | Pilot a Durable Object per agent computer with private authenticated desktop transport and a restore checkpoint for Chromium state. Verify sandboxed Chromium and storage recovery first. Snapshot restore produces a point-in-time copy, so test recovery of browser cookies and workspace files after both a planned stop and an unexpected replacement. [Container lifecycle](https://developers.cloudflare.com/containers/concepts/architecture/) |
 
-Phase 1 delivers Compose, a Caddy HTTPS overlay, and optional Cloudflare Tunnel and private Tailscale Serve ingress on a Docker host. A native Cloudflare deployment needs a separate runtime adapter using Containers or Sandboxes, plus durable profile and workspace storage and authenticated desktop transport. Cloudflare Containers use ephemeral local disks by default, so test restore and clean restart behavior before enabling that mode. [Cloudflare container lifecycle](https://developers.cloudflare.com/containers/concepts/architecture/) · [Cloudflare Sandboxes](https://developers.cloudflare.com/sandbox/) The Droplet and EC2 CLI paths wrap that Compose stack. Live provisioning is a release validation item. Reuse pinned release artifacts and explicitly document how to back up, restore, and upgrade database, workspaces, browser profiles, and the vault key.
+Phase 1 delivers Compose, a Caddy HTTPS overlay, and optional Cloudflare Tunnel and private Tailscale Serve ingress on a Docker host. A native Cloudflare deployment needs a separate runtime adapter using Containers or Sandboxes, plus durable profile and workspace storage and authenticated desktop transport. Cloudflare Containers use ephemeral local disks by default, so test restore and clean restart behavior before enabling that mode. [Cloudflare container lifecycle](https://developers.cloudflare.com/containers/concepts/architecture/) · [Cloudflare Sandboxes](https://developers.cloudflare.com/sandbox/) The Droplet and EC2 CLI paths wrap that Compose stack. The [release rehearsals](ROADMAP.md#10-sign-off) cover live provisioning on both providers. Reuse pinned release artifacts and explicitly document how to back up, restore, and upgrade database, workspaces, browser profiles, and the vault key.
 
 ## Desktop clients
 

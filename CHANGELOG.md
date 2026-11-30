@@ -33,7 +33,7 @@
 - Fixed repeat deployment to avoid duplicate Droplets during provisioning and start matching stopped Droplet and EC2 hosts.
 - Added a noindex header to the private workspace and its sign-in page.
 - Added a Windows installer check that installs the package and opens the workspace. The packaging rehearsal verifies Authenticode on a disposable build and checks that signature validation rejects modified bytes.
-- Added release checks for interrupted emergency stops and for desktop viewing, takeover, and terminal output through the HTTPS deployment proxy. Rehearsed public HTTPS, scheduled recovery, and backup restore on a fresh DigitalOcean Droplet.
+- Added release checks for interrupted emergency stops and for desktop viewing, takeover, and terminal output through the HTTPS deployment proxy. Rehearsed public HTTPS and scheduled recovery on fresh DigitalOcean and EC2 hosts. Verified same-host restore on the Droplet and restored an EC2 backup on a separate VM.
 - Added desktop passkey selection and a native sign-in regression test with a virtual authenticator.
 - Prevented iPhone Safari's automatic zoom when the owner focuses a form field.
 - Added a macOS-only signing rehearsal with Apple ID notarization support and staple verification for the DMG.

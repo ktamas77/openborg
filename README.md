@@ -110,7 +110,7 @@ Add Slack workspaces in global Settings, then connect each agent to one workspac
 
 Start with **2 vCPUs, 4 GiB RAM, and 50 GiB disk** for one active desktop. For two concurrent desktops, start with **4 vCPUs and 8 GiB RAM**. [DigitalOcean and AWS instance types and prices](docs/DEPLOYMENT.md#choose-a-vm-size)
 
-Provision a Droplet or EC2 VM with `bin/openborg deploy droplet agents.example.com` or `bin/openborg deploy ec2 agents.example.com`. The [deployment guide](docs/DEPLOYMENT.md) covers prerequisites, DNS, backups, and recovery. A fresh DigitalOcean Droplet passed the [public HTTPS, reboot, and restore rehearsal](docs/ROADMAP.md#10-sign-off).
+Provision a Droplet or EC2 VM with `bin/openborg deploy droplet agents.example.com` or `bin/openborg deploy ec2 agents.example.com`. The [deployment guide](docs/DEPLOYMENT.md) covers prerequisites, DNS, backups, and recovery. Fresh DigitalOcean and EC2 deployments passed the [public HTTPS, reboot, and restore rehearsals](docs/ROADMAP.md#10-sign-off).
 
 On an existing server, start with the same Compose stack. Set `OPENBORG_ORIGIN` to the HTTPS URL you’ll use to sign in, then choose an ingress option.
 
