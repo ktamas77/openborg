@@ -113,7 +113,7 @@ Use **Test connection** to verify that Slack accepts the token, including tokens
 
 1. Add the `app_mentions:read` and `chat:write` bot scopes to your Slack app, reinstall the app, and invite the bot to each channel you want to connect.
 2. Save the matching bot token in **Vault** with its allowed channel IDs. Open **Settings → Slack workspaces**, choose the credential, enter the Slack app signing secret, and add the workspace. Repeat for other Slack workspaces.
-3. Paste the workspace’s **Slack Events URL** into that app’s Slack Event Subscriptions and subscribe to the `app_mention` bot event. Slack must be able to reach the HTTPS endpoint. In Vault, grant the bot credential to the agent. In the agent’s workspace, open **Slack**, choose one workspace and channel, and add the member IDs allowed to talk to it.
+3. Paste the workspace’s **Slack Events URL** into that app’s Slack Event Subscriptions and subscribe to the `app_mention` bot event. Slack must be able to reach the HTTPS endpoint. In Vault, grant the bot credential to the agent. In the agent’s workspace, open **Agent settings → Slack**, choose one workspace and channel, and add the member IDs allowed to talk to it.
 4. Mention the bot with a task. Mention it again in the same thread to continue the conversation. Each channel routes to one agent. Check the OpenBorg conversation for task status and any separate tool approvals.
 
 To continue new conversations across clients, select **Share new conversations in this channel** in the agent’s Slack settings. Every channel member can read the shared user prompts and replies. The agent can use recent shared turns from web, desktop, MCP, and Slack on its current browser profile. Earlier private history, team activity, and routine turns stay outside this shared conversation. New web and MCP turns appear in the channel with their result. Mention the bot in any thread in that channel to continue. Clearing the option stops sharing future messages. Existing Slack copies remain in the channel.
@@ -243,7 +243,7 @@ node --env-file=.env tests/connected-release.mjs "$AUTOMATION_ID" \
 
 ## Back up and restore
 
-In the web workspace, stop an agent’s computer and choose **Export → Download .tar.gz**. This produces its settings, profiles, automation and run history in JSON, plus archives of its persistent home and workspace. An agent that has never started has no volume archives.
+In the web workspace, stop an agent’s computer and choose **Agent settings → Export → Download .tar.gz**. This produces its settings, profiles, automation and run history in JSON, plus archives of its persistent home and workspace. An agent that has never started has no volume archives.
 
 Choose **Settings → Export settings → Download .tar.gz** for the global PostgreSQL dump. It includes settings, account state, schedules, and encrypted vault records. It does not contain agent home or workspace volumes or the deployment’s `.env`. Extract the outer archive into a fresh directory and use the global dump with the restore command below. Use the full CLI backup to restore the database and all volumes together on a fresh host. Per-agent JSON and volume imports through the web UI remain planned.
 

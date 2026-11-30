@@ -382,6 +382,7 @@ function routineTimingText(schedule: RoutineTiming) {
 }
 
 function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
+  const agentSettings = useRef<HTMLDialogElement>(null)
   const [teamInbox, setTeamInbox] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [editingModel, setEditingModel] = useState(false)
@@ -537,25 +538,52 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const online = !halted && computer.status === 'running'
   return <div className="workspace">
     <header className="workspace-header">
-      <div><div className="breadcrumb">Agents / Workspace</div><h1>{agent.name}</h1><p>{agent.model}</p></div>
-      <div className="actions">
-        <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
-        <button onClick={() => setTeamInbox(true)}>Team inbox</button>
-        <button onClick={() => setRenaming(true)}>Rename</button>
-        <button onClick={() => setEditingModel(true)}>Model</button>
-        <button onClick={() => setExporting(true)}>Export</button>
-        <button onClick={() => setEditingSlack(true)}>Slack</button>
-        <span className={'status ' + computer.status} role="status"><i />
-          {computer.haltState === 'stopping' ? 'Stopping agent…' : halted ? 'Agent halted' : computer.status}
-        </span>
-        {computer.haltState === 'halted'
-          ? <button className="primary" disabled={!!pending || !!running} onClick={() => emergency('resume')}>Resume agent</button>
-          : computer.haltState === 'stopping'
-            ? <button disabled={!!pending} onClick={() => emergency('halt')}>Retry stop</button>
-            : computer.status === 'stopped' ? <button className="primary" disabled={!!pending} onClick={() => lifecycle('start')}>Start computer</button>
-          : <><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('restart')}>Restart</button><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('stop')}>Stop</button></>}
+      <div className="workspace-identity">
+        <div className="breadcrumb">Agents / Workspace</div>
+        <div className="agent-title">
+          <h1>{agent.name}</h1>
+          <button className="rename-agent" aria-label="Rename agent" aria-haspopup="dialog" title="Rename agent" onClick={() => setRenaming(true)}>
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M13.5 6.5l4 4M4 20l5-.9L20 8l-4-4L4.9 15z" />
+            </svg>
+          </button>
+        </div>
+        <button className="model-trigger" aria-haspopup="dialog" aria-label={`Change model (${agent.model})`} onClick={() => setEditingModel(true)}>
+          <span>{agent.model}</span> <span aria-hidden="true">⌄</span>
+        </button>
+      </div>
+      <div className="workspace-toolbar">
+        <div className="actions workspace-tools" role="group" aria-label="Agent tools">
+          <button disabled={!online} onClick={() => setFiles(true)}>Files</button>
+          <button onClick={() => setTeamInbox(true)}>Team inbox</button>
+          <button aria-haspopup="dialog" onClick={() => agentSettings.current?.showModal()}>Agent settings</button>
+        </div>
+        <div className="actions workspace-computer" role="group" aria-label="Computer controls">
+          {computer.haltState === 'halted'
+            ? <button className="primary" disabled={!!pending || !!running} onClick={() => emergency('resume')}>Resume agent</button>
+            : computer.haltState === 'stopping'
+              ? <button disabled={!!pending} onClick={() => emergency('halt')}>Retry stop</button>
+              : computer.status === 'stopped' ? <button className="primary" disabled={!!pending} onClick={() => lifecycle('start')}>Start computer</button>
+            : <><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('restart')}>Restart</button><button disabled={!!pending || !!running || computer.ownerControl} onClick={() => lifecycle('stop')}>Stop</button></>}
+          <span className={'status ' + computer.status} role="status"><i />
+            {computer.haltState === 'stopping' ? 'Stopping agent…' : halted ? 'Agent halted' : computer.status}
+          </span>
+        </div>
       </div>
     </header>
+    <dialog ref={agentSettings} aria-labelledby="agent-settings-title" className="workspace-settings">
+      <div className="key-row"><h2 id="agent-settings-title">Agent settings</h2>
+        <form method="dialog"><button>Close</button></form>
+      </div>
+      <section>
+        <button aria-labelledby="agent-slack" aria-describedby="agent-slack-help" onClick={() => { agentSettings.current?.close(); setEditingSlack(true) }}>
+          <strong id="agent-slack">Slack</strong><small id="agent-slack-help">Choose the channel this agent uses for conversations.</small>
+        </button>
+        <button aria-labelledby="agent-export" aria-describedby="agent-export-help" onClick={() => { agentSettings.current?.close(); setExporting(true) }}>
+          <strong id="agent-export">Export</strong><small id="agent-export-help">Download a copy of the agent’s workspace and state.</small>
+        </button>
+      </section>
+    </dialog>
     {teamInbox && <TeamInbox agent={agent.id} close={() => setTeamInbox(false)} request={api} />}
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}

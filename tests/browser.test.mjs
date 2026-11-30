@@ -38,6 +38,11 @@ async function openSetting(page, name) {
   await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name, exact: true }).click()
 }
 
+async function openAgentSetting(page, name) {
+  await page.getByRole('button', { name: 'Agent settings', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Agent settings', exact: true }).getByRole('button', { name, exact: true }).click()
+}
+
 test('the owner can use passkeys, isolated computers, and desktop takeover from a phone', { timeout: 180000 }, async t => {
   assert.ok(ownerPassword, 'Set OPENBORG_PASSWORD to run the browser test')
   const suffix = Date.now()
@@ -240,6 +245,11 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const first = 'Proposed Browser A ' + suffix
   const second = 'Browser check B ' + suffix
   await boot(originalFirst)
+  const controls = page.getByRole('group', { name: 'Computer controls' })
+  const status = await controls.getByRole('status').boundingBox()
+  const stop = await controls.getByRole('button', { name: 'Stop', exact: true }).boundingBox()
+  assert.ok(status.x > stop.x, 'Computer status should be the rightmost header control')
+  assert.equal(await page.getByRole('button', { name: 'Slack', exact: true }).isVisible(), false)
   const desktopConversation = page.getByRole('region', { name: 'Conversation' })
   await desktopConversation.getByRole('button', { name: 'Pause work', exact: true }).click()
   await desktopConversation.getByRole('button', { name: 'Resume work', exact: true }).waitFor()
@@ -249,7 +259,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
 
   const originalAgents = await (await page.request.get(origin + '/api/agents')).json()
   const originalId = originalAgents.find(agent => agent.name === originalFirst).id
-  await page.getByRole('button', { name: 'Rename', exact: true }).click()
+  await page.getByRole('button', { name: 'Rename agent', exact: true }).click()
   const rename = page.getByRole('dialog', { name: 'Rename agent' })
   await rename.getByLabel('Name', { exact: true }).fill(manualFirst)
   await rename.getByRole('button', { name: 'Save name' }).click()
@@ -296,7 +306,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const slackEventsUrl = await eventUrl.inputValue()
   assert.match(slackEventsUrl, /\/api\/slack\/events\/[0-9a-f-]{36}$/)
   await workspaceSettings.getByRole('button', { name: 'Close', exact: true }).click()
-  await page.getByRole('button', { name: 'Slack', exact: true }).click()
+  await openAgentSetting(page, 'Slack')
   const slackSettings = page.getByRole('dialog', { name: 'Slack channel' })
   await slackSettings.getByLabel('Slack workspace').selectOption(slack.id)
   await slackSettings.getByLabel('Slack channel ID').selectOption('C0123456789')
@@ -342,7 +352,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   assert.deepEqual(attempts[1], attempts[0])
   await share.getByRole('button', { name: 'Close', exact: true }).click()
   await page.unroute(sharePath)
-  await page.getByRole('button', { name: 'Slack', exact: true }).click()
+  await openAgentSetting(page, 'Slack')
   await slackSettings.getByRole('button', { name: 'Disconnect' }).click()
   await slackSettings.waitFor({ state: 'hidden' })
   const workspaceId = new URL(slackEventsUrl).pathname.split('/').at(-1)
@@ -405,7 +415,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
 
   await terminal('printf "this belongs to agent A\\n" > /workspace/isolation-check.txt && cat /workspace/isolation-check.txt', 'this belongs to agent A')
   await boot(second)
-  await page.getByRole('button', { name: 'Model', exact: true }).click()
+  await page.getByRole('button', { name: /^Change model / }).click()
   const model = page.getByRole('dialog', { name: 'Agent model' })
   await model.getByLabel('Provider', { exact: true }).selectOption('openai')
   const modelPicker = model.getByLabel('Model', { exact: true })
@@ -417,7 +427,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await modelPicker.selectOption('gpt-6.3-fixture')
   await model.getByRole('button', { name: 'Save model' }).click()
   await page.getByText('gpt-6.3-fixture', { exact: true }).waitFor()
-  await page.getByRole('button', { name: 'Model', exact: true }).click()
+  await page.getByRole('button', { name: /^Change model / }).click()
   await model.getByLabel('Provider', { exact: true }).selectOption('openrouter')
   const autoRouter = modelPicker.locator('option[value="openrouter/auto"]').filter({ hasText: /^OpenRouter Auto$/ })
   await autoRouter.waitFor({ state: 'attached' })
@@ -498,7 +508,7 @@ test('the owner can download agent state and global settings from the workspace'
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(agent.name) }).click()
-  await page.getByRole('button', { name: 'Export', exact: true }).click()
+  await openAgentSetting(page, 'Export')
   const agentDialog = page.getByRole('dialog', { name: 'Export agent' })
   const agentDownload = page.waitForEvent('download')
   await agentDialog.getByRole('button', { name: 'Download .tar.gz' }).click()
