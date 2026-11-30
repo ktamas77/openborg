@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Skip desktop installer builds when their inputs have not changed and cache Electron downloads for unsigned builds.
 - Add a standalone release check for configured Doppler and OpenBao credentials that runs without model access.
 - Close desktop and terminal connections that are still opening when the owner signs out.
 - Animate working agents’ avatars in the sidebar, with a static reduced-motion state.
