@@ -244,16 +244,22 @@ jobs:
           '@
           $setup | wsl --distribution Ubuntu-24.04 --user root -- bash -c 'tr -d "\r" | bash -se'
           if ($LASTEXITCODE -ne 0) { throw "Could not start OpenBorg in WSL" }
-          $password = (wsl --distribution Ubuntu-24.04 --user root -- sed -n 's/^OPENBORG_PASSWORD=//p' /opt/openborg-ci/.env).Trim()
-          if ($LASTEXITCODE -ne 0 -or $password -notmatch '^[a-f0-9]{36}$') { throw "Could not load the fixture password" }
-          Write-Output "::add-mask::$password"
-          $env:OPENBORG_PASSWORD = $password
-          $env:OPENBORG_TEST_DESKTOP_PATH = Join-Path $env:RUNNER_TEMP 'openborg-install/OpenBorg.exe'
-          node --test tests/desktop.test.mjs
-          if ($LASTEXITCODE -ne 0) {
-            wsl --distribution Ubuntu-24.04 --user root -- docker ps -a --filter label=org.openborg.agent --format '{{.Names}} {{.Status}}'
-            wsl --distribution Ubuntu-24.04 --user root -- bash -c 'docker events --since 3m --until "$(date -Iseconds)" --filter label=org.openborg.agent --format "{{.Type}} {{.Action}}"'
-            throw "Windows desktop integration test failed"
+          # Background services alone do not keep the WSL test distro alive.
+          $keepalive = Start-Process wsl.exe -ArgumentList @('--distribution', 'Ubuntu-24.04', '--user', 'root', '--', 'sleep', 'infinity') -NoNewWindow -PassThru
+          try {
+            $password = (wsl --distribution Ubuntu-24.04 --user root -- sed -n 's/^OPENBORG_PASSWORD=//p' /opt/openborg-ci/.env).Trim()
+            if ($LASTEXITCODE -ne 0 -or $password -notmatch '^[a-f0-9]{36}$') { throw "Could not load the fixture password" }
+            Write-Output "::add-mask::$password"
+            $env:OPENBORG_PASSWORD = $password
+            $env:OPENBORG_TEST_DESKTOP_PATH = Join-Path $env:RUNNER_TEMP 'openborg-install/OpenBorg.exe'
+            node --test tests/desktop.test.mjs
+            if ($LASTEXITCODE -ne 0) {
+              wsl --distribution Ubuntu-24.04 --user root -- docker ps -a --filter label=org.openborg.agent --format '{{.Names}} {{.Status}}'
+              wsl --distribution Ubuntu-24.04 --user root -- bash -c 'docker events --since 3m --until "$(date -Iseconds)" --filter label=org.openborg.agent --format "{{.Type}} {{.Action}}"'
+              throw "Windows desktop integration test failed"
+            }
+          } finally {
+            if (!$keepalive.HasExited) { $keepalive.Kill() }
           }
       - if: env.BUILD_DESKTOP == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
