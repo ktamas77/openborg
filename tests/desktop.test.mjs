@@ -96,7 +96,21 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   await page.keyboard.type('for n in {1..10}; do test -s /workspace/native-controls.txt && { cat /workspace/native-controls.txt; break; }; sleep 1; done')
   await page.keyboard.press('Enter')
   await terminal.getByText('desktop-keystrokes-confirmed', { exact: true }).waitFor()
+  const releasing = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/release'),
+  )
   await page.getByRole('button', { name: 'Release control', exact: true }).click()
+  assert.equal((await releasing).status(), 204, 'Release desktop control')
+  await page.getByText('Watch only', { exact: true }).waitFor()
+
+  const stopping = page.waitForResponse(response =>
+    response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/computer'),
+    { timeout: 40_000 },
+  )
   await page.getByRole('button', { name: 'Stop', exact: true }).click()
-  await page.getByRole('button', { name: 'Start computer' }).waitFor()
+  const stopped = await stopping
+  const result = await stopped.json()
+  assert.equal(stopped.status(), 200, result.error ?? 'Stop the Linux computer')
+  assert.equal(result.status, 'stopped')
+  await page.getByRole('button', { name: 'Start computer', exact: true }).waitFor()
 })
