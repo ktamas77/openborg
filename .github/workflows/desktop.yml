@@ -236,7 +236,11 @@ jobs:
           # Git preserves the Linux scripts' line endings from the committed tree.
           git -c safe.directory="$PWD" archive HEAD | tar -xf - -C /opt/openborg-ci
           cd /opt/openborg-ci
-          bin/openborg install
+          source infrastructure/deployment/local-env.sh
+          initialize_local_env
+          # Build the shared control image once to avoid duplicate Buildx exports.
+          docker compose build api agent-image
+          docker compose up -d --no-build --wait
           '@
           $setup | wsl --distribution Ubuntu-24.04 --user root -- bash -c 'tr -d "\r" | bash -se'
           if ($LASTEXITCODE -ne 0) { throw "Could not start OpenBorg in WSL" }
