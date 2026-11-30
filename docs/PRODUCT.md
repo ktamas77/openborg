@@ -16,7 +16,7 @@ Each desktop has a persistent Chromium profile, independent cookies and sessions
 
 Owners and authorized MCP clients can pause new tasks without powering off the Linux desktop. MCP keys can also be granted computer power, routine history, or permission to create agents from specific templates.
 
-The owner can download an agent’s stopped workspace, browser profiles, settings, and timeline as a tarball. A separate global settings download contains the installation database.
+The owner can download an agent’s stopped workspace, browser profiles, settings, and timeline as a tarball. A separate global settings download contains the installation database. The host CLI can store encrypted agent and installation snapshots off-site, restore an individual agent with work paused, and sync explicitly selected workspace files to a private GitHub or Gitea repository.
 
 Profile → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage, records reported xAI and OpenRouter request costs when available, and flags missing usage or pricing. The owner can set or disable daily, weekly, and monthly limits per agent and across the installation. Billing shows the remaining estimated budget and reset time.
 

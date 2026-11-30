@@ -94,7 +94,9 @@ jobs:
       - name: Back up and restore the disposable deployment
         env:
           OPENBORG_TEST_RUNNER: ${{ runner.environment }}
-        run: bash tests/backup.sh
+        run: |
+          sudo apt-get install -y --no-install-recommends restic
+          bash tests/backup.sh
       - name: Diagnose a failed run
         if: failure()
         run: |

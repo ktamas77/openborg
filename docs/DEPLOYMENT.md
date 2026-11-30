@@ -278,3 +278,26 @@ If you upgrade from a version without **Files**, restart each running agent to i
 For a backup-based rollback, stop the upgraded instance and keep its volumes intact. Restore the pre-upgrade backup and original vault key on a clean deployment of the recorded commit. For releases that predate the migration lock, run `docker compose up -d --build --wait api` before starting the dispatcher so the API finishes database startup first. Include the same deployment overlays in both commands. Verify owner sign-in, an existing browser session, an agent file, and a vault connection before switching traffic back. Changes made after the backup remain on the upgraded deployment until you recover them separately.
 
 The **Install, upgrade and rollback rehearsal** GitHub workflow seeds an agent on a pinned previous commit, verifies its workspace after migration, and repeats the check after restoring the pre-upgrade backup on the old commit.
+
+
+## Encrypted off-site backups
+
+Install restic on the Docker host. Set `RESTIC_REPOSITORY` or `RESTIC_REPOSITORY_FILE` for an owner-controlled S3-compatible bucket or SFTP repository, and set `RESTIC_PASSWORD_FILE` to a mode-600 file. Run `restic init` once. Keep the restic password and original OpenBorg `.env` in a separate recovery store. Leave staging space for a complete plaintext archive on a trusted disk, or set `TMPDIR` to an encrypted filesystem. [Restic repositories and backends](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html)
+
+- **One agent.** Stop its computer and finish or cancel its current run. With the API still running, execute `bin/openborg backup-offsite AGENT_UUID`. Find the snapshot ID with `restic snapshots --tag openborg-agent-AGENT_UUID`.
+- **Entire installation.** Stop all agent computers and run `docker compose stop api dispatcher runtime`, leaving the database running. Execute `bin/openborg backup-offsite`. Find the snapshot ID with `restic snapshots --tag openborg-installation`. Restart the Compose services afterward.
+- **Restore.** Start just the database on the recovery host and build the matching OpenBorg images. Use `bin/openborg restore-offsite SNAPSHOT_ID AGENT_UUID` to import one agent, or `bin/openborg restore-offsite SNAPSHOT_ID` for a fresh installation. The same agent ID and volumes must be unused. Whole-installation recovery needs a fresh database and the original deployment settings and vault key. Run `restic check --read-data` to verify repository integrity.
+- **After restoring one agent.** Its computer state, browser profiles, conversation runs, usage, budgets, and routine records are available. Reconnect credentials and integrations before resuming work or routines. Cross-agent relationships and installation credential records require an installation restore.
+
+Use host scheduling to invoke the same backup commands. Review snapshot retention with `restic forget --dry-run` before applying a retention policy. [Restic restore](https://restic.readthedocs.io/en/stable/050_restore.html) · [Restic retention](https://restic.readthedocs.io/en/stable/060_forget.html)
+
+## Sync selected files
+
+Create or select a private repository. Use a scoped GitHub credential with repository content access and authenticate with `gh`, or supply a scoped Gitea token through `GITEA_TOKEN_FILE` and set `GITEA_USERNAME`. Start the agent’s computer and run:
+
+```bash
+bin/openborg sync-files AGENT_UUID https://github.com/OWNER/PRIVATE_REPO report.txt "notes final.txt"
+bin/openborg sync-files --push AGENT_UUID https://github.com/OWNER/PRIVATE_REPO report.txt "notes final.txt"
+```
+
+The first command prints file checksums and the destination. The second copies the selected files to `openborg/AGENT_UUID` and rechecks privacy before pushing. Use your HTTPS Gitea URL for a Gitea repository. Each file must be a named top-level workspace file of up to 4 MiB. The branch retains previously synced files. Browser profiles, global credentials, and raw run history are handled by encrypted backups. [GitHub repository API](https://docs.github.com/en/rest/repos/repos#get-a-repository) · [Gitea API](https://docs.gitea.com/api/1.26/)

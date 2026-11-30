@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Added encrypted off-site agent and installation backups with restic, restore rehearsals, and selected-file sync to private GitHub and Gitea repositories.
 - Added optional daily, weekly, and monthly limits on estimated model spending, with independent agent and installation budgets, remaining amounts, and reset times.
 - Added independent MCP permissions for computer power, pausing work, and routine history. MCP can also create agents from owner-approved templates.
 - Added opt-in Slack conversation sharing with live task starts and threaded results from web and MCP. The connected clients can pick up context from the same chat.

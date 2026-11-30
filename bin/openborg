@@ -14,6 +14,9 @@ Usage
   bin/openborg deploy ec2 example.com [--dry-run]
   bin/openborg backup DIRECTORY
   bin/openborg restore DIRECTORY
+  bin/openborg backup-offsite [AGENT_ID]
+  bin/openborg restore-offsite SNAPSHOT_ID [AGENT_ID]
+  bin/openborg sync-files [--push] AGENT_ID HTTPS_REPOSITORY FILE [FILE ...]
   sudo bin/openborg set-quota AGENT_ID PROJECT_ID GIB
 TEXT
 }
@@ -236,6 +239,15 @@ case ${1:-} in
   deploy) shift; deploy "$@" ;;
   backup) shift; backup "$@" ;;
   restore) shift; restore "$@" ;;
+  backup-offsite|restore-offsite|sync-files)
+    # shellcheck source=infrastructure/deployment/offsite.sh
+    . "$repo/infrastructure/deployment/offsite.sh"
+    case $1 in
+      backup-offsite) shift; backup_offsite "$@" ;;
+      restore-offsite) shift; restore_offsite "$@" ;;
+      sync-files) shift; sync_files "$@" ;;
+    esac
+    ;;
   set-quota) shift; set_quota "$@" ;;
   -h|--help|help|'') usage ;;
   *) usage >&2; exit 1 ;;
