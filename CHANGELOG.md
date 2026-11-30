@@ -4,6 +4,7 @@
 
 ## 1.0.0
 
+- Use password sign-in in the desktop apps. Passkey sign-in remains available in supported web browsers.
 - Verified live desktop viewing, touch takeover, and remote keyboard input in Safari on a physical iPhone and Chrome on a physical Android phone. Verified passkey sign-in on the iPhone.
 - Verified per-agent XFS quotas and concurrent live desktop viewing and takeover on a fresh DigitalOcean Droplet.
 - Stable releases include an unsigned Windows installer alongside notarized macOS installers and a Linux package with a detached signature.

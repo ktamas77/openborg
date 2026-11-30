@@ -626,6 +626,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
 }
 
 function App() {
+  // Electron exposes WebAuthn even when the desktop authenticator is unavailable.
+  const passkeysAvailable = !navigator.userAgent.includes(' openborg-desktop/') && browserSupportsWebAuthn()
   const [agents, setAgents] = useState<Agent[]>()
   const [working, setWorking] = useState<Set<string>>(() => new Set())
   const hasAgents = Boolean(agents?.length)
@@ -703,7 +705,7 @@ function App() {
         <label>Owner password<input type="password" name="password" required autoComplete="current-password" /></label>
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={loading}>{loading ? 'Signing in…' : 'Sign in'}</button>
-        {browserSupportsWebAuthn() && <button type="button" disabled={loading} onClick={passkeyLogin}>Use a passkey</button>}
+        {passkeysAvailable && <button type="button" disabled={loading} onClick={passkeyLogin}>Use a passkey</button>}
       </form>
     </div>
   </main>
@@ -726,7 +728,7 @@ function App() {
       <button onClick={() => setSlackWorkspaces(true)}>Settings</button>
       <button onClick={() => setExportSettings(true)}>Export settings</button>
       <button onClick={() => setMcpKeys(true)}>MCP keys</button>
-      {browserSupportsWebAuthn() && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
+      {passkeysAvailable && <button onClick={() => setManageKeys(true)}>Passkeys</button>}
       <button onClick={() => setDownloads(true)}>Desktop app</button>
       <button className="signout" onClick={async () => {
         try { await api('/logout', {}); setAgents(undefined); setError('') }

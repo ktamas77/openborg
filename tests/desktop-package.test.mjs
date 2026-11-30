@@ -37,8 +37,10 @@ test('the installed desktop client opens the OpenBorg workspace', { timeout: 600
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
   const page = await opening
   await page.getByLabel('Owner password').fill(password)
+  assert.equal(await page.getByRole('button', { name: 'Use a passkey', exact: true }).count(), 0)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('heading', { name: 'Create your first agent' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Passkeys', exact: true }).count(), 0)
   assert.equal(await page.evaluate(() => typeof window.openborgLauncher), 'undefined')
   await page.close()
   await launcher.getByLabel('Server address').waitFor({ state: 'visible' })

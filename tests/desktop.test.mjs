@@ -36,32 +36,6 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   await page.getByLabel('Owner password').waitFor({ state: 'hidden' })
   assert.equal(await page.evaluate(() => typeof window.openborgLauncher), 'undefined')
 
-  const cdp = await page.context().newCDPSession(page)
-  await cdp.send('WebAuthn.enable')
-  await cdp.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true,
-      isUserVerified: true, automaticPresenceSimulation: true,
-    },
-  })
-  const passkeys = page.getByRole('button', { name: 'Passkeys', exact: true })
-  await passkeys.click()
-  const keyName = 'Desktop QA ' + Date.now()
-  await page.getByLabel('Passkey name').fill(keyName)
-  await page.getByRole('button', { name: 'Add passkey' }).click()
-  await page.getByText(keyName, { exact: true }).waitFor()
-  const close = page.getByRole('button', { name: 'Close', exact: true })
-  await close.click()
-  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
-  const verifyingPasskey = page.waitForResponse(response => new URL(response.url()).pathname === '/api/passkeys/auth/finish')
-  await page.getByRole('button', { name: 'Use a passkey', exact: true }).click()
-  assert.equal((await verifyingPasskey).status(), 200, 'Desktop passkey sign-in')
-  await passkeys.click()
-  page.once('dialog', dialog => dialog.accept())
-  await page.getByText(keyName, { exact: true }).locator('..').getByRole('button', { name: 'Remove' }).click()
-  await page.getByText(keyName, { exact: true }).waitFor({ state: 'hidden' })
-  await close.click()
-
   // Observe native sockets without proxying away the browser's session and Origin headers.
   await page.evaluate(() => {
     const BrowserSocket = window.WebSocket

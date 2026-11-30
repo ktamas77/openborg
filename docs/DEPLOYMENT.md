@@ -10,11 +10,11 @@ Run `bin/openborg install` from a checkout with Docker and Compose. It creates a
 
 In the web workspace, open **Desktop app** to find the latest published set of installers and its `SHA256SUMS`. Choose the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. Windows installers ship unsigned, including in stable releases. The macOS preview is ad-hoc signed. Your operating system may ask for approval to install these packages. [GitHub Releases](https://github.com/ktamas77/openborg/releases)
 
-Launch the app, enter your server's HTTPS address or the local Docker URL (`http://localhost:4080`), and sign in with your owner password. The desktop app supports passkey selection for compatible authenticators. Use a browser for platform passkeys while native keychain support is being verified, and for access gateways that redirect to another sign-in origin. Close the workspace window to return to the launcher and connect to another server.
+Launch the app, enter your server's HTTPS address or the local Docker URL (`http://localhost:4080`), and sign in with your owner password. Use a supported browser to sign in with a passkey or through an access gateway that redirects to another origin. Close the workspace window to return to the launcher and connect to another server.
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
-CI installs the Linux `.deb` and tests desktop viewing, takeover, reconnect, and sign-in with a virtual passkey authenticator against a Linux worker. On Apple Silicon and Intel, the package workflow copies the app from the generated DMG, confirms its architecture, and signs in to a local test workspace. The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
+CI installs the Linux `.deb` and tests password sign-in, desktop viewing, takeover, and reconnect against a Linux worker. On Apple Silicon and Intel, the package workflow copies the app from the generated DMG, confirms its architecture, and signs in to a local test workspace. The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
 
 ## Signed desktop releases
 

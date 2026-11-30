@@ -1,6 +1,6 @@
 # Product
 
-OpenBorg gives a self-hosting operator a team of AI agents with persistent computers. A user gives an agent a task in the web app, observes its actual desktop and tool activity, takes over for sensitive interactions, and can return later to review the outcome. The first release is for a trusted single owner on local Docker or a Linux server. Sign in to OpenBorg with the owner password or an enrolled passkey. Use human takeover to complete eligible website sign-in flows inside the agent browser.
+OpenBorg gives a self-hosting operator a team of AI agents with persistent computers. A user gives an agent a task in the web app, observes its actual desktop and tool activity, takes over for sensitive interactions, and can return later to review the outcome. The first release is for a trusted single owner on local Docker or a Linux server. Sign in to OpenBorg with the owner password. Supported web browsers also accept enrolled passkeys. Use human takeover to complete eligible website sign-in flows inside the agent browser.
 
 ## Operator experience
 
