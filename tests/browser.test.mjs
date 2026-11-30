@@ -83,6 +83,22 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('button', { name: 'Profile', exact: true }).click()
   await page.getByRole('heading', { name: 'Billing', exact: true }).waitFor()
   await page.getByText('Estimated cost', { exact: true }).first().waitFor()
+  const limits = page.getByRole('dialog', { name: 'Billing' })
+  await limits.getByText('Spending limits', { exact: true }).click()
+  const day = limits.getByLabel(/^Daily limit/)
+  await day.fill('25')
+  await limits.getByRole('button', { name: 'Save limits' }).click()
+  await waitFor(async () => {
+    const response = await page.request.get(origin + '/api/billing/limits')
+    return response.ok() && (await response.json()).limits[0].cap === 25_000_000
+  }, 'saved billing limit')
+  await day.fill('')
+  await limits.getByRole('button', { name: 'Save limits' }).click()
+  await waitFor(async () => {
+    const response = await page.request.get(origin + '/api/billing/limits')
+    return response.ok() && (await response.json()).limits[0].cap === null
+  }, 'disabled billing limit')
+
   const filters = page.getByRole('form', { name: 'Billing filters' })
   await filters.getByLabel('Model', { exact: true }).fill('no-such-model')
   await filters.getByRole('button', { name: 'Apply' }).click()
