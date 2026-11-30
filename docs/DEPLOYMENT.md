@@ -14,7 +14,7 @@ Launch the app, enter your server's HTTPS address or the local Docker URL (`http
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
-CI installs the Linux `.deb` and tests password sign-in, desktop viewing, takeover, and reconnect against a Linux worker. On Apple Silicon and Intel, the package workflow copies the app from the generated DMG, confirms its architecture, and signs in to a local test workspace. The Windows package workflow installs the generated executable on a Windows runner and checks that the installed app can sign in to a local test workspace.
+CI installs the Linux `.deb` and tests password sign-in, desktop viewing, takeover, and reconnect against a Linux worker. On Apple Silicon and Intel, the package workflow copies the app from the generated DMG, confirms its architecture, and signs in to a local test workspace. The Windows package workflow installs the generated executable, checks password sign-in, and tests desktop and terminal reconnect against a Linux worker running in WSL.
 
 ## Signed desktop releases
 

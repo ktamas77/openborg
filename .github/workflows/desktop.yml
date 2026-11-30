@@ -218,6 +218,33 @@ jobs:
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test tests/desktop-package.test.mjs
+      - name: Test Windows desktop reconnect against a Linux worker
+        if: env.BUILD_DESKTOP == 'true' && runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        working-directory: .
+        timeout-minutes: 10
+        run: |
+          wsl --install --distribution Ubuntu-24.04 --web-download --no-launch
+          if ($LASTEXITCODE -ne 0) { throw "Could not install the WSL test distribution" }
+          $setup = @'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq docker.io docker-compose-v2 openssl
+          service docker start
+          install -d /opt/openborg-ci
+          tar --exclude=.git --exclude=node_modules --exclude=dist -cf - . | tar -xf - -C /opt/openborg-ci
+          cd /opt/openborg-ci
+          bin/openborg install
+          '@
+          $setup | wsl --distribution Ubuntu-24.04 --user root -- bash -c 'tr -d "\r" | bash -se'
+          if ($LASTEXITCODE -ne 0) { throw "Could not start OpenBorg in WSL" }
+          $password = (wsl --distribution Ubuntu-24.04 --user root -- sed -n 's/^OPENBORG_PASSWORD=//p' /opt/openborg-ci/.env).Trim()
+          if ($LASTEXITCODE -ne 0 -or $password -notmatch '^[a-f0-9]{36}$') { throw "Could not load the fixture password" }
+          Write-Output "::add-mask::$password"
+          $env:OPENBORG_PASSWORD = $password
+          $env:OPENBORG_TEST_DESKTOP_PATH = Join-Path $env:RUNNER_TEMP 'openborg-install/OpenBorg.exe'
+          node --test tests/desktop.test.mjs
       - if: env.BUILD_DESKTOP == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
