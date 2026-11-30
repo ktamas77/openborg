@@ -8,7 +8,7 @@ Run `bin/openborg install` from a checkout with Docker and Compose. It creates a
 
 ## Desktop app
 
-In the web workspace, open **Desktop app** to find the latest published set of installers and its `SHA256SUMS`. Choose the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. OpenBorg 1.0.0 ships notarized Apple Silicon and Intel DMGs, a Linux package with a detached OpenPGP signature, and an unsigned Windows installer. Windows may prompt for approval at installation. [GitHub Releases](https://github.com/ktamas77/openborg/releases)
+In the web workspace, open **Settings → Desktop app** to find the latest published set of installers and its `SHA256SUMS`. Choose the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. OpenBorg 1.0.0 ships notarized Apple Silicon and Intel DMGs, a Linux package with a detached OpenPGP signature, and an unsigned Windows installer. Windows may prompt for approval at installation. [GitHub Releases](https://github.com/ktamas77/openborg/releases)
 
 Launch the app, enter your server's HTTPS address or the local Docker URL (`http://localhost:4080`), and sign in with your owner password. Use a supported browser to sign in with a passkey or through an access gateway that redirects to another origin. Close the workspace window to return to the launcher and connect to another server.
 
@@ -18,7 +18,7 @@ CI installs the Linux `.deb` and tests password sign-in, desktop viewing, takeov
 
 ## Agent teamwork
 
-Open **Teamwork** in the sidebar. Add sections, move them into order, assign agents, and optionally select a coordinator. Under **Agent permissions**, choose a sender and recipient, then enable **Send messages** or **Delegate tasks**. The reverse direction requires a separate grant.
+Open **Settings → Teamwork** in the sidebar. Add sections, move them into order, assign agents, and optionally select a coordinator. Under **Agent permissions**, choose a sender and recipient, then enable **Send messages** or **Delegate tasks**. The reverse direction requires a separate grant.
 
 Ask an agent from its web or desktop workspace to message a teammate or delegate a task. A message appears in both agents' **Team inbox**. Delegation queues work for an available recipient and prepares its selected browser profile if necessary. Check the inbox for task status and output. Replies to a message can be sent in a later owner task. A halted or busy recipient cannot accept a delegated task.
 
@@ -99,7 +99,7 @@ After a dispatcher crash, OpenBorg stops computers for orphaned runs, keeps thei
 
 ## Set spending limits
 
-In **Profile → Billing → Spending limits**, choose the entire installation or one agent. Enter a USD limit for any period and leave a field blank to disable that limit. Enter 0 to block model calls in that period. Installation and agent limits both apply. Daily limits reset at UTC midnight, weekly limits at Monday UTC midnight, and monthly limits at UTC midnight on the first of the month. The app displays reset times in your local time zone.
+In **Account → Billing → Spending limits**, choose the entire installation or one agent. Enter a USD limit for any period and leave a field blank to disable that limit. Enter 0 to block model calls in that period. Installation and agent limits both apply. Daily limits reset at UTC midnight, weekly limits at Monday UTC midnight, and monthly limits at UTC midnight on the first of the month. The app displays reset times in your local time zone.
 
 OpenBorg reserves an estimated cost for each model call before sending it. The estimate uses the model's standard rate, the request size, and the maximum output length. An interrupted or unpriced response keeps its reservation for the rest of the window. An estimate may need more room than a provider eventually charges. Models without a rate estimate and windows with unpriced historical calls can block capped work. The provider invoice is authoritative for actual charges.
 
@@ -156,15 +156,15 @@ The use of information received from Google Workspace scopes will adhere to the 
 
 ## Connect an MCP client to OpenBorg
 
-In the web workspace, open **MCP keys**. Name the key and choose one agent, selected agents, or all agents. All-agent access also covers future agents. Select **Send messages**, **Rename agents**, or **Cancel runs** if the client needs those actions. All keys can read the conversation of agents they cover.
+In the web workspace, open **Settings → MCP keys**. Name the key and choose one agent, selected agents, or all agents. All-agent access also covers future agents. Select **Send messages**, **Rename agents**, or **Cancel runs** if the client needs those actions. All keys can read the conversation of agents they cover.
 
-Copy the key when issued. Configure your MCP client for Streamable HTTP with the displayed endpoint and an `Authorization: Bearer <key>` header. Use HTTPS or the local development URL. To revoke access, return to **MCP keys** and choose **Revoke**.
+Copy the key when issued. Configure your MCP client for Streamable HTTP with the displayed endpoint and an `Authorization: Bearer <key>` header. Use HTTPS or the local development URL. To revoke access, return to **Settings → MCP keys** and choose **Revoke**.
 
 A client can call `list_agents`, `read_conversation`, and the operations granted to its key. Use `read_conversation` to read the latest 20 conversation runs or look up a specific run by ID. Scheduled executions stay in the automation history. Use the same `request_id` when retrying an identical `send_message` call. The task keeps running when the client disconnects. [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 MCP chat history accepts a `before` run ID for older pages. Look up a single `run_id` to read a long response in full. A key with **Read routine history** can also browse routine executions through `read_history`. **Start and stop computers** controls the Linux worker. **Pause and resume work** holds new tasks while an active run finishes and the desktop stays available.
 
-To create agents through MCP, open **MCP keys → Manage agent templates** and approve a snapshot of an existing agent’s model, instructions, and resolution. Attach the selected templates when creating an all-agent key. New agents start with fresh storage. Revoking a template prevents further creations using it.
+To create agents through MCP, open **Settings → MCP keys → Manage agent templates** and approve a snapshot of an existing agent’s model, instructions, and resolution. Attach the selected templates when creating an all-agent key. New agents start with fresh storage. Revoking a template prevents further creations using it.
 
 ## Custom MCP
 
@@ -245,7 +245,7 @@ node --env-file=.env tests/connected-release.mjs "$AUTOMATION_ID" \
 
 In the web workspace, stop an agent’s computer and choose **Export → Download .tar.gz**. This produces its settings, profiles, automation and run history in JSON, plus archives of its persistent home and workspace. An agent that has never started has no volume archives.
 
-Choose **Export settings → Download .tar.gz** for the global PostgreSQL dump. It includes settings, account state, schedules, and encrypted vault records. It does not contain agent home or workspace volumes or the deployment’s `.env`. Extract the outer archive into a fresh directory and use the global dump with the restore command below. Use the full CLI backup to restore the database and all volumes together on a fresh host. Per-agent JSON and volume imports through the web UI remain planned.
+Choose **Settings → Export settings → Download .tar.gz** for the global PostgreSQL dump. It includes settings, account state, schedules, and encrypted vault records. It does not contain agent home or workspace volumes or the deployment’s `.env`. Extract the outer archive into a fresh directory and use the global dump with the restore command below. Use the full CLI backup to restore the database and all volumes together on a fresh host. Per-agent JSON and volume imports through the web UI remain planned.
 
 Stop agent computers in the app and stop the API, dispatcher, and runtime services. Keep the database up.
 

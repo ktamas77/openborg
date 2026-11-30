@@ -1,5 +1,7 @@
 # Product
 
+The sidebar puts Agents, Automations, and Vault above collapsible agent groups. Settings groups workspace controls, connections, security and data, and desktop downloads. Account holds Billing and Sign out. On phones, Menu opens the sidebar and selecting an agent returns to the workspace.
+
 OpenBorg gives a self-hosting operator a team of AI agents with persistent computers. A user gives an agent a task in the web app, observes its actual desktop and tool activity, takes over for sensitive interactions, and can return later to review the outcome. The first release is for a trusted single owner on local Docker or a Linux server. Sign in to OpenBorg with the owner password. Supported web browsers also accept enrolled passkeys. Use human takeover to complete eligible website sign-in flows inside the agent browser.
 
 ## Operator experience
@@ -18,7 +20,7 @@ Owners and authorized MCP clients can pause new tasks without powering off the L
 
 The owner can download an agent’s stopped workspace, browser profiles, settings, and timeline as a tarball. A separate global settings download contains the installation database. The host CLI can store encrypted agent and installation snapshots off-site, restore an individual agent with work paused, and sync explicitly selected workspace files to a private GitHub or Gitea repository.
 
-Profile → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage, records reported xAI and OpenRouter request costs when available, and flags missing usage or pricing. The owner can set or disable daily, weekly, and monthly limits per agent and across the installation. Billing shows the remaining estimated budget and reset time.
+Account → Billing shows token usage and estimated model cost per agent and across the installation. The owner can filter by date, provider, and model and inspect individual runs. The meter uses provider-reported usage, records reported xAI and OpenRouter request costs when available, and flags missing usage or pricing. The owner can set or disable daily, weekly, and monthly limits per agent and across the installation. Billing shows the remaining estimated budget and reset time.
 
 Agent creation and the model settings dialog use a provider-backed model dropdown. The owner can refresh the dropdown from the same dialog.
 

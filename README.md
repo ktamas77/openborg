@@ -39,7 +39,7 @@ Ask your agent to research a site and save a report. Follow along in the live de
 
 ## Desktop app
 
-Use OpenBorg in your browser or install the desktop app for macOS, Linux, or Windows. In the web workspace, choose **Desktop app** for the latest published installers and checksums. Enter your server’s HTTPS address, or `http://localhost:4080` for local Docker. Both clients open the same workspace with full Linux desktop viewing, keyboard and mouse takeover, and the terminal. The macOS installers are notarized, the Linux package includes an OpenPGP signature, and the Windows installer is unsigned. [OpenBorg 1.0.0](https://github.com/ktamas77/openborg/releases/tag/v1.0.0) · [Setup and platform notes](docs/DEPLOYMENT.md#desktop-app)
+Use OpenBorg in your browser or install the desktop app for macOS, Linux, or Windows. In the web workspace, choose **Settings → Desktop app** for the latest published installers and checksums. Enter your server’s HTTPS address, or `http://localhost:4080` for local Docker. Both clients open the same workspace with full Linux desktop viewing, keyboard and mouse takeover, and the terminal. The macOS installers are notarized, the Linux package includes an OpenPGP signature, and the Windows installer is unsigned. [OpenBorg 1.0.0](https://github.com/ktamas77/openborg/releases/tag/v1.0.0) · [Setup and platform notes](docs/DEPLOYMENT.md#desktop-app)
 
 ## Quick start
 
@@ -52,12 +52,12 @@ cd openborg
 bin/openborg install
 ```
 
-1. Open **http://localhost:4080** and sign in with `OPENBORG_PASSWORD` from `.env`. Use **Passkeys** after signing in to enroll passwordless access on localhost or HTTPS.
+1. Open **http://localhost:4080** and sign in with `OPENBORG_PASSWORD` from `.env`. Use **Settings → Passkeys** after signing in to enroll passwordless access on localhost or HTTPS.
 2. Create an agent and select **Start computer**. Try **Take over** or **Terminal**. Both work before you set up a model.
 3. Set your provider’s API key in `.env` using `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY` and run `docker compose up -d dispatcher`. Choose a provider and a model from its catalog when creating an agent, or click **Model** to change an existing agent. Use **↻** beside the dropdown to refresh it on demand.
 4. Give the agent a task like *Open example.com, tell me the page title, and save it to /workspace/report.txt.*
 
-Open **Profile** to see **Billing**. It shows recorded tokens and USD costs per agent and across the installation, using standard-rate estimates for Anthropic, OpenAI, and supported Gemini models and reported request costs for xAI and OpenRouter where available. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. In **Spending limits**, set optional daily, weekly, or monthly USD limits per agent and for the installation. See how much remains and when each limit resets. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [xAI usage costs](https://docs.x.ai/developers/cost-tracking) · [Gemini pricing](https://aistudio.google.com/docs/pricing) · [OpenRouter request usage](https://openrouter.ai/docs/api/api-reference/responses/create-a-response)
+Open **Account → Billing**. It shows recorded tokens and USD costs per agent and across the installation, using standard-rate estimates for Anthropic, OpenAI, and supported Gemini models and reported request costs for xAI and OpenRouter where available. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. In **Spending limits**, set optional daily, weekly, or monthly USD limits per agent and for the installation. See how much remains and when each limit resets. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [xAI usage costs](https://docs.x.ai/developers/cost-tracking) · [Gemini pricing](https://aistudio.google.com/docs/pricing) · [OpenRouter request usage](https://openrouter.ai/docs/api/api-reference/responses/create-a-response)
 
 To connect an OpenAI-compatible Responses endpoint, set `OPENBORG_COMPATIBLE_BASE_URL` and select **OpenAI-compatible** with a model from the endpoint’s catalog. For private local inference, see the [endpoint setup guide](docs/DEPLOYMENT.md#openai-compatible-endpoints).
 

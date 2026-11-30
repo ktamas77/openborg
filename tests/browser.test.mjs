@@ -33,6 +33,11 @@ async function drivePhone(phone, computer) {
   await phone.getByText('Computer is offline').waitFor()
 }
 
+async function openSetting(page, name) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name, exact: true }).click()
+}
+
 test('the owner can use passkeys, isolated computers, and desktop takeover from a phone', { timeout: 180000 }, async t => {
   assert.ok(ownerPassword, 'Set OPENBORG_PASSWORD to run the browser test')
   const suffix = Date.now()
@@ -58,29 +63,32 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   })
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  await page.getByRole('button', { name: 'Passkeys', exact: true }).click()
+  await openSetting(page, 'Passkeys')
   const keyLabel = 'CI passkey ' + Date.now()
   await page.getByLabel('Passkey name').fill(keyLabel)
   await page.getByRole('button', { name: 'Add passkey' }).click()
   await page.getByText(keyLabel, { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Close', exact: true }).click()
-  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.locator('.sidebar-account summary').click()
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click()
 
   const credentialRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/passkeys/auth/finish')
   await page.getByRole('button', { name: 'Use a passkey' }).click()
-  await page.getByRole('button', { name: 'Sign out', exact: true }).waitFor()
+  await page.locator('.sidebar-account summary').waitFor()
   const replay = await page.request.post(origin + '/api/passkeys/auth/finish', {
     headers: { origin },
     data: (await credentialRequest).postDataJSON(),
   })
   assert.equal(replay.status(), 401, 'Passkey challenges must be single-use')
 
-  await page.getByRole('button', { name: 'Passkeys', exact: true }).click()
+  await openSetting(page, 'Passkeys')
   page.once('dialog', dialog => dialog.accept())
   await page.getByText(keyLabel, { exact: true }).locator('..').getByRole('button', { name: 'Remove' }).click()
   await page.getByText(keyLabel, { exact: true }).waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: 'Close', exact: true }).click()
-  await page.getByRole('button', { name: 'Profile', exact: true }).click()
+  assert.equal(await page.getByRole('button', { name: 'Sign out', exact: true }).isVisible(), false)
+  await page.locator('.sidebar-account summary').click()
+  await page.getByRole('button', { name: 'Billing', exact: true }).click()
   await page.getByRole('heading', { name: 'Billing', exact: true }).waitFor()
   await page.getByText('Estimated cost', { exact: true }).first().waitFor()
   const limits = page.getByRole('dialog', { name: 'Billing' })
@@ -107,7 +115,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByText('No model calls in this period.').waitFor()
   await page.getByRole('button', { name: 'Close', exact: true }).click()
 
-  await page.getByRole('button', { name: 'MCP keys', exact: true }).click()
+  await openSetting(page, 'MCP keys')
   const mcpSettings = page.getByRole('dialog', { name: 'MCP keys' })
   await mcpSettings.getByLabel('Start and stop computers').waitFor()
   await mcpSettings.getByLabel('Pause and resume work').waitFor()
@@ -119,7 +127,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('button', { name: 'New automation' }).waitFor()
   await page.getByRole('button', { name: 'Close', exact: true }).click()
 
-  await page.getByRole('button', { name: 'Desktop app', exact: true }).click()
+  await openSetting(page, 'Desktop app')
   const downloads = page.getByRole('dialog', { name: 'Desktop app', exact: true })
   for (const [label, suffix] of [
     ['macOS · Apple Silicon', 'mac-arm64.dmg'], ['macOS · Intel', 'mac-x64.dmg'],
@@ -275,7 +283,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await vault.getByText(slackCredential + ' authenticated.', { exact: true }).waitFor()
   await vault.getByRole('button', { name: 'Close', exact: true }).click()
   assert.equal((await ownerPost('/api/vault/' + slack.id + '/grants', { agent: firstId, allow: true })).status(), 200)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await openSetting(page, 'Slack workspaces')
   const workspaceSettings = page.getByRole('dialog', { name: 'Slack workspaces' })
   const workspaceName = 'QA Slack workspace ' + suffix
   const workspaceSecret = 'openborg-browser-workspace-signing-key'
@@ -433,7 +441,11 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   })
   const phone = await mobile.newPage()
   await phone.goto(origin)
-  await phone.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(first) }).tap()
+  const menu = phone.getByRole('button', { name: 'Menu', exact: true })
+  assert.equal(await phone.getByRole('navigation', { name: 'Agents', exact: true }).isVisible(), false)
+  await menu.tap()
+  await phone.getByRole('navigation', { name: 'Agents', exact: true }).getByRole('button', { name: new RegExp(first) }).tap()
+  await menu.waitFor()
   const computer = phone.getByRole('region', { name: 'Agent computer' })
   const conversation = phone.getByRole('region', { name: 'Conversation' })
   await conversation.getByText('Google Sheets confirmed the update.', { exact: true }).waitFor()
@@ -463,7 +475,11 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
     'Safari should leave the page scale unchanged when the password field receives focus')
   await password.fill(ownerPassword)
   await phone.getByRole('button', { name: 'Sign in', exact: true }).tap()
-  await phone.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(name) }).tap()
+  const menu = phone.getByRole('button', { name: 'Menu', exact: true })
+  assert.equal(await phone.getByRole('navigation', { name: 'Agents', exact: true }).isVisible(), false)
+  await menu.tap()
+  await phone.getByRole('navigation', { name: 'Agents', exact: true }).getByRole('button', { name: new RegExp(name) }).tap()
+  await menu.waitFor()
   const computer = phone.getByRole('region', { name: 'Agent computer' })
   await computer.getByRole('button', { name: 'Activity', exact: true }).tap()
   await computer.getByRole('region', { name: 'Agent activity' }).getByText('No routines for this agent.').waitFor()
@@ -491,7 +507,7 @@ test('the owner can download agent state and global settings from the workspace'
   assert.equal(await archive.failure(), null)
   await agentDialog.getByRole('button', { name: 'Close' }).click()
 
-  await page.getByRole('button', { name: 'Export settings', exact: true }).click()
+  await openSetting(page, 'Export settings')
   const settings = page.getByRole('dialog', { name: 'Export settings' })
   const settingsDownload = page.waitForEvent('download')
   await settings.getByRole('button', { name: 'Download .tar.gz' }).click()
