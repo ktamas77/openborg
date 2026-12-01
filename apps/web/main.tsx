@@ -394,7 +394,9 @@ function routineTimingText(schedule: RoutineTiming) {
   return 'Recurring · ' + schedule.cron + ' · ' + schedule.timezone
 }
 
-function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent) => void }) {
+function Workspace({ agent, onUpdate, linkedRun, onLinkedRun }: {
+  agent: Agent; onUpdate: (agent: Agent) => void; linkedRun?: string; onLinkedRun: () => void
+}) {
   const agentSettings = useRef<HTMLDialogElement>(null)
   const [teamInbox, setTeamInbox] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -491,6 +493,35 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     if (pane && anchor) pane.scrollTop = anchor.top + pane.scrollHeight - anchor.height
     olderAnchor.current = undefined
   }, [olderRuns])
+
+  // A link to one turn pages back until that turn is loaded, then shows it. Links reach the latest 1,000 turns.
+  const [shownRun, setShownRun] = useState<string>()
+  const seekingRun = useRef(false)
+  const loaded = runs.length > 0
+  useEffect(() => {
+    if (!linkedRun || !loaded || seekingRun.current) return
+    seekingRun.current = true
+    void (async () => {
+      let page = runs
+      const older: Run[] = []
+      for (let pages = 0; !page.some(run => run.id === linkedRun) && page.length === 40 && pages < 24; pages++) {
+        page = await api<Run[]>(base + '/runs?before=' + page[0].id)
+        older.unshift(...page)
+      }
+      if (older.length) {
+        setOlderAvailable(page.length === 40)
+        setOlderRuns(older)
+      }
+      if (page.some(run => run.id === linkedRun)) setShownRun(linkedRun)
+    })().catch(() => {}).finally(onLinkedRun)
+  }, [linkedRun, loaded])
+  useLayoutEffect(() => {
+    const turn = shownRun && document.getElementById('run-' + shownRun)
+    if (!turn) return
+    historyScroll.current.follow = false
+    historyScroll.current.scrollingDown = false
+    turn.scrollIntoView({ block: 'start' })
+  }, [shownRun])
 
   async function loadOlder() {
     const pane = historyPane.current
@@ -652,7 +683,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {olderAvailable && runs.length === 40 && <button className="load-history" disabled={pending === 'older'}
             onClick={() => void action('older', loadOlder)}>Load earlier messages</button>}
-          {[...olderRuns.filter(run => !runs.some(current => current.id === run.id)), ...runs].map(run => <article className="run" key={run.id}>
+          {[...olderRuns.filter(run => !runs.some(current => current.id === run.id)), ...runs].map(run => <article
+            className={run.id === shownRun ? 'run linked' : 'run'} id={'run-' + run.id} aria-current={run.id === shownRun ? 'location' : undefined} key={run.id}>
             <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
@@ -810,7 +842,15 @@ function App() {
   }, [googleResult])
   const [automations, setAutomations] = useState(false)
   const [downloads, setDownloads] = useState(false)
-  const [current, setCurrent] = useState('')
+  // A workspace link names an agent and, optionally, one turn of its conversation.
+  const [link, setLink] = useState(() => {
+    const query = new URLSearchParams(location.search)
+    return { agent: query.get('agent') ?? '', run: query.get('run') ?? undefined }
+  })
+  const [current, setCurrent] = useState(link.agent)
+  useEffect(() => {
+    if (agents && link.agent) history.replaceState(null, '', location.pathname)
+  }, [agents, link.agent])
   const [create, setCreate] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -934,7 +974,8 @@ function App() {
       </section>
     </dialog>
     {error && <p className="error" role="alert">{error}</p>}
-    {agent ? <Workspace key={agent.id} agent={agent} onUpdate={updated => setAgents(items => items?.map(item => item.id === updated.id ? updated : item))} /> : <div className="welcome">
+    {agent ? <Workspace key={agent.id} agent={agent} onUpdate={updated => setAgents(items => items?.map(item => item.id === updated.id ? updated : item))}
+      linkedRun={agent.id === link.agent ? link.run : undefined} onLinkedRun={() => setLink({ agent: '', run: undefined })} /> : <div className="welcome">
       <img src="/brand/port-mascot.png" alt="" /><h1>Create your first agent</h1>
       <p>Give an agent its own Linux desktop, a browser, and a workspace.</p>
       <button className="primary" onClick={() => setCreate(true)}>Create agent</button>

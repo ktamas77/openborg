@@ -15,7 +15,7 @@ Full GUI input and arbitrary shell are broad authority. A graphical terminal can
 
 ## First-slice limits
 
-Inbound MCP keys are shown once, stored as digests, and scoped to explicit agent IDs or a separate all-agent grant. Write scopes are independent. The endpoint validates the bearer key and request origin, and each tool rechecks revocation and the agent grant.
+Inbound MCP keys are shown once, stored as digests, and scoped to explicit agent IDs or a separate all-agent grant. Write scopes are independent. The endpoint validates the bearer key and request origin, and each tool rechecks revocation and the agent grant. Results carry workspace links that hold only an agent ID and a run ID. A link grants nothing, and the workspace applies it after owner sign-in.
 
 A requested self-rename is a proposal. Only an authenticated owner can apply the exact name to that agent. An interactive run can propose one routine for its agent and browser profile. Only the owner can approve it, and the approval and schedule creation commit together. Scheduled runs cannot propose more routines. An edit is bound to the selected agent and the routine revision. If the routine changes before approval, the owner can deny the old proposal and review a fresh one. Activity links a pull request only after the GitHub broker verifies that exact repository and number. Refresh checks the current grant again. OpenBorg retains the last verified status as run history.
 

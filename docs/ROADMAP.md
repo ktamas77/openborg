@@ -84,14 +84,12 @@ The first release targets the local Docker and single-host VPS paths. Managed co
 
 ## Optional MCP access for OpenBorg agents
 
-Owners can issue a revocable Streamable HTTP key for one agent, selected agents, or all agents, including future agents. Every key can list its agents and read their conversations, with paging through saved chat. Optional permissions cover sending messages, renaming agents, cancelling runs, starting and stopping computers, pausing and resuming an agent’s work, and reading routine history. Pausing work holds the agent’s queued runs and schedules. An all-agents key can also create stopped agents from owner-approved templates. Tasks continue after disconnect, and retried submissions reuse the original run. The web workspace remains the place for manual takeover and credential management. [MCP setup](DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
+Owners can issue a revocable Streamable HTTP key for one agent, selected agents, or all agents, including future agents. Every key can list its agents and read their conversations, with paging through saved chat. Optional permissions cover sending messages, renaming agents, cancelling runs, starting, stopping, and restarting computers, pausing and resuming an agent’s work, and reading routine history. Agents, conversation turns, and sent messages link to the web workspace. Pausing work holds the agent’s queued runs and schedules. An all-agents key can also create stopped agents from owner-approved templates. Tasks continue after disconnect, and retried submissions reuse the original run. The web workspace remains the place for manual takeover and credential management. [MCP setup](DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
 
-- Add links from conversation and run history to the corresponding web workspace.
-- Add computer restart alongside start and stop.
 - Add resource limits for agents created from templates.
 - Add OAuth for clients that need browser-based authorization. Keep bearer keys usable over a private Tailscale route.
 
-**Acceptance:** Compose CI creates an agent from a granted template, exercises pause and resume, and verifies that retries create one run, cross-agent access is denied, and revoking a key blocks its next call. Still to exercise: delegate a task to the template-created agent, disconnect and read the result on reconnect, and cancel a run through MCP.
+**Acceptance:** Compose CI creates an agent from a granted template, exercises pause, resume, and restart, checks the links MCP returns, and verifies that retries create one run, cross-agent access is denied, and revoking a key blocks its next call. The browser test opens a link of that form while signed out and reaches the linked turn after sign-in. Still to exercise: delegate a task to the template-created agent, disconnect and read the result on reconnect, and cancel a run through MCP.
 
 ## Slack workspace administration
 

@@ -93,7 +93,7 @@ Download a stopped agent’s persistent state from **Agent settings → Export**
 
 ## Connect a local assistant to OpenBorg
 
-Open **Settings → MCP keys** to create a key for one agent, a selection, or all agents. Every key can read conversations and browse earlier messages. Give it only the other permissions the client needs: **Send messages**, **Rename agents**, **Cancel runs**, **Start and stop computers**, **Pause and resume work**, and **Read routine history**. A key for all agents can also create agents from templates you select. Resume any conversation from the web workspace, and revoke a key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
+Open **Settings → MCP keys** to create a key for one agent, a selection, or all agents. Every key can read conversations and browse earlier messages, and each result links to that agent or turn in the web workspace. Give it only the other permissions the client needs: **Send messages**, **Rename agents**, **Cancel runs**, **Start and stop computers**, **Pause and resume work**, and **Read routine history**. A key for all agents can also create agents from templates you select. Resume any conversation from the web workspace, and revoke a key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
 
 ## Connect a custom MCP tool
 

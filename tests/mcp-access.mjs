@@ -56,6 +56,7 @@ try {
   const agent = value(created)
   assert.equal(value(retried).id, agent.id)
   assert.equal(agent.model, agents[0].model)
+  assert.deepEqual([agent.url, value(retried).url], Array(2).fill(origin + '/?agent=' + agent.id))
   assert.equal((await owner.request('/api/agents/' + agent.id + '/computer')).status, 'stopped')
   await owner.response(keys + '/templates/' + template.id + '/revoke', {}, 204)
   assert.ok((await call(creator.client, 'create_agent', { ...creation, request_id: randomUUID() })).isError)
@@ -85,7 +86,10 @@ try {
 
   const turn = { agent_id: alpha, request_id: randomUUID(), prompt: 'Report the browser profile ID.' }
   const run = value(await call(one.client, 'send_message', turn))
-  assert.equal(value(await call(one.client, 'send_message', turn)).id, run.id)
+  const link = origin + '/?agent=' + alpha + '&run=' + run.id
+  const again = value(await call(one.client, 'send_message', turn))
+  assert.deepEqual([run.url, again.id, again.url], [link, run.id, link])
+  assert.equal(value(await call(one.client, 'list_agents', {}))[0].url, origin + '/?agent=' + alpha)
   assert.ok((await call(one.client, 'send_message', { ...turn, prompt: 'an unrelated request' })).isError)
 
   const result = await waitFor(async () => {
@@ -94,6 +98,7 @@ try {
     return item?.status === 'completed' && item
   }, 'MCP task after starting the computer')
   assert.match(result.output, /Browser profile/)
+  assert.equal(result.url, link)
   const web = await owner.request('/api/agents/' + alpha + '/runs')
   assert.equal(web.filter(item => item.id === run.id).length, 1)
   const webRun = web.find(item => item.id === run.id)
@@ -105,6 +110,7 @@ try {
     const [item] = value(await call(one.client, 'read_history', { agent_id: alpha, limit: 1 }))
     return item?.source === 'routine' && item.status === 'completed' && item
   }, 'MCP routine history')
+  assert.equal(routineRun.url, origin + '/?agent=' + alpha + '&run=' + routineRun.id)
   assert.deepEqual(value(await call(one.client, 'read_conversation', { agent_id: alpha, limit: 1 })).map(item => item.id), [run.id])
   assert.deepEqual(value(await call(one.client, 'read_history', { agent_id: alpha, before: routineRun.id })).map(item => item.id), [run.id])
   assert.ok(!(await selected.client.listTools()).tools.some(tool => tool.name === 'read_history'))
@@ -114,7 +120,13 @@ try {
   const blocked = await call(one.client, 'send_message', { ...turn, request_id: randomUUID() })
   assert.ok(blocked.isError)
   assert.match(blocked.content[0].text, /Release desktop takeover/)
+  const held = await call(one.client, 'set_computer', { agent_id: alpha, action: 'restart' })
+  assert.ok(held.isError)
+  assert.match(held.content[0].text, /Release control/)
   await owner.response('/api/agents/' + alpha + '/release', { key: lease.key }, 204)
+
+  assert.notEqual(value(await call(one.client, 'set_computer', { agent_id: alpha, action: 'restart' })).status, 'stopped')
+  await waitFor(async () => (await owner.request(alphaPath + '/computer')).status === 'running', 'MCP computer restart')
 
   value(await call(one.client, 'set_computer', { agent_id: alpha, action: 'stop' }))
   await waitFor(async () => (await owner.request(alphaPath + '/computer')).status === 'stopped', 'MCP computer stop')
@@ -129,7 +141,7 @@ try {
   await owner.response(keys + '/' + one.id + '/revoke', {}, 204)
   assert.equal((await fetch(endpoint, { method: 'POST', headers, body })).status, 401)
   await owner.request('/api/agents/' + alpha + '/computer', { action: 'stop' })
-  console.log('Verified scoped MCP keys, shared web history, request deduplication, independent controls, historical pagination, template grants, and revocation')
+  console.log('Verified scoped MCP keys, shared web history, request deduplication, independent controls, historical pagination, workspace links, computer restart, template grants, and revocation')
 } finally {
   await Promise.all(clients.map(client => client.close()))
 }

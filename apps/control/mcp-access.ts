@@ -55,25 +55,30 @@ async function readHistory(client: PoolClient, agent: string, run: string | unde
   return rows.reverse()
 }
 
-function mcpTools(hash: string, access: Access) {
+function mcpTools(hash: string, access: Access, origin: string) {
   const server = new McpServer({ name: 'OpenBorg', version: '1.0' })
-  server.registerTool('list_agents', { description: 'List the OpenBorg agents available to this key.' }, () =>
+  // Links open the owner's web workspace, which asks for sign-in. They grant nothing by themselves.
+  const link = (agent: string, run?: string) => origin + '/?agent=' + agent + (run ? '&run=' + run : '')
+  const withLink = <T extends { id: string }>(agent: T) => ({ ...agent, url: link(agent.id) })
+  const history = async (client: PoolClient, agent: string, run: string | undefined, before: string | undefined, limit: number, routines: boolean) =>
+    (await readHistory(client, agent, run, before, limit, routines)).map(turn => ({ ...turn, url: link(agent, turn.id) }))
+  server.registerTool('list_agents', { description: 'List the OpenBorg agents available to this key. Each url opens the agent in the web workspace.' }, () =>
     useKey(hash, 'read', undefined, async (key, client) => (await client.query(
       'SELECT id,name,provider,model,halt_state,work_paused FROM agents WHERE $1::uuid[] IS NULL OR id=ANY($1) ORDER BY name,id LIMIT 200', [key.agents],
-    )).rows))
+    )).rows.map(withLink)))
   server.registerTool('read_conversation', {
-    description: 'Read chat turns for an agent. Page back with the oldest run ID from the previous page, or look up a single run.',
+    description: 'Read chat turns for an agent. Page back with the oldest run ID from the previous page, or look up a single run. Each url opens that turn in the web workspace.',
     inputSchema: { agent_id: z.uuid(), run_id: z.uuid().optional(), before: z.uuid().optional(), limit: z.number().int().min(1).max(20).default(10) },
   }, ({ agent_id, run_id, before, limit }) => useKey(hash, 'read', agent_id, (_key, client) =>
-    readHistory(client, agent_id, run_id, before, limit, false)))
+    history(client, agent_id, run_id, before, limit, false)))
   if (access.scopes.includes('history')) server.registerTool('read_history', {
-    description: 'Read saved chat, delegated tasks, and routine runs. Page back with the oldest run ID from the previous page.',
+    description: 'Read saved chat, delegated tasks, and routine runs. Page back with the oldest run ID from the previous page. Each url opens that turn in the web workspace.',
     inputSchema: { agent_id: z.uuid(), run_id: z.uuid().optional(), before: z.uuid().optional(), limit: z.number().int().min(1).max(20).default(10) },
   }, ({ agent_id, run_id, before, limit }) => useKey(hash, 'history', agent_id, (_key, client) =>
-    readHistory(client, agent_id, run_id, before, limit, true)))
+    history(client, agent_id, run_id, before, limit, true)))
   if (access.scopes.includes('computer')) server.registerTool('set_computer', {
-    description: 'Start or stop the computer for an allowed agent. Stopping is subject to the same takeover and running-task checks as the web workspace.',
-    inputSchema: { agent_id: z.uuid(), action: z.enum(['start', 'stop']) },
+    description: 'Start, stop, or restart the computer for an allowed agent. Stopping and restarting are subject to the same takeover and running-task checks as the web workspace.',
+    inputSchema: { agent_id: z.uuid(), action: z.enum(['start', 'stop', 'restart']) },
   }, ({ agent_id, action }) => useKey(hash, 'computer', agent_id, async (_key, client) => {
     const { rows: [agent] } = await client.query('SELECT id,resolution,browser_profile,halt_state,work_paused FROM agents WHERE id=$1 FOR UPDATE', [agent_id])
     if (!agent) throw new RuntimeError(404, 'Agent not found')
@@ -104,7 +109,7 @@ function mcpTools(hash: string, access: Access) {
       )
       if (prior) {
         if (prior.template_id !== template_id || prior.requested_name !== name) throw new RuntimeError(409, 'Use a new request ID for different agents')
-        return (await client.query('SELECT id,name,provider,model,resolution FROM agents WHERE id=$1', [prior.agent_id])).rows[0]
+        return withLink((await client.query('SELECT id,name,provider,model,resolution FROM agents WHERE id=$1', [prior.agent_id])).rows[0])
       }
       const { rows: [template] } = await client.query(
         'SELECT provider,model,instructions,resolution FROM mcp_agent_templates WHERE id=$1 AND revoked_at IS NULL FOR SHARE', [template_id],
@@ -119,11 +124,11 @@ function mcpTools(hash: string, access: Access) {
         'INSERT INTO mcp_agent_requests (key_id,request_id,template_id,agent_id,requested_name) VALUES ($1,$2,$3,$4,$5)',
         [key.id, request_id, template_id, id, name],
       )
-      return agent
+      return withLink(agent)
     }))
   }
   if (access.scopes.includes('chat')) server.registerTool('send_message', {
-    description: 'Send a message to an agent. Supply a unique request_id and reuse it on transport retries. The task continues after disconnect.',
+    description: 'Send a message to an agent. Supply a unique request_id and reuse it on transport retries. The task continues after disconnect. The url opens the task in the web workspace.',
     inputSchema: { agent_id: z.uuid(), request_id: z.uuid(), prompt: z.string().trim().min(1).max(10000) },
   }, ({ agent_id, request_id, prompt }) => useKey(hash, 'chat', agent_id, async (key, client) => {
     const { rows: [agent] } = await client.query('SELECT provider,model,browser_profile,halt_state,work_paused FROM agents WHERE id=$1 FOR UPDATE', [agent_id])
@@ -133,7 +138,7 @@ function mcpTools(hash: string, access: Access) {
     )
     if (prior) {
       if (prior.agent_id !== agent_id || prior.prompt !== prompt) throw new RuntimeError(409, 'Use a new request ID for different work')
-      return { id: prior.id, status: prior.status }
+      return { id: prior.id, status: prior.status, url: link(agent_id, prior.id) }
     }
     if (agent.halt_state !== 'enabled') throw new RuntimeError(409, 'Resume the agent before starting work')
     if (agent.work_paused) throw new RuntimeError(409, 'Resume work before sending a task')
@@ -143,7 +148,7 @@ function mcpTools(hash: string, access: Access) {
       INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile,mcp_key_id,mcp_request_id,shared_conversation)
       VALUES ($1,$2,$3,'queued',$4,$5,$6,$7,$8,(SELECT conversation_id FROM slack_bindings WHERE agent_id=$2)) RETURNING id,status
     `, [randomUUID(), agent_id, prompt, agent.provider, agent.model, agent.browser_profile, key.id, request_id])
-    return run
+    return { ...run, url: link(agent_id, run.id) }
   }))
   if (access.scopes.includes('rename')) server.registerTool('rename_agent', {
     description: 'Change an agent’s display name and keep its computer, permissions, and conversation.',
@@ -223,7 +228,7 @@ export function mcpAccessRoutes(app: FastifyInstance, origin: string) {
         const value = request.headers[name]
         if (typeof value === 'string') headers.set(name, value)
       }
-      const server = mcpTools(hash, key)
+      const server = mcpTools(hash, key, origin)
       const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
       await server.connect(transport)
       try {

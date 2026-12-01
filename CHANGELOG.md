@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0
+
+- Link MCP results to the web workspace. Agents, conversation turns, and sent messages include a URL that opens that agent or turn after owner sign-in.
+- Let MCP keys with **Start and stop computers** restart an agent’s computer.
+
 ## 1.3.1
 
 - Tell agents what browser, desktop, and shell access they have, where they can write, and how to check for tools and run workspace-local alternatives.

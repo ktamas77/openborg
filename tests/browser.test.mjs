@@ -838,4 +838,17 @@ test('working avatars animate off focus and respect reduced motion', { timeout: 
     .some(item => item.id === run.id && item.status === 'completed'), 'avatar test run completion')
   await workingAvatar.waitFor({ state: 'hidden' })
   assert.equal(await workingButton.getAttribute('aria-describedby'), null)
+
+  // A workspace link, in the form MCP returns, survives sign-in and opens its agent at the linked turn.
+  assert.equal(await workingButton.getAttribute('aria-current'), null)
+  const visitor = await browser.newPage()
+  await visitor.goto(origin + '/?agent=' + worker.id + '&run=' + run.id)
+  await visitor.getByLabel('Owner password').fill(ownerPassword)
+  await visitor.getByRole('button', { name: 'Sign in', exact: true }).click()
+  const linkedTurn = visitor.locator('#run-' + run.id + '.linked')
+  await linkedTurn.waitFor()
+  assert.equal(await linkedTurn.getAttribute('aria-current'), 'location')
+  assert.equal(await visitor.getByRole('navigation', { name: 'Agents' })
+    .getByRole('button', { name: worker.name, exact: true }).getAttribute('aria-current'), 'page')
+  assert.equal(new URL(visitor.url()).search, '')
 })

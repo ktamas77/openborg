@@ -141,7 +141,7 @@ First-class integrations use provider APIs through typed, provider-specific oper
 
 Use per-integration OAuth scopes and resource restrictions. Validate Google OAuth client setup, consent, and applicable verification or restricted-scope requirements for self-hosting operators before declaring support. Put external sends, sharing, and writes behind explicit policy. Connector output is untrusted content.
 
-Inbound MCP uses Streamable HTTP with a server per request. OpenBorg stores key digests and locks the current grant while serving a tool call. Chat submits to the same durable dispatcher and binds the client request ID to the new run.
+Inbound MCP uses Streamable HTTP with a server per request. OpenBorg stores key digests and locks the current grant while serving a tool call. Chat submits to the same durable dispatcher and binds the client request ID to the new run. Results carry workspace links built from the configured origin. A link names an agent and a run, and the workspace applies it after owner sign-in.
 
 Remote MCP uses the TypeScript SDK over Streamable HTTP. The owner allowlists exact HTTPS endpoints, reviews and selects a tool in Vault, and grants agents access to that tool. Each invocation rechecks the grant and the tool contract fingerprint, validates arguments and structured results off the dispatcher thread, and audits the call. Changed contracts require a new review. Sandboxed stdio and OAuth authorization remain planned. [MCP TypeScript client](https://ts.sdk.modelcontextprotocol.io/client) · [MCP security guidance](https://modelcontextprotocol.io/docs/draft/tutorials/security/security_best_practices)
 
