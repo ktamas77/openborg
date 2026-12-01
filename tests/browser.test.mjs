@@ -831,10 +831,11 @@ test('working avatars animate off focus and respect reduced motion', { timeout: 
   // A bare timeout cannot tell a missing animation from an ended run, so report what the page showed.
   let seen
   const animates = (name, label) => waitFor(async () => {
+    // Without a short limit, a removed avatar would hold this read for 30 seconds and hide the report.
     seen = await workingAvatar.evaluate(node => ({
       animation: getComputedStyle(node, '::after').animationName, className: node.className,
       reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, visibility: document.visibilityState,
-    }))
+    }), undefined, { timeout: 1000 }).catch(failure => ({ missing: failure.message.split('\n')[0] }))
     return seen.animation === name
   }, label, 5000).catch(async failure => {
     const status = (await request(base + '/runs')).find(item => item.id === run.id)?.status
