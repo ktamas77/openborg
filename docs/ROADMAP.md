@@ -1,23 +1,23 @@
 # Implementation roadmap
 
-The first vertical slice is available through Docker Compose. The checklist below tracks remaining verification and the path to the full MVP.
+OpenBorg 1.0.0 is published and later releases build on it. Sections 1 to 5 record what each phase delivered and the verification still open. The sections after the 1.0 sign-off cover follow-on work, both shipped and planned.
 
 ## 1. Remote computer
 
-1. Stand up Compose with the web/API, runtime manager and PostgreSQL. Add single-owner bootstrap login, migrations, health checks and session authentication. Use the same images for local and VPS deployments.
-2. Add create, start, stop, restart, readiness, and recovery for one worker per agent. Build the Debian/XFCE image and mount persistent home, workspace, and profile volumes. Add an interactive xterm.js PTY over a gated WebSocket.
-3. Start headed Chromium and display the desktop through noVNC. Implement selectable desktop resolution, screenshot capture, observation and input leases. Keep guest ports private.
-4. Provide official ChatGPT and Claude in Chrome install links inside the agent browser. Verify installation and account authorization on vendor-supported browser builds before offering a preconfigured add-on image.
+1. Compose runs the web/API, runtime manager and PostgreSQL with single-owner bootstrap login, migrations, health checks and session authentication. Local and VPS deployments use the same images.
+2. Each agent has one worker with create, start, stop, restart, readiness, and recovery. The Debian/XFCE image mounts persistent home and workspace volumes, and browser profiles live in the home volume. The web workspace provides an interactive xterm.js PTY over a gated WebSocket.
+3. Headed Chromium runs on the desktop and is displayed through noVNC, with selectable desktop resolution, screenshot capture, and observation and input leases. Guest ports stay private.
+4. The agent browser includes managed bookmarks to the official ChatGPT and Claude in Chrome install pages. Verify installation and account authorization on vendor-supported browser builds before offering a preconfigured add-on image.
 
-**Acceptance:** On local Docker and a fresh Linux VPS, create a computer, use the desktop and terminal, create a file and sign in to a controlled website, and verify both survive stop, restart and host reboot. Reject unauthenticated streams and unexpected WebSocket origins. Exercise the image on Linux amd64 and Docker Desktop arm64, including Chromium sandbox behavior. CI covers live viewing, takeover, terminal commands, passkey sign-in with single-use challenges, and isolated workspaces in Chromium. The Compose checks verify browser sessions survive restarts and remain isolated between agents. CI also drives a guest browser through the touch keyboard in phone-sized Chromium and WebKit viewports. The 1.0 rehearsals below cover Safari on a physical iPhone and Chrome on a physical Android phone. Record connection time, input-to-frame latency, CPU and memory with one and two viewers on the pilot host. Start with a provisional p95 input-to-frame target of 250 ms at 80 ms round-trip network latency for routine browser and terminal interactions. Compare Selkies on the same workload if noVNC misses the target.
+**Acceptance:** On local Docker and a fresh Linux VPS, create a computer, use the desktop and terminal, create a file and sign in to a controlled website, and verify both survive stop, restart and host reboot. Reject unauthenticated streams and unexpected WebSocket origins. Exercise the image on Linux amd64 and Docker Desktop arm64, including Chromium sandbox behavior. CI covers live viewing, takeover, terminal commands, passkey sign-in with single-use challenges, and isolated workspaces in Chromium. The Compose checks verify browser sessions survive restarts and remain isolated between agents. CI also drives a guest browser through the touch keyboard in phone-sized Chromium and WebKit viewports. The 1.0 rehearsals below cover Safari on a physical iPhone and Chrome on a physical Android phone. The 1.0 sign-off below records input-to-frame latency, CPU and memory with one and two viewers. Connection time is still to be recorded on the pilot host. Start with a provisional p95 input-to-frame target of 250 ms at 80 ms round-trip network latency for routine browser and terminal interactions. Compare Selkies on the same workload if noVNC misses the target.
 
 The Compose smoke test verifies that private takeover disconnects existing viewers, rejects new viewers, and permits watching again after release. A released control lease cannot reconnect.
 
 ## 2. Claude vertical slice
 
-1. The first slice uses the direct Anthropic Messages API with a fixed tool list and no provider key inside the guest. Keep the Agent SDK as an adapter candidate and evaluate its native tool isolation before adding it.
-2. Wire persistent conversations and runs, live events, history, bounded worker tools and cancellation. Add navigation and page inspection against the selected profile. Expose desktop screenshots, pointer coordinates, clicks, typing and key combinations so the agent can drive visible applications across the full desktop.
-3. Exercise takeover during an active run and resume with a new turn from durable history. Extend the workspace file and artifact views in Phase 3.
+1. Claude runs through the direct Anthropic Messages API with no provider key inside the guest. Each turn’s tool list is built from the agent’s grants and connectors. Keep the Agent SDK as an adapter candidate and evaluate its native tool isolation before adding it.
+2. Conversations and runs are persistent, with live events, history, bounded worker tools and cancellation. The agent can navigate and inspect pages in the selected profile. Desktop screenshots, pointer coordinates, clicks, typing and key combinations let it drive visible applications across the full desktop.
+3. Taking over during an active run cancels it, and a new turn resumes from durable history. Workspace artifact views remain open.
 
 **Acceptance:** Create an agent → launch its remote computer → watch its desktop → ask Claude to open a controlled website and save a factual result to the workspace → observe Chromium and verify the result in the desktop, run history, and filesystem. Have Claude operate an XFCE application through desktop input and verify its visible state change. Repeat with the browser tab closed and reconnect to the live or completed run. CI exercises the real worker and application using a local protocol-compatible Claude fixture and test site. A live-provider smoke run requires an operator-supplied Anthropic API key.
 
@@ -84,18 +84,20 @@ The first release targets the local Docker and single-host VPS paths. Managed co
 
 ## Optional MCP access for OpenBorg agents
 
-Owners can issue a revocable Streamable HTTP key for one agent, selected agents, or all agents, including future agents. A key can list its agents and read their recent conversations. Additional permissions enable chat, rename, and cancellation of conversation runs. Tasks continue after disconnect, and retried submissions reuse the original run. The web workspace remains the place for manual takeover and credential management. [MCP setup](DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
+Owners can issue a revocable Streamable HTTP key for one agent, selected agents, or all agents, including future agents. Every key can list its agents and read their conversations, with paging through saved chat. Optional permissions cover sending messages, renaming agents, cancelling runs, starting and stopping computers, pausing and resuming an agent’s work, and reading routine history. Pausing work holds the agent’s queued runs and schedules. An all-agents key can also create stopped agents from owner-approved templates. Tasks continue after disconnect, and retried submissions reuse the original run. The web workspace remains the place for manual takeover and credential management. [MCP setup](DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
 
-- Add paginated conversation and run history with links to the corresponding web workspace.
-- Add separate grants for starting, stopping, and restarting computers and for pausing and resuming queued work and schedules.
-- Add creation from owner-approved templates with its own grant and resource limits.
+- Add links from conversation and run history to the corresponding web workspace.
+- Add computer restart alongside start and stop.
+- Add resource limits for agents created from templates.
 - Add OAuth for clients that need browser-based authorization. Keep bearer keys usable over a private Tailscale route.
 
-**Acceptance:** Create an isolated agent from a granted template, delegate a task, disconnect, and read the result on reconnect. Exercise pause, resume, and cancellation. Verify that retries create one run, cross-agent access is denied, and revoking a key blocks its next call.
+**Acceptance:** Compose CI creates an agent from a granted template, exercises pause and resume, and verifies that retries create one run, cross-agent access is denied, and revoking a key blocks its next call. Still to exercise: delegate a task to the template-created agent, disconnect and read the result on reconnect, and cancel a run through MCP.
 
 ## Slack workspace administration
 
-Register one or more Slack workspaces in global Settings. Keep the bot token and signing secret in the encrypted vault. Verify the Slack team ID from the bot token and bind the webhook to that installation. The per-agent Slack settings let the owner choose one registered workspace, one allowed channel, and which members can invoke and stop that agent. Show readable channel names when the installation has permission to list them. Scope thread history, native status, reactions, and attachments to the selected installation and channel. Keep outbound workspace file shares behind approval.
+Owners register one or more Slack workspaces in global Settings. The bot token and signing secret stay in the encrypted vault. OpenBorg verifies the Slack team ID from the bot token and binds the webhook to that installation. The per-agent Slack settings let the owner choose one registered workspace, one allowed channel, and which members can invoke and stop that agent. Thread history, native status, reactions, and attachments are scoped to the selected installation and channel. Outbound workspace file shares stay behind approval.
+
+Next, show readable channel names when the installation has permission to list them. The channel setting currently takes a Slack channel ID.
 
 ## One timeline per agent
 
@@ -113,7 +115,7 @@ Activity lists recent pull requests linked to the agent’s runs. GitHub verifie
 
 ## Desktop app updates
 
-Set up Windows Public Trust signing when project adoption or a sponsor justifies the cost.
+The desktop packages workflow can sign the Windows installer through Azure Artifact Signing once a signing account is configured, and CI rehearses Authenticode signing with temporary keys. Published Windows installers remain unsigned. Set up Windows Public Trust signing when project adoption or a sponsor justifies the cost.
 
 Add native desktop passkey sign-in once the signed apps can use platform authenticators on owner-supplied server URLs. Verify macOS Touch ID with the required signing entitlement and provisioning profile, Windows Hello on Windows, and the available authenticators on Linux. Browser passkeys are available in 1.0.
 
@@ -129,7 +131,7 @@ Build native clients for iOS and Android. Start with workspace sign-in, the shar
 
 ## Server addresses across clients
 
-Keep every web and app client usable with an owner-supplied OpenBorg URL. Support localhost for local Docker and HTTPS for remote self-hosted servers, including private Tailscale addresses. Desktop and native mobile clients should retain a small list of recently used servers and keep sign-in state separate by origin. Later, let the same clients connect to an owner’s managed instance on `openborg.cloud`. Self-hosted sign-in and remote control must work without a managed account.
+Keep every web and app client usable with an owner-supplied OpenBorg URL. Support localhost for local Docker and HTTPS for remote self-hosted servers, including private Tailscale addresses. The desktop app currently remembers the last server address. Desktop and native mobile clients should retain a small list of recently used servers and keep sign-in state separate by origin. Later, let the same clients connect to an owner’s managed instance on `openborg.cloud`. Self-hosted sign-in and remote control must work without a managed account.
 
 ## Workspace sync and disaster recovery
 

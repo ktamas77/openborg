@@ -28,7 +28,7 @@ Ask your agent to research a site and save a report. Follow along in the live de
 - **Pick up where you left off.** Conversation history, browser sessions, and workspace files survive restarts. Agent replies show readable tables, links, lists, and code.
 - **Hands-on whenever you need it.** See the agent’s click targets while watching, then switch to private keyboard and mouse takeover. Open an interactive shell from the same workspace. On phones, expand the remote desktop and use the touch keyboard.
 - **Hand off files.** Upload inputs or download reports through **Files** in the agent workspace. Each agent keeps its own copies.
-- **Choose the model per agent.** Use Claude Opus or Sonnet, eligible GPT and Codex models, Grok, Gemini, or models from OpenRouter. They can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude models](https://platform.claude.com/docs/en/models/overview) · [OpenAI models](https://developers.openai.com/api/docs/models) · [Grok models](https://docs.x.ai/developers/models) · [Gemini models](https://aistudio.google.com/docs/models) · [OpenRouter catalog](https://openrouter.ai/models)
+- **Choose the model per agent.** Use Claude, eligible GPT and Codex models, Grok, Gemini, models from OpenRouter, or an OpenAI-compatible endpoint you run. They can use bundled Playwright, desktop input, screenshots, and a bounded shell. [Claude models](https://platform.claude.com/docs/en/models/overview) · [OpenAI models](https://developers.openai.com/api/docs/models) · [Grok models](https://docs.x.ai/developers/models) · [Gemini models](https://aistudio.google.com/docs/models) · [OpenRouter catalog](https://openrouter.ai/models)
 - **Find the official browser add-ons.** The agent browser’s **OpenBorg add-ons** bookmark folder includes ChatGPT and Claude in Chrome. Install and authorize them within a supported browser profile. [Browser add-ons](docs/DEPLOYMENT.md#browser-add-ons)
 - **Host it yourself.** Run on your laptop or a Linux server with Docker Compose. Your agent computers, browser state, files, and conversation history stay on your host. The configured model API processes task messages and tool results.
 
@@ -39,7 +39,7 @@ Ask your agent to research a site and save a report. Follow along in the live de
 
 ## Desktop app
 
-Use OpenBorg in your browser or install the desktop app for macOS, Linux, or Windows. In the web workspace, choose **Settings → Desktop app** for the latest published installers and checksums. Enter your server’s HTTPS address, or `http://localhost:4080` for local Docker. Both clients open the same workspace with full Linux desktop viewing, keyboard and mouse takeover, and the terminal. The macOS installers are notarized, the Linux package includes an OpenPGP signature, and the Windows installer is unsigned. [Latest stable download](https://github.com/ktamas77/openborg/releases/latest) · [Setup and platform notes](docs/DEPLOYMENT.md#desktop-app)
+Use OpenBorg in your browser or install the desktop app for macOS, Linux, or Windows. In the web workspace, choose **Settings → Desktop app** for the installers from the latest stable release, with checksums and release notes. Enter your server’s HTTPS address, or `http://localhost:4080` for local Docker. Both clients open the same workspace with full Linux desktop viewing, keyboard and mouse takeover, and the terminal. The macOS installers are notarized, the Linux package includes an OpenPGP signature, and the Windows installer is unsigned. [Latest stable download](https://github.com/ktamas77/openborg/releases/latest) · [Setup and platform notes](docs/DEPLOYMENT.md#desktop-app)
 
 ## Quick start
 
@@ -55,7 +55,7 @@ bin/openborg install
 1. Open **http://localhost:4080** and sign in with `OPENBORG_PASSWORD` from `.env`. Use **Settings → Passkeys** after signing in to enroll passwordless access on localhost or HTTPS.
 2. Create an agent and select **Start computer**. Try **Take over** or **Terminal**. Both work before you set up a model.
 3. Set your provider’s API key in `.env` using `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, or `OPENROUTER_API_KEY` and run `docker compose up -d dispatcher`. Choose a provider and a model from its catalog when creating an agent, or click an existing agent’s current model to change it. Use **↻** beside the dropdown to refresh it on demand.
-4. Give the agent a task like *Open example.com, tell me the page title, and save it to /workspace/report.txt.*
+4. Give the agent a task like *Open example.com, tell me the page title, and save it to /workspace/report.txt.* A task can make up to 40 model calls by default and run for up to five minutes. [Task limits](docs/DEPLOYMENT.md#task-limits)
 
 Open **Account → Billing**. It shows recorded tokens and USD costs per agent and across the installation, using standard-rate estimates for Anthropic, OpenAI, and supported Gemini models and reported request costs for xAI and OpenRouter where available. Filter by period, provider, or model, and expand **Recent runs** for details. Calls with missing usage or prices are flagged. In **Spending limits**, set optional daily, weekly, or monthly USD limits per agent and for the installation. See how much remains and when each limit resets. [Anthropic pricing](https://platform.claude.com/docs/en/about-claude/pricing) · [OpenAI pricing](https://developers.openai.com/api/docs/pricing) · [xAI usage costs](https://docs.x.ai/developers/cost-tracking) · [Gemini pricing](https://aistudio.google.com/docs/pricing) · [OpenRouter request usage](https://openrouter.ai/docs/api/api-reference/responses/create-a-response)
 
@@ -85,11 +85,11 @@ Use the signed-in agent browser to open and edit Google Docs.
 
 Rename an agent from its workspace, or ask it to suggest its own name and approve the suggestion in the conversation. Renaming preserves its computer and history.
 
-Download an agent’s persistent state from its workspace or export the installation database from the web app. Both downloads are `.tar.gz` files with checksums. The host CLI saves encrypted restic snapshots and syncs selected workspace files to a private GitHub or Gitea repository. [Backup and restore](docs/DEPLOYMENT.md#back-up-and-restore) · [Off-site backups](docs/DEPLOYMENT.md#encrypted-off-site-backups) · [Selected-file sync](docs/DEPLOYMENT.md#sync-selected-files)
+Download a stopped agent’s persistent state from **Agent settings → Export**, or export the installation database from **Settings → Export settings**. Both downloads are `.tar.gz` files with checksums. The host CLI saves encrypted restic snapshots and syncs selected workspace files to a private GitHub or Gitea repository. [Backup and restore](docs/DEPLOYMENT.md#back-up-and-restore) · [Off-site backups](docs/DEPLOYMENT.md#encrypted-off-site-backups) · [Selected-file sync](docs/DEPLOYMENT.md#sync-selected-files)
 
 ## Connect a local assistant to OpenBorg
 
-Create an **MCP key** for one agent, a selection, or all agents. Give the key only the capabilities the client needs. Send tasks, browse earlier messages, and resume the conversation from the web workspace. Grant computer power, work pausing, or routine history individually. You can also authorize creation from selected templates and revoke any key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
+Open **Settings → MCP keys** to create a key for one agent, a selection, or all agents. Every key can read conversations and browse earlier messages. Give it only the other permissions the client needs: **Send messages**, **Rename agents**, **Cancel runs**, **Start and stop computers**, **Pause and resume work**, and **Read routine history**. A key for all agents can also create agents from templates you select. Resume any conversation from the web workspace, and revoke a key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
 
 ## Connect a custom MCP tool
 
@@ -97,7 +97,7 @@ Allowlist a trusted HTTPS MCP server, inspect its tool contract in **Vault**, an
 
 ## Run work in the background
 
-Open **Activity** next to an agent’s live desktop to see its routines, pause or resume them, and check recent runs. Choose **Manage routines** to add a one-time or daily task for that agent. You can also ask the agent to manage its routines in chat. Try “Run this on weekdays at 9 AM in New York” or “Pause my weekend digest.” Review the task and timing in the conversation, then approve the change.
+Open **Activity** next to an agent’s live desktop to see its routines, pause or resume them, and check recent runs. Choose **Manage routines** to add a one-time, daily, custom cron, or webhook-triggered task for that agent. You can also ask the agent to manage its routines in chat. Try “Run this on weekdays at 9 AM in New York” or “Pause my weekend digest.” Review the task and timing in the conversation, then approve the change.
 
 Open **Automations**, choose an agent and browser profile, and enter a task. Use a one-time date, a recurring cron schedule, a webhook, or **Run now**. Scheduled work can start a stopped computer and runs without an open browser tab. Pause schedules, cancel runs, and see recent outcomes in execution history. OpenBorg retries transient desktop startup failures before it contacts the model. If a task is interrupted or a Slack send is unconfirmed, **Needs review** holds that automation until you check the result.
 
@@ -123,15 +123,15 @@ On an existing server, start with the same Compose stack. Set `OPENBORG_ORIGIN` 
 | --- | --- |
 | Direct HTTPS | Point your domain at the host, allow inbound ports 80 and 443, and set `OPENBORG_DOMAIN`. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tls.yml up -d --build`. |
 | Cloudflare Tunnel | Route your tunnel’s public hostname to `http://api:4080` and set `CLOUDFLARE_TUNNEL_TOKEN`. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.cloudflare.yml up -d --build`. [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) |
-| Private Tailscale Serve | Enable MagicDNS and HTTPS certificates, then use the node’s `.ts.net` address as the origin. Set `TAILSCALE_AUTH_KEY` for unattended enrollment or follow the sign-in URL in the service logs. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tailscale.yml up -d --build`. [Tailscale Docker setup](https://tailscale.com/docs/features/containers/docker/docker-params) |
+| Private Tailscale Serve | Enable MagicDNS and HTTPS certificates, then use the node’s `.ts.net` address as the origin. Set `TAILSCALE_AUTH_KEY` for unattended enrollment or follow the sign-in URL in the service logs. Set `TAILSCALE_HOSTNAME` to change the node name from `openborg`. Run `docker compose -f docker-compose.yml -f infrastructure/deployment/compose.tailscale.yml up -d --build`. [Tailscale Docker setup](https://tailscale.com/docs/features/containers/docker/docker-params) |
 
 OpenBorg currently targets a trusted, single owner. Linux deployments can cap each agent’s browser and workspace storage and restrict outbound traffic to a list of hostnames. [Network and storage setup](docs/DEPLOYMENT.md#network-and-storage-limits) The agent has broad access to its own desktop and shell. Use accounts and data you can entrust to it, and use private takeover when entering website passwords. OpenBorg’s passkeys secure browser sign-in. The desktop app uses the owner password. Website passkeys on your local device stay on that device. [Security model](docs/SECURITY.md)
 
 ## Roadmap
 
-**Today** — Persistent agent computers, browser and terminal access, live takeover, password sign-in, browser passkeys, Claude, OpenAI, Grok, Gemini, and OpenRouter, the per-agent and total usage meter, named browser profiles, phone takeover, and the encrypted vault with read access to GitHub, background automations, Doppler and OpenBao references for supported connector credentials, and Slack status notifications.
+**Today** — Persistent agent computers, browser and terminal access, live takeover, password sign-in, browser passkeys, Claude, OpenAI, Grok, Gemini, OpenRouter, and OpenAI-compatible endpoints, the per-agent and total usage meter with optional spending limits, named browser profiles, phone takeover, desktop apps for macOS, Linux, and Windows, background automations and agent-proposed routines, the encrypted vault with scoped connectors for GitHub, Slack, Google, DigitalOcean, Cloudflare, and New Relic, Doppler and OpenBao references for supported connector credentials, Slack conversations and status notifications, scoped MCP keys for local assistants, agent teamwork, and encrypted off-site backups.
 
-**Planned** — Broader connector operations and approvals, sandboxed stdio MCP, production-signed desktop installers, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md) · [1.0 release checklist](docs/ROADMAP.md#remaining-for-10)
+**Planned** — Broader connector operations and approvals, sandboxed stdio MCP, a signed Windows installer, desktop app updates, native mobile apps, and validation on managed container platforms. [Full roadmap](docs/ROADMAP.md) · [1.0 sign-off](docs/ROADMAP.md#10-sign-off)
 
 ## Tests
 
