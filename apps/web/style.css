@@ -518,8 +518,10 @@ h3 {
   font-size: 0.72rem;
   opacity: 0.8;
 }
+.composer-shortcut { margin-inline-end: auto; color: var(--muted); font-size: 0.73rem; }
+.composer-shortcut kbd { font: inherit; }
 @media (pointer: coarse) {
-  .send-shortcut { display: none; }
+  .send-shortcut, .composer-shortcut { display: none; }
 }
 .composer {
   display: grid;

@@ -711,18 +711,27 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         </div>
         <form className="composer" onSubmit={submit}>
           <label className="visually-hidden" htmlFor="prompt">Message {agent.name}</label>
-          <textarea id="prompt" rows={3} placeholder={'Message ' + agent.name + '…'} value={prompt} maxLength={10000} onChange={event => setPrompt(event.target.value)}
+          <textarea id="prompt" rows={3} placeholder={'Message ' + agent.name + '…'} value={prompt} maxLength={10000} enterKeyHint="send" onChange={event => setPrompt(event.target.value)}
             onKeyDown={event => {
-              if (event.key !== 'Enter' || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+              if (event.key !== 'Enter' || event.ctrlKey || event.metaKey || event.shiftKey ||
                   event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
               event.preventDefault()
-              if (canSend && !event.repeat) event.currentTarget.form?.requestSubmit()
+              const field = event.currentTarget
+              if (event.altKey) {
+                const { selectionStart, selectionEnd, value, maxLength } = field
+                if (value.length - (selectionEnd - selectionStart) < maxLength) {
+                  field.setRangeText('\n', selectionStart, selectionEnd, 'end')
+                  setPrompt(field.value)
+                }
+              } else if (canSend && !event.repeat) {
+                field.form?.requestSubmit()
+              }
             }} />
           <div className="actions">
+            <small className="composer-shortcut"><kbd>{macKeyboard ? '⌥↵' : 'Alt+Enter'}</kbd> New line</small>
             {running ? <button type="button" disabled={!!pending || running.cancel_requested} onClick={() => action('cancel', async () => { await api(base + '/runs/' + running.id + '/cancel', {}) })}>Cancel run</button>
-              : <button className="primary" disabled={!canSend} aria-keyshortcuts="Alt+Enter"
-                title={macKeyboard ? 'Send task (Option+Return)' : 'Send task (Alt+Enter)'}>
-                Send task <kbd className="send-shortcut" aria-hidden="true">{macKeyboard ? '⌥↵' : 'Alt+Enter'}</kbd>
+              : <button className="primary" disabled={!canSend} aria-keyshortcuts="Enter" title="Send task (Enter)">
+                Send task <kbd className="send-shortcut" aria-hidden="true">↵</kbd>
               </button>}
           </div>
         </form>
