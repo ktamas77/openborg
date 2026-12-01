@@ -2,6 +2,7 @@
 
 ## 1.3.0
 
+- Match dropdown fields to the other form controls and enlarge their touch targets.
 - Wait for in-flight tools when releasing agent control and retry a failed lease release. Explain what is blocking takeover.
 - Raise the default task turn limit from 12 to 40, add a server override, and explain how to follow up if it is reached.
 - Follow new reply text with smooth scrolling while the conversation is near the bottom. Preserve the reading position when users scroll up.

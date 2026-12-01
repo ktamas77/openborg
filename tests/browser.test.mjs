@@ -481,6 +481,8 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const model = page.getByRole('dialog', { name: 'Agent model' })
   await model.getByLabel('Provider', { exact: true }).selectOption('openai')
   const modelPicker = model.getByLabel('Model', { exact: true })
+  assert.ok((await modelPicker.boundingBox()).height >= 39)
+  assert.equal(await modelPicker.evaluate(select => getComputedStyle(select).appearance), 'none')
   const refresh = model.getByRole('button', { name: 'Refresh model list' })
   await modelPicker.locator('option[value="gpt-6.2-sol"]').waitFor({ state: 'attached' })
   assert.equal(await modelPicker.locator('option[value="gpt-6.2-realtime"]').count(), 0)
