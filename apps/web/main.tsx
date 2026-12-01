@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import Markdown, { type Components } from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   browserSupportsWebAuthn, startAuthentication, startRegistration,
   type PublicKeyCredentialCreationOptionsJSON, type PublicKeyCredentialRequestOptionsJSON,
@@ -18,6 +20,17 @@ import { TeamInbox, TeamSettings, type Team } from './teamwork.tsx'
 import type { Lease } from './computer-stream.ts'
 import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
+
+const macKeyboard = navigator.platform.startsWith('Mac')
+
+const replyMarkup: Components = {
+  a: ({ href, children }) => href
+    ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
+    : <>{children}</>,
+  table: ({ children }) => <div className="reply-scroll" role="region" aria-label="Response table" tabIndex={0}>
+    <table>{children}</table>
+  </div>,
+}
 
 type Agent = { id: string; name: string; provider: Provider; model: string; resolution: string }
 type SlackApproval = { channel: string; connection: string; message: string; status: string }
@@ -401,6 +414,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [prompt, setPrompt] = useState('')
   const [tab, setTab] = useState<'desktop' | 'terminal' | 'activity'>('desktop')
   const [lease, setLease] = useState<Lease>()
+  const [desktopHandoff, setDesktopHandoff] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState('')
   const running = runs.find(activeRun)
@@ -410,8 +424,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     : undefined
   const base = '/agents/' + agent.id
   const historyPane = useRef<HTMLDivElement>(null)
-  const latestRun = runs.at(-1)?.id
+  const latestRun = runs.at(-1)
   const previousLatestRun = useRef<string>(undefined)
+  const historyScroll = useRef({ follow: true, scrollingDown: false, lastTop: 0 })
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
@@ -446,11 +461,29 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       void release()
     }
   }, [base, lease])
-  useEffect(() => {
+  function trackHistoryScroll() {
     const pane = historyPane.current
-    if (pane && (latestRun !== previousLatestRun.current || waitingApproval) && !olderRuns.length) pane.scrollTop = pane.scrollHeight
-    previousLatestRun.current = latestRun
-  }, [latestRun, olderRuns.length, waitingApproval])
+    if (!pane) return
+    const state = historyScroll.current
+    const nearEnd = pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 56
+    if (!state.scrollingDown || pane.scrollTop < state.lastTop || nearEnd) {
+      state.follow = nearEnd
+      state.scrollingDown = false
+    }
+    state.lastTop = pane.scrollTop
+  }
+
+  useLayoutEffect(() => {
+    const pane = historyPane.current
+    const state = historyScroll.current
+    const first = !previousLatestRun.current
+    previousLatestRun.current = latestRun?.id
+    if (!pane || !latestRun || !state.follow || pane.scrollHeight - pane.clientHeight <= pane.scrollTop) return
+    state.scrollingDown = true
+    state.lastTop = pane.scrollTop
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    pane.scrollTo({ top: pane.scrollHeight, behavior: first || reduceMotion ? 'instant' : 'smooth' })
+  }, [latestRun?.id, latestRun?.output, latestRun?.status, waitingApproval])
 
   useLayoutEffect(() => {
     const pane = historyPane.current
@@ -464,6 +497,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     const first = (olderRuns[0] ?? runs[0])?.id
     if (!first || !pane) return
     const page = await api<Run[]>(base + '/runs?before=' + first)
+    historyScroll.current.follow = false
+    historyScroll.current.scrollingDown = false
     olderAnchor.current = { top: pane.scrollTop, height: pane.scrollHeight }
     setOlderAvailable(page.length === 40)
     setOlderRuns(previous => [...page, ...previous])
@@ -485,11 +520,14 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   }
   function releaseControl(lease: Lease) {
     void action('release', async () => {
-      await api(base + '/release', { key: lease.key })
-      computerRevision.current++
-      setComputer(current => ({ ...current, ownerControl: false }))
-      setLease(undefined)
-      setTab('desktop')
+      setDesktopHandoff(tab === 'desktop')
+      try {
+        await api(base + '/release', { key: lease.key })
+        computerRevision.current++
+        setComputer(current => ({ ...current, ownerControl: false }))
+        setLease(undefined)
+        setTab('desktop')
+      } finally { setDesktopHandoff(false) }
     })
   }
   function emergency(actionName: 'halt' | 'resume') {
@@ -510,8 +548,11 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           await new Promise(resolve => setTimeout(resolve, 800))
         }
       }
-      setLease(await api<Lease>(base + '/takeover', {}))
-      setTab(next)
+      setDesktopHandoff(next === 'desktop')
+      try {
+        setLease(await api<Lease>(base + '/takeover', {}))
+        setTab(next)
+      } finally { setDesktopHandoff(false) }
     })
   }
   function decide(runId: string, kind: ConnectorApproval, decision: 'allow' | 'deny') {
@@ -526,16 +567,18 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       setRuns(await api<Run[]>(base + '/runs'))
     })
   }
+  const online = !halted && computer.status === 'running'
+  const canSend = online && !computer.workPaused && !pending && !running && !lease && !computer.ownerControl && !!prompt.trim()
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!prompt.trim()) return
+    if (!canSend) return
     await action('prompt', async () => {
       await api(base + '/runs', { prompt })
+      historyScroll.current.follow = true
       setPrompt('')
       setRuns(await api<Run[]>(base + '/runs'))
     })
   }
-  const online = !halted && computer.status === 'running'
   return <div className="workspace">
     <header className="workspace-header">
       <div className="workspace-identity">
@@ -605,7 +648,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             })}>{computer.workPaused ? 'Resume work' : 'Pause work'}</button>
           {!halted && <button disabled={pending === 'halt'} onClick={() => emergency('halt')}>Emergency stop</button>}
         </div>
-        <div className="history" aria-live="polite" ref={historyPane}>
+        <div className="history" aria-live="polite" ref={historyPane} onScroll={trackHistoryScroll}>
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {olderAvailable && runs.length === 40 && <button className="load-history" disabled={pending === 'older'}
             onClick={() => void action('older', loadOlder)}>Load earlier messages</button>}
@@ -613,7 +656,10 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
-              <p>{run.output || (activeRun(run) ? 'Working…' : '')}</p>{run.error && <p className="error">{run.error}</p>}
+              {run.output ? <div className="reply"><Markdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkGfm]}
+                urlTransform={url => /^https?:\/\//i.test(url) ? url : undefined} components={replyMarkup}>{run.output}</Markdown></div>
+                : activeRun(run) && <p>Working…</p>}
+              {run.error && <p className="error">{run.error}</p>}
               {run.slack_user && online && <button onClick={() => setSharingFile(run.id)}>Share file in Slack</button>}
               {run.rename_proposal && <ApprovalCard label="Proposed agent name" destination={run.rename_proposal.name}
                 status={run.rename_proposal.status === 'pending' ? 'expired' : run.rename_proposal.status}
@@ -665,10 +711,28 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         </div>
         <form className="composer" onSubmit={submit}>
           <label className="visually-hidden" htmlFor="prompt">Message {agent.name}</label>
-          <textarea id="prompt" rows={3} placeholder={'Message ' + agent.name + '…'} value={prompt} maxLength={10000} onChange={event => setPrompt(event.target.value)} />
+          <textarea id="prompt" rows={3} placeholder={'Message ' + agent.name + '…'} value={prompt} maxLength={10000} enterKeyHint="send" onChange={event => setPrompt(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || event.ctrlKey || event.metaKey || event.shiftKey ||
+                  event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+              event.preventDefault()
+              const field = event.currentTarget
+              if (event.altKey) {
+                const { selectionStart, selectionEnd, value, maxLength } = field
+                if (value.length - (selectionEnd - selectionStart) < maxLength) {
+                  field.setRangeText('\n', selectionStart, selectionEnd, 'end')
+                  setPrompt(field.value)
+                }
+              } else if (canSend && !event.repeat) {
+                field.form?.requestSubmit()
+              }
+            }} />
           <div className="actions">
+            <small className="composer-shortcut"><kbd>{macKeyboard ? '⌥↵' : 'Alt+Enter'}</kbd> New line</small>
             {running ? <button type="button" disabled={!!pending || running.cancel_requested} onClick={() => action('cancel', async () => { await api(base + '/runs/' + running.id + '/cancel', {}) })}>Cancel run</button>
-              : <button className="primary" disabled={!online || computer.workPaused || !!pending || computer.ownerControl || !prompt.trim()}>Send task</button>}
+              : <button className="primary" disabled={!canSend} aria-keyshortcuts="Enter" title="Send task (Enter)">
+                Send task <kbd className="send-shortcut" aria-hidden="true">↵</kbd>
+              </button>}
           </div>
         </form>
       </section>
@@ -684,9 +748,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             ? <button onClick={() => releaseControl(lease)} disabled={!!pending}>Release control</button>
             : <button onClick={() => takeOver('desktop')} disabled={!online || !!pending || computer.ownerControl}>{running ? 'Cancel and take over' : 'Take over'}</button>)}
         </div>
-        {tab === 'activity' ? <AgentActivity agent={agent} request={api} /> : online && (lease || !computer.ownerControl)
+        {tab === 'activity' ? <AgentActivity agent={agent} request={api} /> : online && (lease || !computer.ownerControl || desktopHandoff)
           ? <Suspense fallback={<div className="screen offline" role="status">Connecting…</div>}>
-            {tab === 'terminal' && lease ? <Shell agent={agent} lease={lease} /> : <Desktop key={lease?.key ?? 'watch'} agent={agent} lease={lease} />}
+            {tab === 'terminal' && lease ? <Shell agent={agent} lease={lease} /> : <Desktop agent={agent} lease={lease} handoff={desktopHandoff} />}
           </Suspense>
           : <div className="screen offline">
             <img src="/brand/port-mascot.png" alt="" />

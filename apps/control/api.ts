@@ -452,7 +452,7 @@ app.server.on('upgrade', async (req, socket, head) => {
   socket.on('error', () => socket.destroy())
   try {
     const url = new URL(req.url ?? '/', 'http://internal')
-    const match = /^\/ws\/agents\/([0-9a-f-]+)\/(watch|control|terminal)$/.exec(url.pathname)
+    const match = /^\/ws\/agents\/([0-9a-f-]+)\/(watch|pointer|control|terminal)$/.exec(url.pathname)
     if (!match || req.headers.origin !== publicOrigin) throw new Error('Origin rejected')
     const hash = hashSession(req.headers.cookie)
     if (!hash) throw new Error('Authentication required')
@@ -471,7 +471,7 @@ app.server.on('upgrade', async (req, socket, head) => {
     requireEnabled(agent)
     const { id } = agent
     const mode = match[2]
-    const key = mode === 'watch' ? '' : z.uuid().parse(url.searchParams.get('lease'))
+    const key = mode === 'watch' || mode === 'pointer' ? '' : z.uuid().parse(url.searchParams.get('lease'))
     const upstream = new WebSocket(runtimeWs('/agents/' + id + '/' + mode), {
       headers: { ...runtimeAuthorization, 'x-openborg-lease': key }, handshakeTimeout: 5000,
     })

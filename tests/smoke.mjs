@@ -105,6 +105,30 @@ const result = await runPrompt(base, 'Read openborg.test and save a report.')
 assert.match(result.output, /OpenBorg Fixture saved/)
 assert.deepEqual(result.activity, ['web', 'shell', 'screenshot'])
 assert.equal((await runPrompt(base, 'Run the split provider key fixture.')).output, 'Before [redacted] after.')
+const longerTask = await runPrompt(base, 'Run the longer task fixture.')
+assert.equal(longerTask.activity.length, 13)
+assert.equal(longerTask.output, 'Completed after thirteen tool turns.')
+
+if (process.env.OPENBORG_TEST_RECOVERY === '1') {
+  compose('exec', '-T', '-e', 'OPENBORG_TEST_AGENT=' + agent.id, 'dispatcher', 'node', '--input-type=module', '-e', `
+    import assert from 'node:assert/strict'
+    import { setTimeout as wait } from 'node:timers/promises'
+    const base = 'http://runtime:3091/agents/' + process.env.OPENBORG_TEST_AGENT
+    const request = (path, method, data) => fetch(base + path, { method,
+      headers: { authorization: 'Bearer ' + process.env.RUNTIME_TOKEN, ...(data ? { 'content-type': 'application/json' } : {}) },
+      body: data && JSON.stringify(data) })
+    const response = await request('/lease', 'POST', { mode: 'run' })
+    assert.equal(response.status, 200)
+    const { key } = await response.json()
+    const tool = request('/tools/' + key, 'POST', { name: 'shell', command: 'sleep 1' })
+    await wait(250)
+    const release = await request('/lease/' + key, 'DELETE')
+    assert.equal((await tool).status, 200)
+    assert.equal(release.status, 204, 'Releasing a run should wait for its active tool')
+  `)
+  const available = await call(base + '/takeover', {})
+  await call(base + '/release', { key: available.key }, { status: 204 })
+}
 const profilePrompt = 'Report the browser profile ID.'
 const profile = (await runPrompt(base, profilePrompt)).output
 assert.match(profile, /^Browser profile [0-9a-f-]{36}$/)

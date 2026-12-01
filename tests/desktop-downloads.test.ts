@@ -29,3 +29,13 @@ test('desktop downloads reject external URLs and assets still processing', () =>
   processing.assets[0].state = 'new'
   assert.equal(selectDesktopDownloads([external, processing]), undefined)
 })
+
+test('desktop downloads prefer the latest complete stable release over a newer preview', () => {
+  const stable = { ...release('v1.0.0', '2026-03-01T00:00:00Z'), prerelease: false }
+  const preview = release('v1.1.0-rc.1', '2026-04-01T00:00:00Z')
+  const complete = selectDesktopDownloads([preview, stable])
+  assert.equal(complete?.version, 'v1.0.0')
+  assert.equal(complete?.preview, false)
+  stable.assets.pop()
+  assert.equal(selectDesktopDownloads([preview, stable])?.version, 'v1.1.0-rc.1')
+})

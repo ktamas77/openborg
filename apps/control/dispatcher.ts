@@ -5,7 +5,7 @@ import { ApiError as GeminiAPIError } from '@google/genai'
 import { runGemini } from './gemini.ts'
 import { runClaude } from './claude.ts'
 import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
-import type { ToolResult } from './model-tools.ts'
+import { taskTurnLimit, TaskTurnLimit, type ToolResult } from './model-tools.ts'
 import { reserveCall } from './spending.ts'
 import { estimateCallMicros, summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
@@ -33,6 +33,7 @@ type Run = {
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
+const maxTurns = taskTurnLimit(process.env.OPENBORG_MAX_TASK_TURNS)
 const auditRetentionDays = vaultAuditRetentionDays(process.env.OPENBORG_VAULT_AUDIT_RETENTION_DAYS)
 const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, openrouter: runOpenRouter, compatible: runCompatible }
 const terminate = () => shutdown.abort()
@@ -47,6 +48,7 @@ async function execute(run: Run) {
   const filter = providerOutputFilter(process.env[providerKey])
   let output = ''
   let saved = ''
+  let separateOutput = false
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
@@ -97,7 +99,7 @@ async function execute(run: Run) {
     const ownerTask = !run.automation_id && !run.mcp_key_id && !run.slack_binding && !run.shared_conversation
     const recipients = ownerTask ? await teamRecipients(run.agent_id) : []
     await runModel[run.provider]({
-      model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
+      model: run.model, maxTurns, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackThread: !!run.slack_thread,
       teamwork: ownerTask, teamCoordinator: ownerTask && run.team_coordinator, teamRecipients: recipients,
       slackConnections: await slackConnections(run.agent_id),
@@ -107,12 +109,19 @@ async function execute(run: Run) {
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: record.output || '(No response)' },
       ]), { role: 'user', content: (run.sender_name ? 'Delegated by ' + JSON.stringify(run.sender_name) + ':\n' : '') + run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
-      output: delta => { output += filter.write(delta) },
+      output: delta => {
+        const text = filter.write(delta)
+        if (!text) return
+        if (separateOutput) output += '\n\n'
+        output += text
+        separateOutput = false
+      },
       beginCall: async (round, request, maxOutput) => {
         signal.throwIfAborted()
         const reserve = estimateCallMicros(run.provider, run.model, request, maxOutput)
         if (!await reserveCall(run.id, run.agent_id, round, run.provider, run.model, reserve)) abort.abort()
         signal.throwIfAborted()
+        separateOutput = !!output
       },
       reportUsage: async (round, usage) => {
         const record = summarizeUsage(run.provider, usage)
@@ -179,7 +188,7 @@ async function execute(run: Run) {
       status = 'failed'
       error = signal.aborted ? 'The task timed out'
         : failure instanceof Anthropic.APIError || failure instanceof OpenAI.APIError || failure instanceof GeminiAPIError ? providerNames[run.provider] + ' API request failed' + (failure.status ? ' (HTTP ' + failure.status + ')' : '')
-        : failure instanceof RuntimeError ? failure.message
+        : failure instanceof RuntimeError || failure instanceof TaskTurnLimit ? failure.message
         : failure instanceof Error && /^(Set (ANTHROPIC|OPENAI|XAI|GEMINI|OPENROUTER|OPENBORG_COMPATIBLE)|Claude reached|(OpenAI(?:-compatible)?|xAI|Gemini|OpenRouter) (reached|did not complete))/.test(failure.message) ? failure.message
         : 'The task could not complete'
     }
@@ -187,7 +196,15 @@ async function execute(run: Run) {
     clearInterval(timer)
     output += filter.finish()
     if (status === 'interrupted') await runtime(base + '/recover', 'POST', {})
-    else if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
+    else if (key) {
+      const leasePath = base + '/lease/' + key
+      try {
+        await runtime(leasePath, 'DELETE')
+      } catch {
+        await sleep(250)
+        await runtime(leasePath, 'DELETE').catch(() => console.error('Could not release agent computer lease'))
+      }
+    }
     await recoverApprovals(run.id)
     if (run.slack_binding) await updateSlackRunSession(run.id, 'active', AbortSignal.timeout(4000))
     await db.query(`

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.3.1
+
+- Tell agents what browser, desktop, and shell access they have, where they can write, and how to check for tools and run workspace-local alternatives.
+- Add platform icons and clearer download rows to the desktop app dialog. Automatically prefer the latest complete stable GitHub release.
+- Say in the MCP keys dialog that an agent template also saves the provider.
+
+## 1.3.0
+
+- Match dropdown fields to the other form controls and enlarge their touch targets.
+- Wait for in-flight tools when releasing agent control and retry a failed lease release. Explain what is blocking takeover.
+- Raise the default task turn limit from 12 to 40, add a server override, and explain how to follow up if it is reached.
+- Follow new reply text with smooth scrolling while the conversation is near the bottom. Preserve the reading position when users scroll up.
+- Keep the desktop visible while switching between watch and takeover.
+- Show a labeled agent pointer and click indicator in live desktop watch mode. Hide them during owner takeover.
+- Send tasks with Enter. Use Option+Enter on Mac or Alt+Enter to insert a new line.
+
+## 1.2.0
+
+- Render agent replies with Markdown headings, lists, links, code, and tables in the conversation. Separate updates from successive model turns.
+
 ## 1.1.0
 
 - Refreshed the README screenshots for the workspace, live desktop takeover, and remote terminal.
@@ -7,6 +27,8 @@
 - Added encrypted off-site agent and installation backups with restic, restore rehearsals, and selected-file sync to private GitHub and Gitea repositories.
 - Added optional daily, weekly, and monthly limits on estimated model spending, with independent agent and installation budgets, remaining amounts, and reset times.
 - Added independent MCP permissions for computer power, pausing work, and routine history. MCP can also create agents from owner-approved templates.
+- Added **Pause work** and **Resume work** in the web workspace to hold an agent’s new tasks without stopping its computer.
+- Added **Load earlier messages** to page back through an agent’s saved conversation in the web workspace.
 - Added opt-in Slack conversation sharing with live task starts and threaded results from web and MCP. The connected clients can pick up context from the same chat.
 - Added agent messages, task delegation, a coordinator designation, and ordered sidebar sections. Owners approve each direction of agent-to-agent access.
 

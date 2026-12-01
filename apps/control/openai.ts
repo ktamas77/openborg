@@ -1,6 +1,6 @@
 import OpenAI from 'openai'
 import type { Response, ResponseCreateParamsStreaming, ResponseInput } from 'openai/resources/responses/responses'
-import { availableTools, systemPrompt, type ModelTurn } from './model-tools.ts'
+import { availableTools, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
 
 export function runOpenAI(turn: ModelTurn) {
   return runResponses(turn, new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 60000, maxRetries: 0 }), 'OpenAI')
@@ -48,7 +48,7 @@ export function runCompatible(turn: ModelTurn) {
 async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | 'xAI' | 'OpenRouter' | 'OpenAI-compatible') {
   const input: ResponseInput = [...turn.history]
   const instructions = systemPrompt(turn)
-  for (let round = 0; round < 12; round++) {
+  for (let round = 0; round < turn.maxTurns; round++) {
     turn.signal.throwIfAborted()
     const request: ResponseCreateParamsStreaming = {
       model: turn.model, instructions, stream: true, store: false,
@@ -112,5 +112,5 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
     }
     if (images.length) input.push({ role: 'user', content: images })
   }
-  throw new Error(provider + ' reached the task turn limit')
+  throw new TaskTurnLimit(turn.maxTurns)
 }

@@ -23,6 +23,7 @@ const workspace = '/workspace'
 const desk = 'borgdesk'
 const shell = 'borgtool'
 const display = ['DISPLAY=:1', 'XAUTHORITY=/tmp/openborg-xauth']
+const pointerCoordinates = z.object({ x: z.int().min(0).max(1919), y: z.int().min(0).max(1079) })
 // shortcut: leases live in this manager, fence them durably before supporting multiple managers.
 const leases = new Map<string, { key: string; mode: 'run' | 'owner'; until: number; clients: Set<WebSocket>; busy: boolean }>()
 const lifecycle = new Set<string>()
@@ -41,7 +42,7 @@ const tools = z.discriminatedUnion('name', [
     selector: z.string().min(1).max(500).optional(), value: z.string().max(2000).optional(),
   }).refine(tool => !tool.action || (!tool.url && !!tool.selector && (tool.action === 'click' || tool.value !== undefined))),
   z.object({ name: z.literal('screenshot') }),
-  z.object({ name: z.literal('click'), x: z.int().min(0).max(1919), y: z.int().min(0).max(1079) }),
+  pointerCoordinates.extend({ name: z.literal('click') }),
   // oxlint-disable-next-line no-control-regex -- Control keys use the separate key tool.
   z.object({ name: z.literal('type'), text: z.string().min(1).max(1500).regex(/^[^\u0000-\u001f\u007f]*$/u) }),
   z.object({ name: z.literal('key'), key: z.enum(['Return', 'Escape', 'Tab', 'BackSpace', 'Up', 'Down', 'Left', 'Right', 'ctrl+l', 'ctrl+s', 'ctrl+t', 'ctrl+w', 'alt+F4']) }),
@@ -54,11 +55,21 @@ function authorized(mode: 'owner' | 'run', value?: string) {
   return actual.length === expected.length && timingSafeEqual(actual, expected)
 }
 
+const pointerWatchers = new Map<string, Set<WebSocket>>()
+function broadcastPointer(id: string, coordinates: z.infer<typeof pointerCoordinates> | null) {
+  const payload = JSON.stringify(coordinates)
+  for (const client of pointerWatchers.get(id) ?? []) {
+    if (client.readyState !== WebSocket.OPEN || client.bufferedAmount > 8192) client.terminate()
+    else client.send(payload)
+  }
+}
+
 function state(id: string) {
   const lease = leases.get(id)
   if (lease && lease.until <= Date.now() && !lease.busy) {
     for (const socket of lease.clients) socket.close(1008, 'Lease expired')
     leases.delete(id)
+    if (lease.mode === 'run') broadcastPointer(id, null)
     return
   }
   return lease
@@ -308,6 +319,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/halt', async (request, reply) 
   halted.add(id)
   for (const client of leases.get(id)?.clients ?? []) client.terminate()
   for (const client of watchers.get(id) ?? []) client.terminate()
+  broadcastPointer(id, null)
   leases.delete(id)
   const deadline = Date.now() + 15000
   while (lifecycle.has(id) && Date.now() < deadline) await delay(100)
@@ -322,6 +334,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/recover', async (request, repl
   lifecycle.add(id)
   try {
     leases.delete(id)
+    broadcastPointer(id, null)
     for (const client of watchers.get(id) ?? []) client.terminate()
     await stop(id)
     return reply.code(204).send()
@@ -336,7 +349,11 @@ app.post<{ Params: { id: string } }>('/agents/:id/resume', async (request, reply
 app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
   const { resolution, profile } = startSchema.omit({ action: true }).parse(request.body)
-  if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
+  if (halted.has(id) || lifecycle.has(id)) return reply.code(409).send({ error: 'Wait for the computer operation to finish' })
+  const current = state(id)
+  if (current) return reply.code(409).send({ error: current.mode === 'run'
+    ? 'The agent is still finishing a task. Try taking over again in a moment.'
+    : 'Another session has keyboard and mouse control.' })
   lifecycle.add(id)
   try {
     await start(id, resolution, profile)
@@ -380,12 +397,18 @@ app.delete<{ Params: { id: string; key: string } }>('/agents/:id/lease/:key', as
   const lease = state(id)
   if (lease?.key !== request.params.key) return reply.code(204).send()
   if (!authorized(lease.mode, request.headers.authorization)) return reply.code(403).send({ error: 'Invalid lease role' })
+  const deadline = Date.now() + 28_000
+  while (lease.busy && leases.get(id) === lease && Date.now() < deadline) await delay(50)
+  if (leases.get(id) !== lease) return reply.code(204).send()
   if (lease.busy) return reply.code(409).send({ error: 'A tool is still finishing' })
   for (const client of lease.clients) client.terminate()
   if (lease.mode === 'owner') {
     await capture(id, ['pkill', '-KILL', '-u', shell], shell).catch(() => {})
   }
-  if (leases.get(id) === lease) leases.delete(id)
+  if (leases.get(id) === lease) {
+    leases.delete(id)
+    if (lease.mode === 'run') broadcastPointer(id, null)
+  }
   return reply.code(204).send()
 })
 
@@ -405,11 +428,22 @@ app.post<{ Params: { id: string; key: string } }>('/agents/:id/tools/:key', asyn
         return { image: frame.output.toString('base64') }
       }
       case 'web': {
+        // Playwright may still be waiting for navigation after the request pipe closes.
         const result = await capture(id, ['timeout', '24', '/bin/sh', '-c',
-          'printf "%s" "$1" | socat - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down',
-          'openborg', JSON.stringify(tool)])
+          'printf "%s" "$1" | socat -t 23 - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down',
+          'openborg', JSON.stringify({ ...tool, trackPointer: tool.action === 'click' })])
         if (result.exitCode || result.truncated) return { text: 'Browser automation failed' }
-        return { text: result.output.toString() }
+        const response = result.output.toString()
+        if (tool.action !== 'click') return { text: response }
+        let browserReply
+        try { browserReply = JSON.parse(response) } catch { return { text: response } }
+        if (!browserReply || typeof browserReply !== 'object') return { text: response }
+        const { pointer, ...page } = browserReply
+        const coordinates = pointerCoordinates.safeParse(pointer)
+        if (coordinates.success && state(id) === lease && !halted.has(id)) {
+          broadcastPointer(id, coordinates.data)
+        }
+        return { text: JSON.stringify(page) }
       }
       case 'shell': {
         try {
@@ -419,8 +453,13 @@ app.post<{ Params: { id: string; key: string } }>('/agents/:id/tools/:key', asyn
           await capture(id, ['pkill', '-KILL', '-u', shell], shell)
         }
       }
-      case 'click':
-        return await input(id, ['mousemove', String(tool.x), String(tool.y), 'click', '1'])
+      case 'click': {
+        const inputResult = await input(id, ['mousemove', String(tool.x), String(tool.y), 'click', '1'])
+        if (inputResult.text === 'Desktop input sent' && state(id) === lease && !halted.has(id)) {
+          broadcastPointer(id, { x: tool.x, y: tool.y })
+        }
+        return inputResult
+      }
       case 'type':
         return await input(id, ['type', '--clearmodifiers', '--delay', '1', '--', tool.text])
       case 'key':
@@ -438,32 +477,38 @@ async function input(id: string, args: string[]) {
 
 app.server.on('upgrade', (req, socket, head) => {
   const path = new URL(req.url ?? '/', 'http://runtime').pathname
-  const match = /^\/agents\/([0-9a-f-]+)\/(watch|control|terminal)$/.exec(path)
+  const match = /^\/agents\/([0-9a-f-]+)\/(watch|pointer|control|terminal)$/.exec(path)
   if (!match || !idSchema.safeParse(match[1]).success || !authorized('owner', req.headers.authorization)) {
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
     return
   }
   const [, id, mode] = match
   const lease = state(id)
-  if (halted.has(id) || (mode === 'watch' && lease?.mode === 'owner') || (mode !== 'watch' &&
+  const readOnly = mode === 'watch' || mode === 'pointer'
+  if (halted.has(id) || (readOnly && lease?.mode === 'owner') || (!readOnly &&
       (lease?.mode !== 'owner' || lease.key !== req.headers['x-openborg-lease']))) {
     socket.end('HTTP/1.1 403 Forbidden\r\n\r\n')
     return
   }
   ws.handleUpgrade(req, socket, head, async client => {
-    if (mode === 'watch') {
-      let viewers = watchers.get(id)
-      if (!viewers) watchers.set(id, viewers = new Set())
+    if (readOnly) {
+      const pool = mode === 'pointer' ? pointerWatchers : watchers
+      let viewers = pool.get(id)
+      if (!viewers) pool.set(id, viewers = new Set())
       viewers.add(client)
       client.on('close', () => {
         viewers.delete(client)
-        if (!viewers.size) watchers.delete(id)
+        if (!viewers.size) pool.delete(id)
       })
     } else {
       lease?.clients.add(client)
       client.on('close', () => lease?.clients.delete(client))
     }
     client.on('error', () => client.terminate())
+    if (mode === 'pointer') {
+      client.on('message', () => client.close(1008, 'Pointer stream is read only'))
+      return
+    }
     let forward: ((data: Buffer) => void) | undefined
     const pending: Buffer[] = []
     let pendingSize = 0
@@ -503,7 +548,10 @@ const watchers = new Map<string, Set<WebSocket>>()
 app.addHook('onSend', async (request, reply) => {
   if (request.method === 'POST' && request.url.endsWith('/lease') && reply.statusCode === 200) {
     const id = (request.params as { id: string }).id
-    if (state(id)?.mode === 'owner') for (const client of watchers.get(id) ?? []) client.terminate()
+    if (state(id)?.mode === 'owner') {
+      for (const client of watchers.get(id) ?? []) client.terminate()
+      for (const client of pointerWatchers.get(id) ?? []) client.terminate()
+    }
   }
 })
 

@@ -163,6 +163,7 @@ createServer(async (request, response) => {
   const sheetOnly = /^Propose a Sheet update using ([0-9a-f-]{36})\.$/.exec(messages[promptIndex]?.content)
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
+  let progress
   const [slackPrompt, reactions] = (messages[promptIndex]?.content ?? '').split('\n\nRecent emoji reactions from the Slack thread: ')
   const pull = /^Track example\/openborg-fixture #42 with ([a-f0-9-]{36})\.$/.exec(slackPrompt)
   const reschedule = /^Please (move|make|pause|resume) "([^"]+)" (.+)\.$/.exec(slackPrompt)
@@ -171,7 +172,42 @@ createServer(async (request, response) => {
   const echoedKey = keyEcho && (request.headers['x-api-key'] ||
     /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1])
   const teamwork = /^Teamwork fixture ([a-f0-9-]{36}) ([a-f0-9-]{36})\.$/.exec(slackPrompt)
-  if (teamwork) {
+  if (slackPrompt === 'Run the longer task fixture.') {
+    if (!payload.system.includes('default home and the system filesystem are read-only') ||
+        !payload.system.includes('private /workspace') || !payload.system.includes('set HOME for that command') ||
+        !payload.system.includes('Check available tools before promising to use them')) return response.writeHead(422).end()
+    block = priorAssistantTurns < 13 ? call('toolu_longer_' + priorAssistantTurns, 'list_routines', {})
+      : { type: 'text', text: 'Completed after thirteen tool turns.' }
+  } else if (slackPrompt === 'Show the agent pointer fixture.') {
+    if (!priorAssistantTurns) block = call('toolu_pointer_open', 'web', { url: 'http://openborg.test/' })
+    else if (priorAssistantTurns === 1) block = call('toolu_pointer_web', 'web', { action: 'click', selector: 'h1' })
+    else if (priorAssistantTurns === 2) block = call('toolu_pointer_desktop', 'click', { x: 170, y: 210 })
+    else {
+      await new Promise(resolve => setTimeout(resolve, 600))
+      block = { type: 'text', text: 'Agent clicks completed.' }
+    }
+  } else if (slackPrompt === 'Show the formatted reply fixture.') {
+    if (!priorAssistantTurns) {
+      progress = 'Looking up the sample listings.'
+      block = call('toolu_formatted', 'shell', { command: 'pwd' })
+    } else {
+      block = { type: 'text', text: [
+        '### Sample listings',
+        '',
+        '| Model | Price |',
+        '| --- | --- |',
+        '| MacBook Pro | **320,000 Ft** |',
+        '',
+        '- See [the source](https://example.com/listings).',
+        '',
+        '![Remote image](https://example.com/pixel.png)',
+        '',
+        '<img src="https://example.com/raw-pixel.png">',
+        '',
+        '[Blocked link](javascript:alert%281%29)',
+      ].join('\n') }
+    }
+  } else if (teamwork) {
     if (!tools.some(tool => tool.name === 'message_agent') || !tools.some(tool => tool.name === 'delegate_task') ||
         !payload.system.includes('designated you as coordinator')) return response.writeHead(422).end()
     const content = 'The verified handoff message.'
@@ -314,15 +350,21 @@ createServer(async (request, response) => {
   const tool = block.type === 'tool_use'
   response.writeHead(200, { 'content-type': 'text/event-stream' })
   event('message_start', { message: { id: 'msg_smoke', type: 'message', role: 'assistant', content: [], stop_reason: null, stop_sequence: null, model, usage: { input_tokens: 1, output_tokens: 0 } } })
-  event('content_block_start', { index: 0, content_block: { ...block, ...(tool ? { input: {} } : { text: '' }) } })
+  if (progress) {
+    event('content_block_start', { index: 0, content_block: { type: 'text', text: '' } })
+    event('content_block_delta', { index: 0, delta: { type: 'text_delta', text: progress } })
+    event('content_block_stop', { index: 0 })
+  }
+  const index = progress ? 1 : 0
+  event('content_block_start', { index, content_block: { ...block, ...(tool ? { input: {} } : { text: '' }) } })
   if (echoedKey) {
     for (const text of ['Before ' + echoedKey.slice(0, 4), echoedKey.slice(4) + ' after.']) {
-      event('content_block_delta', { index: 0, delta: { type: 'text_delta', text } })
+      event('content_block_delta', { index, delta: { type: 'text_delta', text } })
     }
   } else {
-    event('content_block_delta', { index: 0, delta: tool ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } : { type: 'text_delta', text: block.text } })
+    event('content_block_delta', { index, delta: tool ? { type: 'input_json_delta', partial_json: JSON.stringify(block.input) } : { type: 'text_delta', text: block.text } })
   }
-  event('content_block_stop', { index: 0 })
+  event('content_block_stop', { index })
   event('message_delta', { delta: { stop_reason: tool ? 'tool_use' : 'end_turn', stop_sequence: null }, usage: { output_tokens: 1 } })
   event('message_stop', {})
   response.end()

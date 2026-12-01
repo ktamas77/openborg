@@ -58,6 +58,9 @@ Custom MCP requires an owner-configured endpoint allowlist and HTTPS. The broker
 - Revocation blocks future GitHub tool calls. A request already authorized may finish. Invalidate broker sessions where supported. Rotate previously exposed keys and revoke provider tokens as applicable. Browser cookies already issued by a website may require explicit logout or profile reset.
 - Redact at the source before persistence. The dispatcher removes the current provider’s literal API key from run output even when split across stream chunks. The filter also covers run errors and provider-reported model names. Omit credentials, raw environment, authorization headers, live desktop frames and raw provider exchanges from default logs. Audit who or what requested access, the grant, timestamps, and decisions. New denial records include the recognized operation when available and omit unapproved resource identifiers. Protect backups, profile volumes, artifacts, and user transcripts as sensitive data.
 
+- Agent pointer events share the authenticated desktop watch boundary. Only clicks from an active run are reported, and the stream ends at owner takeover. When a run ends, release waits for in-flight tool work before another lease is admitted. The current viewer can hold its last visible desktop frame briefly in memory while switching modes. The frame stays in that tab and is discarded when the replacement stream draws or the handoff times out.
+- The conversation displays model output as Markdown. The renderer ignores raw HTML, loads no remote images, and allows only HTTP and HTTPS links.
+
 ## Operations
 
 Vault audit records are retained by default. Operators can set a retention period for the live audit history and apply separate retention to exported archives and backups. [Vault audit retention](DEPLOYMENT.md#vault-audit-retention)
@@ -72,13 +75,13 @@ An OpenAI-compatible endpoint is a deployment setting. Use an endpoint you trust
 
 Emergency stop disables new runs, fences the active lease, cancels the provider request, stops worker execution, and closes desktop and terminal sessions for that agent. State persists across API restarts and existing volumes are preserved. A third-party request already accepted may finish. Slack proposals expire on cancellation. Unconfirmed writes require review and are never replayed automatically. Sheets writes use RAW input so approved strings are stored as literal values. Dispatcher recovery fences orphaned worker execution before another agent run can use that desktop. Test cross-agent access denial, public port exposure, monitor-only input rejection, resource exhaustion, secret disclosure through tool results, and malicious page instructions before release.
 
-Distribute pinned images, scan dependencies, and run backup restore drills. Use the filesystem quota procedure for persistent storage. Compose also caps guest tmpfs, memory, CPU, processes, and log growth. See the [deployment guide](DEPLOYMENT.md#network-and-storage-limits).
+Distribute pinned images, scan dependencies, and run backup restore drills. Use the filesystem quota procedure for persistent storage. The runtime manager also caps each guest’s tmpfs, memory, CPU, processes, and log growth. See the [deployment guide](DEPLOYMENT.md#network-and-storage-limits).
 
 
 ## Agent-to-agent access
 
 Teamwork requires an explicit grant for each sender, recipient, and action. The coordinator designation and sidebar sections confer no permissions. The dispatcher accepts teamwork tools only in owner workspace tasks and their delegated descendants. Agents exchange text and delegated results, and each agent keeps its own workspace, provider settings, and connector grants. A task may delegate at most twice and a delegation chain may hand off twice. The server rejects delegation cycles and revoked grants. Repeating the same transfer in one run reuses the recorded result. Revocation affects new transfers and queued delegations. Recipients treat messages and tool output as untrusted data.
 
-Inbound MCP keys scope computer power, work pausing, and routine history independently. Agent creation requires an all-agent key with an active owner-approved template. Templates copy only model, instructions, and resolution.
+Inbound MCP keys scope computer power, work pausing, and routine history independently. Agent creation requires an all-agent key with an active owner-approved template. Templates copy only provider, model, instructions, and resolution.
 
 Off-site backups use a separate restic key. Protect the restic password, vault key, and deployment secrets separately from the object store. Backups can contain browser sessions and local files. A standalone restore starts with new work and saved routines paused and requires connector reauthorization. Selected-file Git sync is an owner-only host command with a no-write preview and an explicit push to a verified private destination.

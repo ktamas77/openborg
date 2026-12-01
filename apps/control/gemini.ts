@@ -1,5 +1,5 @@
 import { GoogleGenAI, FinishReason, type Content, type Part, type GenerateContentResponseUsageMetadata } from '@google/genai'
-import { availableTools, systemPrompt, type ModelTurn } from './model-tools.ts'
+import { availableTools, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
 
 export async function runGemini(turn: ModelTurn) {
   const api = new GoogleGenAI({
@@ -13,7 +13,7 @@ export async function runGemini(turn: ModelTurn) {
   const functionDeclarations = availableTools(turn).map(tool => ({
     name: tool.name, description: tool.description, parametersJsonSchema: tool.input_schema,
   }))
-  for (let round = 0; round < 12; round++) {
+  for (let round = 0; round < turn.maxTurns; round++) {
     turn.signal.throwIfAborted()
     const request = {
       model: turn.model, contents,
@@ -64,5 +64,5 @@ export async function runGemini(turn: ModelTurn) {
     if (!results.length) return
     contents.push({ role: 'model', parts }, { role: 'user', parts: results })
   }
-  throw new Error('Gemini reached the task turn limit')
+  throw new TaskTurnLimit(turn.maxTurns)
 }

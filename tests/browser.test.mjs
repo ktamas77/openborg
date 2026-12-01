@@ -143,6 +143,9 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
     const href = await link.getAttribute('href')
     assert.ok(href.startsWith('https://github.com/ktamas77/openborg/releases/download/') && href.endsWith(suffix))
   }
+  const platforms = await downloads.locator('.platform-icon use').evaluateAll(nodes => nodes.map(node => node.getAttribute('href')))
+  assert.deepEqual(platforms, ['apple', 'apple', 'windows', 'linux'].map(name => '/brand/os-icons.svg#' + name))
+  assert.equal((await page.request.get(origin + '/brand/os-icons.svg')).status(), 200)
   await downloads.getByRole('link', { name: 'Checksums' }).waitFor()
   await downloads.getByRole('button', { name: 'Close', exact: true }).click()
 
@@ -244,6 +247,14 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const manualFirst = 'Renamed Browser A ' + suffix
   const first = 'Proposed Browser A ' + suffix
   const second = 'Browser check B ' + suffix
+  const clicks = []
+  page.on('websocket', socket => {
+    if (!socket.url().endsWith('/pointer')) return
+    socket.on('framereceived', ({ payload }) => {
+      const coordinates = JSON.parse(payload.toString())
+      if (coordinates) clicks.push(coordinates)
+    })
+  })
   await boot(originalFirst)
   const controls = page.getByRole('group', { name: 'Computer controls' })
   const status = await controls.getByRole('status').boundingBox()
@@ -277,6 +288,45 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await proposal.getByRole('button', { name: 'Allow once' }).click()
   await page.getByRole('heading', { name: first, exact: true }).waitFor()
   await page.getByText('The owner can review it in the OpenBorg conversation.', { exact: false }).waitFor()
+  const composer = page.getByRole('textbox', { name: 'Message ' + first })
+  await composer.fill('Draft')
+  await composer.press('Alt+Enter')
+  assert.equal(await composer.inputValue(), 'Draft\n')
+  await composer.fill('Show the agent pointer fixture.')
+  const sendTask = page.getByRole('button', { name: 'Send task', exact: true })
+  await waitFor(async () => await sendTask.count() && await sendTask.isEnabled(), 'composer ready after rename')
+  await composer.press('Enter')
+  const agentPointer = page.locator('.agent-pointer')
+  await agentPointer.waitFor()
+  await waitFor(() => clicks.length === 2, 'two agent click positions')
+  assert.ok(clicks[0].x > 500 && clicks[0].x < 800 && clicks[0].y > 70 && clicks[0].y < 220, 'Browser click should land on the rendered heading')
+  assert.deepEqual(clicks[1], { x: 170, y: 210 })
+  await desktopConversation.getByText('Agent clicks completed.', { exact: true }).waitFor()
+  await agentPointer.waitFor({ state: 'hidden' })
+  await composer.fill('Show the formatted reply fixture.')
+  await page.getByRole('button', { name: 'Send task', exact: true }).click()
+  const formatted = page.locator('.run').filter({ hasText: 'Show the formatted reply fixture.' })
+  await formatted.getByText('completed', { exact: true }).waitFor()
+  await formatted.getByText('Looking up the sample listings.', { exact: true }).waitFor()
+  await formatted.getByRole('heading', { name: 'Sample listings', exact: true }).waitFor()
+  const table = formatted.getByRole('table')
+  await table.getByRole('columnheader', { name: 'Price', exact: true }).waitFor()
+  assert.equal(await table.locator('strong').textContent(), '320,000 Ft')
+  assert.equal(await formatted.getByRole('link', { name: 'the source' }).getAttribute('href'), 'https://example.com/listings')
+  assert.equal(await formatted.getByRole('link', { name: 'Blocked link' }).count(), 0)
+  assert.equal(await formatted.locator('img').count(), 0)
+  const history = desktopConversation.locator('.history')
+  await waitFor(() => history.evaluate(pane => pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2), 'conversation scroll to end')
+  await history.evaluate(pane => {
+    pane.scrollTop = 0
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  const background = await page.request.post(origin + '/api/agents/' + originalId + '/runs', {
+    headers: { origin }, data: { prompt: 'Run the split provider key fixture.' },
+  })
+  assert.equal(background.status(), 201)
+  await desktopConversation.getByText('Before [redacted] after.', { exact: true }).waitFor()
+  assert.ok(await history.evaluate(pane => pane.scrollTop < 2), 'An incoming reply should preserve the reading position')
   const ownerPost = (path, data) => page.request.post(origin + path, { data, headers: { origin } })
   const agentsList = await (await page.request.get(origin + '/api/agents')).json()
   const firstId = agentsList.find(agent => agent.name === first).id
@@ -399,9 +449,26 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await files.getByRole('link', { name: 'Download notes.txt' }).click()
   assert.equal((await downloadStarted).suggestedFilename(), 'notes.txt')
   await files.getByRole('button', { name: 'Close', exact: true }).click()
+  const retainedFrame = page.locator('.desktop-handoff')
+  async function switchDesktop(button, endpoint, label) {
+    await page.route('**/agents/*/' + endpoint, async route => {
+      const response = await route.fetch()
+      try {
+        await retainedFrame.waitFor({ timeout: 2000 })
+        assert.ok(await retainedFrame.evaluate(canvas =>
+          canvas.getContext('2d').getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data[3]
+        ), 'The last visible frame should remain while changing input mode')
+      } finally { await route.fulfill({ response }) }
+    }, { times: 1 })
+    await page.getByRole('button', { name: button, exact: true }).click()
+    await page.getByLabel(label).locator('canvas').waitFor()
+    await retainedFrame.waitFor({ state: 'hidden' })
+    await page.locator('.screen-message').waitFor({ state: 'hidden' })
+  }
+  await switchDesktop('Take over', 'takeover', 'Controllable Linux desktop')
+  assert.equal(await agentPointer.isVisible(), false, 'Owner takeover must hide the agent pointer')
+  await switchDesktop('Release control', 'release', 'Read-only Linux desktop')
   await page.getByRole('button', { name: 'Take over', exact: true }).click()
-  await page.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()
-  await page.locator('.screen-message').waitFor({ state: 'hidden' })
   await page.getByText('Keyboard and mouse enabled', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Emergency stop', exact: true }).click()
   await page.getByRole('button', { name: 'Resume agent', exact: true }).waitFor()
@@ -419,6 +486,8 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const model = page.getByRole('dialog', { name: 'Agent model' })
   await model.getByLabel('Provider', { exact: true }).selectOption('openai')
   const modelPicker = model.getByLabel('Model', { exact: true })
+  assert.ok((await modelPicker.boundingBox()).height >= 39)
+  assert.equal(await modelPicker.evaluate(select => getComputedStyle(select).appearance), 'none')
   const refresh = model.getByRole('button', { name: 'Refresh model list' })
   await modelPicker.locator('option[value="gpt-6.2-sol"]').waitFor({ state: 'attached' })
   assert.equal(await modelPicker.locator('option[value="gpt-6.2-realtime"]').count(), 0)
@@ -459,6 +528,9 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const computer = phone.getByRole('region', { name: 'Agent computer' })
   const conversation = phone.getByRole('region', { name: 'Conversation' })
   await conversation.getByText('Google Sheets confirmed the update.', { exact: true }).waitFor()
+  const phoneTable = conversation.getByRole('region', { name: 'Response table' })
+  await phoneTable.getByRole('cell', { name: '320,000 Ft', exact: true }).waitFor()
+  assert.ok(await phoneTable.evaluate(node => node.clientWidth <= node.closest('.message').clientWidth))
   const layout = await phone.evaluate(() => ({
     desktop: document.querySelector('.desktop').getBoundingClientRect().top,
     conversation: document.querySelector('.conversation').getBoundingClientRect().top,
@@ -739,7 +811,7 @@ test('working avatars animate off focus and respect reduced motion', { timeout: 
 
   const browser = await chromium.launch()
   t.after(() => browser.close())
-  const page = await browser.newPage({ reducedMotion: 'no-preference' })
+  const page = await browser.newPage()
   await page.goto(origin)
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
@@ -750,15 +822,16 @@ test('working avatars animate off focus and respect reduced motion', { timeout: 
   const workingAvatar = workingButton.locator('.avatar-working')
   assert.equal(await workingAvatar.count(), 0)
 
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const run = await request(base + '/runs', { prompt: 'Start the emergency stop fixture.' }, 201)
   await workingAvatar.waitFor()
   assert.equal(await idleButton.getAttribute('aria-current'), 'page')
   assert.equal(await idleButton.locator('.avatar-working').count(), 0)
   assert.equal(await workingButton.getAttribute('aria-describedby'), 'agent-working')
   const animation = () => workingAvatar.evaluate(node => getComputedStyle(node, '::after').animationName)
-  assert.equal(await animation(), 'avatar-working')
+  await waitFor(async () => await animation() === 'avatar-working', 'working avatar animation', 5000)
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  assert.equal(await animation(), 'none')
+  await waitFor(async () => await animation() === 'none', 'reduced-motion avatar', 5000)
   assert.equal(await workingAvatar.evaluate(node => getComputedStyle(node, '::after').borderTopWidth), '1px')
 
   await waitFor(async () => (await request(base + '/runs'))

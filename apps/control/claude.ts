@@ -1,13 +1,13 @@
 import Anthropic from '@anthropic-ai/sdk'
 
-import { availableTools, systemPrompt, type ModelTurn } from './model-tools.ts'
+import { availableTools, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
 
 export async function runClaude(turn: ModelTurn, client?: Anthropic) {
   const api = client ?? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 60000, maxRetries: 0 })
   const messages: Anthropic.MessageParam[] = [...turn.history]
   const system = systemPrompt(turn)
   const tools = availableTools(turn)
-  for (let round = 0; round < 12; round++) {
+  for (let round = 0; round < turn.maxTurns; round++) {
     turn.signal.throwIfAborted()
     const request = { model: turn.model, system, max_tokens: 1800, tools, messages }
     await turn.beginCall(round, request, request.max_tokens)
@@ -43,5 +43,5 @@ export async function runClaude(turn: ModelTurn, client?: Anthropic) {
     }
     messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: results })
   }
-  throw new Error('Claude reached the task turn limit')
+  throw new TaskTurnLimit(turn.maxTurns)
 }
