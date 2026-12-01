@@ -1,9 +1,25 @@
 import type { ProviderUsage } from './usage.ts'
 import { serviceKinds, services, type ServiceKind } from './service-kinds.ts'
 
+export function taskTurnLimit(setting: string | undefined) {
+  if (!setting) return 40
+  if (setting === '0') return Number.POSITIVE_INFINITY
+  if (!/^[1-9]\d{0,2}$/.test(setting) || Number(setting) > 128) {
+    throw new Error('OPENBORG_MAX_TASK_TURNS must be 0 or a whole number from 1 to 128')
+  }
+  return Number(setting)
+}
+
+export class TaskTurnLimit extends Error {
+  constructor(turns: number) {
+    super(`This task reached its ${turns}-turn limit. Send a follow-up with the part you want the agent to finish.`)
+  }
+}
+
 export type ToolResult = { text?: string; image?: string }
 export type ModelTurn = {
   model: string
+  maxTurns: number
   instructions: string
   slackThread?: boolean
   teamwork?: boolean

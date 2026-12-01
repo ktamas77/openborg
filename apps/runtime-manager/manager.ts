@@ -427,7 +427,10 @@ app.post<{ Params: { id: string; key: string } }>('/agents/:id/tools/:key', asyn
         if (result.exitCode || result.truncated) return { text: 'Browser automation failed' }
         const response = result.output.toString()
         if (tool.action !== 'click') return { text: response }
-        const { pointer, ...page } = JSON.parse(response)
+        let browserReply
+        try { browserReply = JSON.parse(response) } catch { return { text: response } }
+        if (!browserReply || typeof browserReply !== 'object') return { text: response }
+        const { pointer, ...page } = browserReply
         const coordinates = pointerCoordinates.safeParse(pointer)
         if (coordinates.success && state(id) === lease && !halted.has(id)) {
           broadcastPointer(id, coordinates.data)

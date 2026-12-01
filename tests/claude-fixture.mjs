@@ -172,7 +172,10 @@ createServer(async (request, response) => {
   const echoedKey = keyEcho && (request.headers['x-api-key'] ||
     /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1])
   const teamwork = /^Teamwork fixture ([a-f0-9-]{36}) ([a-f0-9-]{36})\.$/.exec(slackPrompt)
-  if (slackPrompt === 'Show the agent pointer fixture.') {
+  if (slackPrompt === 'Run the longer task fixture.') {
+    block = priorAssistantTurns < 13 ? call('toolu_longer_' + priorAssistantTurns, 'list_routines', {})
+      : { type: 'text', text: 'Completed after thirteen tool turns.' }
+  } else if (slackPrompt === 'Show the agent pointer fixture.') {
     if (!priorAssistantTurns) block = call('toolu_pointer_open', 'web', { url: 'http://openborg.test/' })
     else if (priorAssistantTurns === 1) block = call('toolu_pointer_web', 'web', { action: 'click', selector: 'h1' })
     else if (priorAssistantTurns === 2) block = call('toolu_pointer_desktop', 'click', { x: 170, y: 210 })

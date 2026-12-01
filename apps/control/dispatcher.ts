@@ -5,7 +5,7 @@ import { ApiError as GeminiAPIError } from '@google/genai'
 import { runGemini } from './gemini.ts'
 import { runClaude } from './claude.ts'
 import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
-import type { ToolResult } from './model-tools.ts'
+import { taskTurnLimit, TaskTurnLimit, type ToolResult } from './model-tools.ts'
 import { reserveCall } from './spending.ts'
 import { estimateCallMicros, summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
@@ -33,6 +33,7 @@ type Run = {
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
+const maxTurns = taskTurnLimit(process.env.OPENBORG_MAX_TASK_TURNS)
 const auditRetentionDays = vaultAuditRetentionDays(process.env.OPENBORG_VAULT_AUDIT_RETENTION_DAYS)
 const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, openrouter: runOpenRouter, compatible: runCompatible }
 const terminate = () => shutdown.abort()
@@ -98,7 +99,7 @@ async function execute(run: Run) {
     const ownerTask = !run.automation_id && !run.mcp_key_id && !run.slack_binding && !run.shared_conversation
     const recipients = ownerTask ? await teamRecipients(run.agent_id) : []
     await runModel[run.provider]({
-      model: run.model, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
+      model: run.model, maxTurns, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackThread: !!run.slack_thread,
       teamwork: ownerTask, teamCoordinator: ownerTask && run.team_coordinator, teamRecipients: recipients,
       slackConnections: await slackConnections(run.agent_id),
@@ -187,7 +188,7 @@ async function execute(run: Run) {
       status = 'failed'
       error = signal.aborted ? 'The task timed out'
         : failure instanceof Anthropic.APIError || failure instanceof OpenAI.APIError || failure instanceof GeminiAPIError ? providerNames[run.provider] + ' API request failed' + (failure.status ? ' (HTTP ' + failure.status + ')' : '')
-        : failure instanceof RuntimeError ? failure.message
+        : failure instanceof RuntimeError || failure instanceof TaskTurnLimit ? failure.message
         : failure instanceof Error && /^(Set (ANTHROPIC|OPENAI|XAI|GEMINI|OPENROUTER|OPENBORG_COMPATIBLE)|Claude reached|(OpenAI(?:-compatible)?|xAI|Gemini|OpenRouter) (reached|did not complete))/.test(failure.message) ? failure.message
         : 'The task could not complete'
     }

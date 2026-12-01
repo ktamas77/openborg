@@ -6,6 +6,10 @@ OpenBorg runs the same Compose stack on local Docker and Ubuntu 24.04 VMs. Base,
 
 Run `bin/openborg install` from a checkout with Docker and Compose. It creates a private `.env` on first run and waits for the stack to become healthy. Running it again uses your existing configuration. For a plain Docker installation, open `http://localhost:4080` and read the owner password from `.env`.
 
+## Task limits
+
+A task can make up to 40 model calls by default. In `.env`, set `OPENBORG_MAX_TASK_TURNS` to a whole number from 1 to 128, or set it to `0` to remove the call count cap. Run `docker compose up -d dispatcher` to apply the change. The five-minute task timeout and configured spending limits still apply.
+
 ## Desktop app
 
 In the web workspace, open **Settings → Desktop app** to find the latest published set of installers and its `SHA256SUMS`. Choose the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. OpenBorg 1.0.0 ships notarized Apple Silicon and Intel DMGs, a Linux package with a detached OpenPGP signature, and an unsigned Windows installer. Windows may prompt for approval at installation. [GitHub Releases](https://github.com/ktamas77/openborg/releases)

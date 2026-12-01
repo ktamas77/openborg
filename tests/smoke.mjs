@@ -105,6 +105,9 @@ const result = await runPrompt(base, 'Read openborg.test and save a report.')
 assert.match(result.output, /OpenBorg Fixture saved/)
 assert.deepEqual(result.activity, ['web', 'shell', 'screenshot'])
 assert.equal((await runPrompt(base, 'Run the split provider key fixture.')).output, 'Before [redacted] after.')
+const longerTask = await runPrompt(base, 'Run the longer task fixture.')
+assert.equal(longerTask.activity.length, 13)
+assert.equal(longerTask.output, 'Completed after thirteen tool turns.')
 const profilePrompt = 'Report the browser profile ID.'
 const profile = (await runPrompt(base, profilePrompt)).output
 assert.match(profile, /^Browser profile [0-9a-f-]{36}$/)

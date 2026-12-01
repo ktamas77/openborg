@@ -2,6 +2,7 @@
 
 ## 1.3.0
 
+- Raise the default task turn limit from 12 to 40, add a server override, and explain how to follow up if it is reached.
 - Follow new reply text with smooth scrolling while the conversation is near the bottom. Preserve the reading position when users scroll up.
 - Keep the desktop visible while switching between watch and takeover.
 - Show a labeled agent pointer and click indicator in live desktop watch mode. Hide them during owner takeover.
