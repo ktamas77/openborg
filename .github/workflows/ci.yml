@@ -57,8 +57,23 @@ jobs:
         run: |
           sudo apt-get install -y xfsprogs
           sudo bash tests/quota.sh
+      - name: Cache browser system packages
+        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ~/browser-packages
+          # Raise v1 to discard every saved set.
+          key: browser-packages-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: browser-packages-v1-${{ runner.os }}-
       - name: Install the browser for UI tests
-        run: npm exec -- playwright-core install --with-deps chromium webkit
+        run: |
+          # The Ubuntu mirror can take over 20 minutes for these packages. Reuse earlier downloads.
+          mkdir -p ~/browser-packages
+          sudo find ~/browser-packages -name '*.deb' -exec cp -t /var/cache/apt/archives {} +
+          npm exec -- playwright-core install --with-deps chromium webkit
+          sudo apt-get autoclean
+          rm -f ~/browser-packages/*.deb
+          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t ~/browser-packages {} +
+          echo "Cached $(find ~/browser-packages -name '*.deb' | wc -l) packages"
       - name: Build and test the Compose slice
         run: |
           COMPOSE_FILE=docker-compose.yml:tests/compose.yml bin/openborg install
