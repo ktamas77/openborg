@@ -115,7 +115,7 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
     import { setTimeout as wait } from 'node:timers/promises'
     const base = 'http://runtime:3091/agents/' + process.env.OPENBORG_TEST_AGENT
     const request = (path, method, data) => fetch(base + path, { method,
-      headers: { authorization: 'Bearer ' + process.env.RUNTIME_TOKEN, 'content-type': 'application/json' },
+      headers: { authorization: 'Bearer ' + process.env.RUNTIME_TOKEN, ...(data ? { 'content-type': 'application/json' } : {}) },
       body: data && JSON.stringify(data) })
     const response = await request('/lease', 'POST', { mode: 'run' })
     assert.equal(response.status, 200)
