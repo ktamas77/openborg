@@ -568,6 +568,15 @@ h3 {
   inset: 0;
   background: #11181c;
 }
+.desktop-handoff {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #262626;
+  object-fit: contain;
+  z-index: 1;
+}
 .agent-pointer {
   position: absolute;
   z-index: 1;

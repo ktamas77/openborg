@@ -2,6 +2,7 @@
 
 ## 1.3.0
 
+- Keep the desktop visible while switching between watch and takeover.
 - Show a labeled agent pointer and click indicator in live desktop watch mode. Hide them during owner takeover.
 - Send tasks with Option+Return on Mac or Alt+Enter while the message composer is focused.
 

@@ -414,6 +414,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   const [prompt, setPrompt] = useState('')
   const [tab, setTab] = useState<'desktop' | 'terminal' | 'activity'>('desktop')
   const [lease, setLease] = useState<Lease>()
+  const [desktopHandoff, setDesktopHandoff] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState('')
   const running = runs.find(activeRun)
@@ -498,11 +499,14 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
   }
   function releaseControl(lease: Lease) {
     void action('release', async () => {
-      await api(base + '/release', { key: lease.key })
-      computerRevision.current++
-      setComputer(current => ({ ...current, ownerControl: false }))
-      setLease(undefined)
-      setTab('desktop')
+      setDesktopHandoff(tab === 'desktop')
+      try {
+        await api(base + '/release', { key: lease.key })
+        computerRevision.current++
+        setComputer(current => ({ ...current, ownerControl: false }))
+        setLease(undefined)
+        setTab('desktop')
+      } finally { setDesktopHandoff(false) }
     })
   }
   function emergency(actionName: 'halt' | 'resume') {
@@ -523,8 +527,11 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
           await new Promise(resolve => setTimeout(resolve, 800))
         }
       }
-      setLease(await api<Lease>(base + '/takeover', {}))
-      setTab(next)
+      setDesktopHandoff(next === 'desktop')
+      try {
+        setLease(await api<Lease>(base + '/takeover', {}))
+        setTab(next)
+      } finally { setDesktopHandoff(false) }
     })
   }
   function decide(runId: string, kind: ConnectorApproval, decision: 'allow' | 'deny') {
@@ -710,9 +717,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             ? <button onClick={() => releaseControl(lease)} disabled={!!pending}>Release control</button>
             : <button onClick={() => takeOver('desktop')} disabled={!online || !!pending || computer.ownerControl}>{running ? 'Cancel and take over' : 'Take over'}</button>)}
         </div>
-        {tab === 'activity' ? <AgentActivity agent={agent} request={api} /> : online && (lease || !computer.ownerControl)
+        {tab === 'activity' ? <AgentActivity agent={agent} request={api} /> : online && (lease || !computer.ownerControl || desktopHandoff)
           ? <Suspense fallback={<div className="screen offline" role="status">Connecting…</div>}>
-            {tab === 'terminal' && lease ? <Shell agent={agent} lease={lease} /> : <Desktop key={lease?.key ?? 'watch'} agent={agent} lease={lease} />}
+            {tab === 'terminal' && lease ? <Shell agent={agent} lease={lease} /> : <Desktop agent={agent} lease={lease} handoff={desktopHandoff} />}
           </Suspense>
           : <div className="screen offline">
             <img src="/brand/port-mascot.png" alt="" />

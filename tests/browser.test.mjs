@@ -432,11 +432,27 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await files.getByRole('link', { name: 'Download notes.txt' }).click()
   assert.equal((await downloadStarted).suggestedFilename(), 'notes.txt')
   await files.getByRole('button', { name: 'Close', exact: true }).click()
-  await page.getByRole('button', { name: 'Take over', exact: true }).click()
-  await page.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()
-  await page.locator('.screen-message').waitFor({ state: 'hidden' })
-  await page.getByText('Keyboard and mouse enabled', { exact: true }).waitFor()
+  const retainedFrame = page.locator('.desktop-handoff')
+  async function switchDesktop(button, endpoint, label) {
+    await page.route('**/agents/*/' + endpoint, async route => {
+      const response = await route.fetch()
+      try {
+        await retainedFrame.waitFor({ timeout: 2000 })
+        assert.ok(await retainedFrame.evaluate(canvas =>
+          canvas.getContext('2d').getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1).data[3]
+        ), 'The last visible frame should remain while changing input mode')
+      } finally { await route.fulfill({ response }) }
+    }, { times: 1 })
+    await page.getByRole('button', { name: button, exact: true }).click()
+    await page.getByLabel(label).locator('canvas').waitFor()
+    await retainedFrame.waitFor({ state: 'hidden' })
+    await page.locator('.screen-message').waitFor({ state: 'hidden' })
+  }
+  await switchDesktop('Take over', 'takeover', 'Controllable Linux desktop')
   assert.equal(await agentPointer.isVisible(), false, 'Owner takeover must hide the agent pointer')
+  await switchDesktop('Release control', 'release', 'Read-only Linux desktop')
+  await page.getByRole('button', { name: 'Take over', exact: true }).click()
+  await page.getByText('Keyboard and mouse enabled', { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Emergency stop', exact: true }).click()
   await page.getByRole('button', { name: 'Resume agent', exact: true }).waitFor()
   await page.getByLabel('Controllable Linux desktop').waitFor({ state: 'hidden' })
