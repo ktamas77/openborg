@@ -424,8 +424,9 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     : undefined
   const base = '/agents/' + agent.id
   const historyPane = useRef<HTMLDivElement>(null)
-  const latestRun = runs.at(-1)?.id
+  const latestRun = runs.at(-1)
   const previousLatestRun = useRef<string>(undefined)
+  const historyScroll = useRef({ follow: true, scrollingDown: false, lastTop: 0 })
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
@@ -460,11 +461,29 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       void release()
     }
   }, [base, lease])
-  useEffect(() => {
+  function trackHistoryScroll() {
     const pane = historyPane.current
-    if (pane && (latestRun !== previousLatestRun.current || waitingApproval) && !olderRuns.length) pane.scrollTop = pane.scrollHeight
-    previousLatestRun.current = latestRun
-  }, [latestRun, olderRuns.length, waitingApproval])
+    if (!pane) return
+    const state = historyScroll.current
+    const nearEnd = pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 56
+    if (!state.scrollingDown || pane.scrollTop < state.lastTop || nearEnd) {
+      state.follow = nearEnd
+      state.scrollingDown = false
+    }
+    state.lastTop = pane.scrollTop
+  }
+
+  useLayoutEffect(() => {
+    const pane = historyPane.current
+    const state = historyScroll.current
+    const first = !previousLatestRun.current
+    previousLatestRun.current = latestRun?.id
+    if (!pane || !latestRun || !state.follow || pane.scrollHeight - pane.clientHeight <= pane.scrollTop) return
+    state.scrollingDown = true
+    state.lastTop = pane.scrollTop
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    pane.scrollTo({ top: pane.scrollHeight, behavior: first || reduceMotion ? 'instant' : 'smooth' })
+  }, [latestRun?.id, latestRun?.output, latestRun?.status, waitingApproval])
 
   useLayoutEffect(() => {
     const pane = historyPane.current
@@ -478,6 +497,8 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     const first = (olderRuns[0] ?? runs[0])?.id
     if (!first || !pane) return
     const page = await api<Run[]>(base + '/runs?before=' + first)
+    historyScroll.current.follow = false
+    historyScroll.current.scrollingDown = false
     olderAnchor.current = { top: pane.scrollTop, height: pane.scrollHeight }
     setOlderAvailable(page.length === 40)
     setOlderRuns(previous => [...page, ...previous])
@@ -553,6 +574,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     if (!canSend) return
     await action('prompt', async () => {
       await api(base + '/runs', { prompt })
+      historyScroll.current.follow = true
       setPrompt('')
       setRuns(await api<Run[]>(base + '/runs'))
     })
@@ -626,7 +648,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
             })}>{computer.workPaused ? 'Resume work' : 'Pause work'}</button>
           {!halted && <button disabled={pending === 'halt'} onClick={() => emergency('halt')}>Emergency stop</button>}
         </div>
-        <div className="history" aria-live="polite" ref={historyPane}>
+        <div className="history" aria-live="polite" ref={historyPane} onScroll={trackHistoryScroll}>
           {!runs.length && <div className="conversation-empty"><span className="prompt-glyph">&gt;_</span><h3>Give {agent.name} a task</h3><p>Ask your agent to research a page, use its desktop, or save a file to the workspace.</p></div>}
           {olderAvailable && runs.length === 40 && <button className="load-history" disabled={pending === 'older'}
             onClick={() => void action('older', loadOlder)}>Load earlier messages</button>}

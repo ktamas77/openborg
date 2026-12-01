@@ -310,6 +310,18 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   assert.equal(await formatted.getByRole('link', { name: 'the source' }).getAttribute('href'), 'https://example.com/listings')
   assert.equal(await formatted.getByRole('link', { name: 'Blocked link' }).count(), 0)
   assert.equal(await formatted.locator('img').count(), 0)
+  const history = desktopConversation.locator('.history')
+  await waitFor(() => history.evaluate(pane => pane.scrollHeight - pane.clientHeight - pane.scrollTop < 2), 'conversation scroll to end')
+  await history.evaluate(pane => {
+    pane.scrollTop = 0
+    return new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+  })
+  const background = await page.request.post(origin + '/api/agents/' + originalId + '/runs', {
+    headers: { origin }, data: { prompt: 'Run the split provider key fixture.' },
+  })
+  assert.equal(background.status(), 201)
+  await desktopConversation.getByText('Before [redacted] after.', { exact: true }).waitFor()
+  assert.equal(await history.evaluate(pane => pane.scrollTop), 0, 'An incoming reply should preserve the reading position')
   const ownerPost = (path, data) => page.request.post(origin + path, { data, headers: { origin } })
   const agentsList = await (await page.request.get(origin + '/api/agents')).json()
   const firstId = agentsList.find(agent => agent.name === first).id

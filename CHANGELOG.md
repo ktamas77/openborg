@@ -2,6 +2,7 @@
 
 ## 1.3.0
 
+- Follow new reply text with smooth scrolling while the conversation is near the bottom. Preserve the reading position when users scroll up.
 - Keep the desktop visible while switching between watch and takeover.
 - Show a labeled agent pointer and click indicator in live desktop watch mode. Hide them during owner takeover.
 - Send tasks with Option+Return on Mac or Alt+Enter while the message composer is focused.
