@@ -4,6 +4,7 @@
 
 - Tell agents what browser, desktop, and shell access they have, where they can write, and how to check for tools and run workspace-local alternatives.
 - Add platform icons and clearer download rows to the desktop app dialog. Automatically prefer the latest complete stable GitHub release.
+- Say in the MCP keys dialog that an agent template also saves the provider.
 
 ## 1.3.0
 
