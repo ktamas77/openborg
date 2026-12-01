@@ -61,8 +61,9 @@ jobs:
         uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
           path: ~/browser-packages
-          key: browser-packages-${{ hashFiles('package-lock.json') }}
-          restore-keys: browser-packages-
+          # Raise v1 to discard every saved set.
+          key: browser-packages-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: browser-packages-v1-${{ runner.os }}-
       - name: Install the browser for UI tests
         run: |
           # The Ubuntu mirror can take over 20 minutes for these packages. Reuse earlier downloads.
