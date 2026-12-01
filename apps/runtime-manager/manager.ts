@@ -428,8 +428,9 @@ app.post<{ Params: { id: string; key: string } }>('/agents/:id/tools/:key', asyn
         return { image: frame.output.toString('base64') }
       }
       case 'web': {
+        // Playwright may still be waiting for navigation after the request pipe closes.
         const result = await capture(id, ['timeout', '24', '/bin/sh', '-c',
-          'printf "%s" "$1" | socat - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down',
+          'printf "%s" "$1" | socat -t 23 - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down',
           'openborg', JSON.stringify({ ...tool, trackPointer: tool.action === 'click' })])
         if (result.exitCode || result.truncated) return { text: 'Browser automation failed' }
         const response = result.output.toString()

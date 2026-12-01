@@ -290,6 +290,8 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await composer.press('Alt+Enter')
   assert.equal(await composer.inputValue(), 'Draft\n')
   await composer.fill('Show the agent pointer fixture.')
+  const sendTask = page.getByRole('button', { name: 'Send task', exact: true })
+  await waitFor(async () => await sendTask.count() && await sendTask.isEnabled(), 'composer ready after rename')
   await composer.press('Enter')
   const agentPointer = page.locator('.agent-pointer')
   await agentPointer.waitFor()
