@@ -34,7 +34,7 @@ export function selectDesktopDownloads(input: unknown): DesktopDownloads | undef
   const releases = input.flatMap(value => {
     const result = releaseShape.safeParse(value)
     return result.success && !result.data.draft ? [result.data] : []
-  }).sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at))
+  }).sort((a, b) => Number(a.prerelease) - Number(b.prerelease) || Date.parse(b.published_at) - Date.parse(a.published_at))
   for (const release of releases) {
     const download = links(release.tag_name, release.prerelease)
     const available = new Set(release.assets.filter(asset => asset.state === 'uploaded' && asset.size > 0).map(asset => asset.browser_download_url))
@@ -42,7 +42,7 @@ export function selectDesktopDownloads(input: unknown): DesktopDownloads | undef
   }
 }
 
-let saved = links('v0.8.0', true)
+let saved = links('v1.0.0', false)
 let expires = 0
 let inFlight: Promise<DesktopDownloads> | undefined
 
@@ -58,7 +58,7 @@ export function desktopDownloads() {
         if (!response.ok) throw new Error('Desktop releases unavailable')
         const latest = selectDesktopDownloads(await response.json())
         if (latest) saved = latest
-        expires = Date.now() + 15 * 60_000
+        expires = Date.now() + 5 * 60_000
       } catch {
         expires = Date.now() + 60_000
       }

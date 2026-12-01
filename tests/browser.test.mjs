@@ -143,6 +143,9 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
     const href = await link.getAttribute('href')
     assert.ok(href.startsWith('https://github.com/ktamas77/openborg/releases/download/') && href.endsWith(suffix))
   }
+  const platforms = await downloads.locator('.platform-icon use').evaluateAll(nodes => nodes.map(node => node.getAttribute('href')))
+  assert.deepEqual(platforms, ['apple', 'apple', 'windows', 'linux'].map(name => '/brand/os-icons.svg#' + name))
+  assert.equal((await page.request.get(origin + '/brand/os-icons.svg')).status(), 200)
   await downloads.getByRole('link', { name: 'Checksums' }).waitFor()
   await downloads.getByRole('button', { name: 'Close', exact: true }).click()
 

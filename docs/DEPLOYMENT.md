@@ -12,7 +12,7 @@ A task can make up to 40 model calls by default. In `.env`, set `OPENBORG_MAX_TA
 
 ## Desktop app
 
-In the web workspace, open **Settings → Desktop app** to find the latest published set of installers and its `SHA256SUMS`. Choose the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. OpenBorg 1.0.0 ships notarized Apple Silicon and Intel DMGs, a Linux package with a detached OpenPGP signature, and an unsigned Windows installer. Windows may prompt for approval at installation. [GitHub Releases](https://github.com/ktamas77/openborg/releases)
+In the web workspace, open **Settings → Desktop app** to find the latest complete stable installers from GitHub and their `SHA256SUMS`. Choose the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. OpenBorg 1.0.0 ships notarized Apple Silicon and Intel DMGs, a Linux package with a detached OpenPGP signature, and an unsigned Windows installer. Windows may prompt for approval at installation. [GitHub Releases](https://github.com/ktamas77/openborg/releases)
 
 Launch the app, enter your server's HTTPS address or the local Docker URL (`http://localhost:4080`), and sign in with your owner password. Use a supported browser to sign in with a passkey or through an access gateway that redirects to another origin. Close the workspace window to return to the launcher and connect to another server.
 

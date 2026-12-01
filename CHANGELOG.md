@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Add platform icons and clearer download rows to the desktop app dialog. Automatically prefer the latest complete stable GitHub release.
+
 ## 1.3.0
 
 - Match dropdown fields to the other form controls and enlarge their touch targets.
