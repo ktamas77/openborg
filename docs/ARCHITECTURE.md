@@ -98,7 +98,7 @@ Phase 1 delivers Compose, a Caddy HTTPS overlay, and optional Cloudflare Tunnel 
 
 ## Desktop clients
 
-The web workspace loads its noVNC and xterm viewers on demand. Sign-in and workspace navigation can render before either client library downloads.
+The web workspace loads its noVNC and xterm viewers on demand. Sign-in and workspace navigation can render before either client library downloads. A separate authenticated, read-only WebSocket carries transient click coordinates from the active run. The viewer scales the marker against the VNC canvas, and takeover closes the watch stream.
 
 The desktop download dialog reads public GitHub release metadata through a cached API endpoint. It selects the latest published release with all four installer assets and a checksum file. Downloads go directly to GitHub. The API keeps the last available set of links during temporary GitHub outages.
 
