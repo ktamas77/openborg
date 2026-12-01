@@ -172,7 +172,15 @@ createServer(async (request, response) => {
   const echoedKey = keyEcho && (request.headers['x-api-key'] ||
     /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1])
   const teamwork = /^Teamwork fixture ([a-f0-9-]{36}) ([a-f0-9-]{36})\.$/.exec(slackPrompt)
-  if (slackPrompt === 'Show the formatted reply fixture.') {
+  if (slackPrompt === 'Show the agent pointer fixture.') {
+    if (!priorAssistantTurns) block = call('toolu_pointer_open', 'web', { url: 'http://openborg.test/' })
+    else if (priorAssistantTurns === 1) block = call('toolu_pointer_web', 'web', { action: 'click', selector: 'h1' })
+    else if (priorAssistantTurns === 2) block = call('toolu_pointer_desktop', 'click', { x: 170, y: 210 })
+    else {
+      await new Promise(resolve => setTimeout(resolve, 600))
+      block = { type: 'text', text: 'Agent clicks completed.' }
+    }
+  } else if (slackPrompt === 'Show the formatted reply fixture.') {
     if (!priorAssistantTurns) {
       progress = 'Looking up the sample listings.'
       block = call('toolu_formatted', 'shell', { command: 'pwd' })

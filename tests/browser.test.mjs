@@ -244,6 +244,14 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   const manualFirst = 'Renamed Browser A ' + suffix
   const first = 'Proposed Browser A ' + suffix
   const second = 'Browser check B ' + suffix
+  const clicks = []
+  page.on('websocket', socket => {
+    if (!socket.url().endsWith('/pointer')) return
+    socket.on('framereceived', ({ payload }) => {
+      const coordinates = JSON.parse(payload.toString())
+      if (coordinates) clicks.push(coordinates)
+    })
+  })
   await boot(originalFirst)
   const controls = page.getByRole('group', { name: 'Computer controls' })
   const status = await controls.getByRole('status').boundingBox()
@@ -277,7 +285,20 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await proposal.getByRole('button', { name: 'Allow once' }).click()
   await page.getByRole('heading', { name: first, exact: true }).waitFor()
   await page.getByText('The owner can review it in the OpenBorg conversation.', { exact: false }).waitFor()
-  await page.getByRole('textbox', { name: 'Message ' + first }).fill('Show the formatted reply fixture.')
+  const composer = page.getByRole('textbox', { name: 'Message ' + first })
+  await composer.fill('Draft')
+  await composer.press('Enter')
+  assert.equal(await composer.inputValue(), 'Draft\n')
+  await composer.fill('Show the agent pointer fixture.')
+  await composer.press('Alt+Enter')
+  const agentPointer = page.locator('.agent-pointer')
+  await agentPointer.waitFor()
+  await waitFor(() => clicks.length === 2, 'two agent click positions')
+  assert.ok(clicks[0].x > 500 && clicks[0].x < 800 && clicks[0].y > 70 && clicks[0].y < 220, 'Browser click should land on the rendered heading')
+  assert.deepEqual(clicks[1], { x: 170, y: 210 })
+  await desktopConversation.getByText('Agent clicks completed.', { exact: true }).waitFor()
+  await agentPointer.waitFor({ state: 'hidden' })
+  await composer.fill('Show the formatted reply fixture.')
   await page.getByRole('button', { name: 'Send task', exact: true }).click()
   const formatted = page.locator('.run').filter({ hasText: 'Show the formatted reply fixture.' })
   await formatted.getByText('completed', { exact: true }).waitFor()
@@ -415,6 +436,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()
   await page.locator('.screen-message').waitFor({ state: 'hidden' })
   await page.getByText('Keyboard and mouse enabled', { exact: true }).waitFor()
+  assert.equal(await agentPointer.isVisible(), false, 'Owner takeover must hide the agent pointer')
   await page.getByRole('button', { name: 'Emergency stop', exact: true }).click()
   await page.getByRole('button', { name: 'Resume agent', exact: true }).waitFor()
   await page.getByLabel('Controllable Linux desktop').waitFor({ state: 'hidden' })

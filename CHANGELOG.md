@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- Show a labeled agent pointer and click indicator in live desktop watch mode. Hide them during owner takeover.
+- Send tasks with Option+Return on Mac or Alt+Enter while the message composer is focused.
+
 ## 1.2.0
 
 - Render agent replies with Markdown headings, lists, links, code, and tables in the conversation. Separate updates from successive model turns.

@@ -7,6 +7,7 @@ export default function Desktop({ agent, lease }: { agent: { id: string }; lease
   const [connection, setConnection] = useState('Connecting…')
   const [attempt, retry] = useState(0)
   const [remoteText, setRemoteText] = useState('')
+  const [pointer, setPointer] = useState<{ left: number; top: number; click: number }>()
   const client = useRef<RFB | null>(null)
   useEffect(() => {
     if (!screen.current) return
@@ -30,6 +31,53 @@ export default function Desktop({ agent, lease }: { agent: { id: string }; lease
       rfb.disconnect()
     }
   }, [agent.id, lease, attempt])
+  useEffect(() => {
+    const viewer = screen.current
+    const canvas = viewer?.querySelector('canvas')
+    if (lease || connection || !viewer || !canvas) return
+    const stream = new WebSocket(wsUrl(agent, 'pointer'))
+    let point: { x: number; y: number; click: number } | undefined
+    let timeout: ReturnType<typeof setTimeout>
+    const update = () => {
+      if (!point || point.x >= canvas.width || point.y >= canvas.height) return setPointer(undefined)
+      const frame = canvas.getBoundingClientRect()
+      const host = viewer.getBoundingClientRect()
+      setPointer({
+        left: frame.left - host.left + point.x * frame.width / canvas.width,
+        top: frame.top - host.top + point.y * frame.height / canvas.height,
+        click: point.click,
+      })
+    }
+    const clear = () => {
+      clearTimeout(timeout)
+      point = undefined
+      setPointer(undefined)
+    }
+    stream.onmessage = event => {
+      if (typeof event.data !== 'string') return
+      let coordinates
+      try { coordinates = JSON.parse(event.data) } catch { return }
+      if (coordinates === null) return clear()
+      if (typeof coordinates !== 'object') return
+      const { x, y } = coordinates
+      if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || y < 0) return
+      point = { x, y, click: performance.now() }
+      update()
+      clearTimeout(timeout)
+      timeout = setTimeout(clear, 1800)
+    }
+    stream.onclose = clear
+    const resize = new ResizeObserver(update)
+    resize.observe(viewer)
+    resize.observe(canvas)
+    return () => {
+      stream.onmessage = stream.onclose = null
+      stream.close()
+      resize.disconnect()
+      clear()
+    }
+  }, [agent.id, connection, lease])
+
   function sendText(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!client.current) return
@@ -43,6 +91,12 @@ export default function Desktop({ agent, lease }: { agent: { id: string }; lease
   return <>
     <div className="screen">
       <div className="rfb" ref={screen} aria-label={lease ? 'Controllable Linux desktop' : 'Read-only Linux desktop'} />
+      {!lease && !connection && pointer && <div className="agent-pointer" aria-hidden="true"
+        style={{ left: pointer.left, top: pointer.top }}>
+        <span className="agent-pointer-click" key={pointer.click} />
+        <svg width="20" height="22" viewBox="0 0 20 22"><path d="M1 1l17 10-7 1-3 7z" /></svg>
+        <span className="agent-pointer-label">Agent</span>
+      </div>}
     {connection && <div className="screen-message">
       <span>{connection}</span>
       {connection === 'Desktop disconnected' && <button onClick={() => { setConnection('Connecting…'); retry(n => n + 1) }}>Reconnect</button>}

@@ -498,6 +498,15 @@ h3 {
 .message details summary {
   cursor: pointer;
 }
+.send-shortcut {
+  margin-inline-start: 0.3rem;
+  font: inherit;
+  font-size: 0.72rem;
+  opacity: 0.8;
+}
+@media (pointer: coarse) {
+  .send-shortcut { display: none; }
+}
 .composer {
   display: grid;
   gap: 0.55rem;
@@ -558,6 +567,46 @@ h3 {
   position: absolute;
   inset: 0;
   background: #11181c;
+}
+.agent-pointer {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  color: #0c2022;
+}
+.agent-pointer svg {
+  display: block;
+  fill: var(--accent);
+  stroke: #102427;
+  stroke-width: 1.5px;
+  filter: drop-shadow(0 1px 2px #0009);
+}
+.agent-pointer-label {
+  position: absolute;
+  top: 16px;
+  left: 13px;
+  background: var(--accent);
+  border-radius: 0.3rem;
+  padding: 0.1rem 0.35rem;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.agent-pointer-click {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #102427;
+  opacity: 0;
+  animation: agent-click 550ms ease-out;
+}
+@keyframes agent-click {
+  from { opacity: 1; transform: translate(-50%, -50%) scale(0.65); }
+  to { opacity: 0; transform: translate(-50%, -50%) scale(2.6); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-pointer-click { animation: none; opacity: 1; transform: translate(-50%, -50%); }
 }
 .screen-message {
   position: absolute;

@@ -18,6 +18,20 @@ const browser = await chromium.launchPersistentContext(
     timeout: 20000,
   },
 )
+const pendingClicks = new WeakMap()
+await browser.exposeBinding('__openborgReportClick', ({ page }, point) => {
+  const click = pendingClicks.get(page)
+  if (click) click.point ??= point
+})
+function reportClick() {
+  addEventListener('pointerdown', event => {
+    if (event.isTrusted && event.button === 0 && typeof window.__openborgReportClick === 'function') {
+      void window.__openborgReportClick({ x: Math.round(event.screenX), y: Math.round(event.screenY) }).catch(() => {})
+    }
+  }, { capture: true })
+}
+await browser.addInitScript(reportClick)
+await Promise.all(browser.pages().map(page => page.evaluate(reportClick)))
 const watchPage = page => page.on('crash', () => { void page.close().catch(() => {}) })
 browser.on('page', watchPage)
 for (const page of browser.pages()) watchPage(page)
@@ -46,15 +60,20 @@ const server = createServer({ allowHalfOpen: true }, socket => {
         await page.bringToFront()
         await page.goto(url.toString(), { waitUntil: 'domcontentloaded', timeout: 18000 })
       }
+      const click = {}
       if (request.action) {
         const element = page.locator(request.selector)
         const options = { timeout: 6000 }
-        if (request.action === 'click') await element.click(options)
+        if (request.action === 'click') {
+          if (request.trackPointer === true) pendingClicks.set(page, click)
+          try { await element.click(options) }
+          finally { if (pendingClicks.get(page) === click) pendingClicks.delete(page) }
+        }
         if (request.action === 'fill') await element.fill(request.value, options)
         if (request.action === 'press') await element.press(request.value, options)
       }
       const body = await page.locator('body').innerText({ timeout: 4000 }).catch(() => '')
-      socket.end(JSON.stringify({ title: await page.title(), url: page.url(), text: body.slice(0, 12000) }))
+      socket.end(JSON.stringify({ title: await page.title(), url: page.url(), text: body.slice(0, 12000), pointer: click.point }))
     } catch (error) {
       socket.end(JSON.stringify({ error: String(error).slice(0, 1500) }))
     }

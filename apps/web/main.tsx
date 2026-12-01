@@ -21,6 +21,8 @@ import type { Lease } from './computer-stream.ts'
 import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
 
+const macKeyboard = navigator.platform.startsWith('Mac')
+
 const replyMarkup: Components = {
   a: ({ href, children }) => href
     ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a>
@@ -537,16 +539,17 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
       setRuns(await api<Run[]>(base + '/runs'))
     })
   }
+  const online = !halted && computer.status === 'running'
+  const canSend = online && !computer.workPaused && !pending && !running && !computer.ownerControl && !!prompt.trim()
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!prompt.trim()) return
+    if (!canSend) return
     await action('prompt', async () => {
       await api(base + '/runs', { prompt })
       setPrompt('')
       setRuns(await api<Run[]>(base + '/runs'))
     })
   }
-  const online = !halted && computer.status === 'running'
   return <div className="workspace">
     <header className="workspace-header">
       <div className="workspace-identity">
@@ -679,10 +682,19 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
         </div>
         <form className="composer" onSubmit={submit}>
           <label className="visually-hidden" htmlFor="prompt">Message {agent.name}</label>
-          <textarea id="prompt" rows={3} placeholder={'Message ' + agent.name + '…'} value={prompt} maxLength={10000} onChange={event => setPrompt(event.target.value)} />
+          <textarea id="prompt" rows={3} placeholder={'Message ' + agent.name + '…'} value={prompt} maxLength={10000} onChange={event => setPrompt(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+                  event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
+              event.preventDefault()
+              if (canSend && !event.repeat) event.currentTarget.form?.requestSubmit()
+            }} />
           <div className="actions">
             {running ? <button type="button" disabled={!!pending || running.cancel_requested} onClick={() => action('cancel', async () => { await api(base + '/runs/' + running.id + '/cancel', {}) })}>Cancel run</button>
-              : <button className="primary" disabled={!online || computer.workPaused || !!pending || computer.ownerControl || !prompt.trim()}>Send task</button>}
+              : <button className="primary" disabled={!canSend} aria-keyshortcuts="Alt+Enter"
+                title={macKeyboard ? 'Send task (Option+Return)' : 'Send task (Alt+Enter)'}>
+                Send task <kbd className="send-shortcut" aria-hidden="true">{macKeyboard ? '⌥↵' : 'Alt+Enter'}</kbd>
+              </button>}
           </div>
         </form>
       </section>
