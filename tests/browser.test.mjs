@@ -811,7 +811,7 @@ test('working avatars animate off focus and respect reduced motion', { timeout: 
 
   const browser = await chromium.launch()
   t.after(() => browser.close())
-  const page = await browser.newPage({ reducedMotion: 'no-preference' })
+  const page = await browser.newPage()
   await page.goto(origin)
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
@@ -822,15 +822,16 @@ test('working avatars animate off focus and respect reduced motion', { timeout: 
   const workingAvatar = workingButton.locator('.avatar-working')
   assert.equal(await workingAvatar.count(), 0)
 
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const run = await request(base + '/runs', { prompt: 'Start the emergency stop fixture.' }, 201)
   await workingAvatar.waitFor()
   assert.equal(await idleButton.getAttribute('aria-current'), 'page')
   assert.equal(await idleButton.locator('.avatar-working').count(), 0)
   assert.equal(await workingButton.getAttribute('aria-describedby'), 'agent-working')
   const animation = () => workingAvatar.evaluate(node => getComputedStyle(node, '::after').animationName)
-  assert.equal(await animation(), 'avatar-working')
+  await waitFor(async () => await animation() === 'avatar-working', 'working avatar animation', 5000)
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  assert.equal(await animation(), 'none')
+  await waitFor(async () => await animation() === 'none', 'reduced-motion avatar', 5000)
   assert.equal(await workingAvatar.evaluate(node => getComputedStyle(node, '::after').borderTopWidth), '1px')
 
   await waitFor(async () => (await request(base + '/runs'))
