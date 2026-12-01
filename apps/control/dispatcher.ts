@@ -196,7 +196,15 @@ async function execute(run: Run) {
     clearInterval(timer)
     output += filter.finish()
     if (status === 'interrupted') await runtime(base + '/recover', 'POST', {})
-    else if (key) await runtime(base + '/lease/' + key, 'DELETE').catch(() => {})
+    else if (key) {
+      const leasePath = base + '/lease/' + key
+      try {
+        await runtime(leasePath, 'DELETE')
+      } catch {
+        await sleep(250)
+        await runtime(leasePath, 'DELETE').catch(() => console.error('Could not release agent computer lease'))
+      }
+    }
     await recoverApprovals(run.id)
     if (run.slack_binding) await updateSlackRunSession(run.id, 'active', AbortSignal.timeout(4000))
     await db.query(`

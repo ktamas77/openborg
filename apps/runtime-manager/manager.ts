@@ -349,7 +349,11 @@ app.post<{ Params: { id: string } }>('/agents/:id/resume', async (request, reply
 app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
   const { resolution, profile } = startSchema.omit({ action: true }).parse(request.body)
-  if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
+  if (halted.has(id) || lifecycle.has(id)) return reply.code(409).send({ error: 'Wait for the computer operation to finish' })
+  const current = state(id)
+  if (current) return reply.code(409).send({ error: current.mode === 'run'
+    ? 'The agent is still finishing a task. Try taking over again in a moment.'
+    : 'Another session has keyboard and mouse control.' })
   lifecycle.add(id)
   try {
     await start(id, resolution, profile)
@@ -393,6 +397,9 @@ app.delete<{ Params: { id: string; key: string } }>('/agents/:id/lease/:key', as
   const lease = state(id)
   if (lease?.key !== request.params.key) return reply.code(204).send()
   if (!authorized(lease.mode, request.headers.authorization)) return reply.code(403).send({ error: 'Invalid lease role' })
+  const deadline = Date.now() + 28_000
+  while (lease.busy && leases.get(id) === lease && Date.now() < deadline) await delay(50)
+  if (leases.get(id) !== lease) return reply.code(204).send()
   if (lease.busy) return reply.code(409).send({ error: 'A tool is still finishing' })
   for (const client of lease.clients) client.terminate()
   if (lease.mode === 'owner') {
