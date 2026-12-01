@@ -540,7 +540,7 @@ function Workspace({ agent, onUpdate }: { agent: Agent; onUpdate: (agent: Agent)
     })
   }
   const online = !halted && computer.status === 'running'
-  const canSend = online && !computer.workPaused && !pending && !running && !computer.ownerControl && !!prompt.trim()
+  const canSend = online && !computer.workPaused && !pending && !running && !lease && !computer.ownerControl && !!prompt.trim()
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (!canSend) return
