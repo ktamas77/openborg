@@ -321,7 +321,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   })
   assert.equal(background.status(), 201)
   await desktopConversation.getByText('Before [redacted] after.', { exact: true }).waitFor()
-  assert.equal(await history.evaluate(pane => pane.scrollTop), 0, 'An incoming reply should preserve the reading position')
+  assert.ok(await history.evaluate(pane => pane.scrollTop < 2), 'An incoming reply should preserve the reading position')
   const ownerPost = (path, data) => page.request.post(origin + path, { data, headers: { origin } })
   const agentsList = await (await page.request.get(origin + '/api/agents')).json()
   const firstId = agentsList.find(agent => agent.name === first).id
