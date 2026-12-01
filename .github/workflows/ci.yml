@@ -53,27 +53,46 @@ jobs:
       - run: npm ci
       - name: Verify the broker against OpenBao over TLS
         run: bash tests/openbao-live.sh
-      - name: Test combined agent quotas on XFS
-        run: |
-          sudo apt-get install -y xfsprogs
-          sudo bash tests/quota.sh
-      - name: Cache browser system packages
-        uses: actions/cache@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      - name: Identify the system package set
+        id: system
+        run: echo "set=$ImageVersion-$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")" >> "$GITHUB_OUTPUT"
+      - name: Restore system packages
+        id: packages
+        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
         with:
-          path: ~/browser-packages
-          # Raise v1 to discard every saved set.
-          key: browser-packages-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-          restore-keys: browser-packages-v1-${{ runner.os }}-
-      - name: Install the browser for UI tests
+          path: ~/system-packages
+          # Raise v2 to discard every saved set.
+          key: system-packages-v2-${{ runner.os }}-${{ steps.system.outputs.set }}-${{ hashFiles('.github/workflows/ci.yml', 'tests/system-packages.sh') }}
+          restore-keys: system-packages-v2-${{ runner.os }}-
+      - name: Install system packages and browsers
+        env:
+          SAVED: ${{ steps.packages.outputs.cache-hit }}
         run: |
-          # The Ubuntu mirror can take over 20 minutes for these packages. Reuse earlier downloads.
-          mkdir -p ~/browser-packages
-          sudo find ~/browser-packages -name '*.deb' -exec cp -t /var/cache/apt/archives {} +
-          npm exec -- playwright-core install --with-deps chromium webkit
-          sudo apt-get autoclean
-          rm -f ~/browser-packages/*.deb
-          find /var/cache/apt/archives -maxdepth 1 -name '*.deb' -exec cp -t ~/browser-packages {} +
-          echo "Cached $(find ~/browser-packages -name '*.deb' | wc -l) packages"
+          # The Ubuntu mirror has taken over 20 minutes for these packages. A set saved for this runner
+          # image installs from a local copy of the signed index, with no mirror involved.
+          install() {
+            # The quota and backup tests need xfsprogs and restic. The desktop package needs the other two.
+            npm exec -- playwright-core install --with-deps chromium webkit &&
+              sudo apt-get install -y --no-install-recommends xfsprogs restic libnotify4 libappindicator3-1
+          }
+          offline() { bash tests/system-packages.sh restore ~/system-packages true && install; }
+          if [[ $SAVED != true ]]; then
+            bash tests/system-packages.sh restore ~/system-packages
+            install
+            bash tests/system-packages.sh save ~/system-packages
+          elif ! offline; then
+            echo '::warning::The saved system packages did not install. Raise the cache version in ci.yml.'
+            bash tests/system-packages.sh online ~/system-packages
+            install
+          fi
+      - name: Save system packages
+        if: steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: ~/system-packages
+          key: ${{ steps.packages.outputs.cache-primary-key }}
+      - name: Test combined agent quotas on XFS
+        run: sudo bash tests/quota.sh
       - name: Build and test the Compose slice
         run: |
           COMPOSE_FILE=docker-compose.yml:tests/compose.yml bin/openborg install
@@ -109,9 +128,7 @@ jobs:
       - name: Back up and restore the disposable deployment
         env:
           OPENBORG_TEST_RUNNER: ${{ runner.environment }}
-        run: |
-          sudo apt-get install -y --no-install-recommends restic
-          bash tests/backup.sh
+        run: bash tests/backup.sh
       - name: Diagnose a failed run
         if: failure()
         run: |
