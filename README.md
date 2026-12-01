@@ -9,7 +9,11 @@
 
 <p align="center">
   <a href="https://github.com/ktamas77/openborg/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ktamas77/openborg/actions/workflows/ci.yml/badge.svg" /></a>
-  <a href="LICENSE">MIT license</a> · <a href="#quick-start">Quick start</a> · <a href="#deploy-on-your-server">Deploy</a> · <a href="#roadmap">Roadmap</a>
+  <a href="https://openborg.org"><img alt="Website" src="https://img.shields.io/badge/website-openborg.org-111827" /></a>
+  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue.svg" /></a>
+</p>
+<p align="center">
+  <a href="https://openborg.org">openborg.org</a> · <a href="#quick-start">Quick start</a> · <a href="#deploy-on-your-server">Deploy</a> · <a href="#roadmap">Roadmap</a>
 </p>
 
 [![OpenBorg agent workspace with grouped navigation, a task composer, and its live Chromium desktop](docs/screenshots/workspace.png)](docs/screenshots/workspace.png)
