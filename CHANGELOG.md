@@ -2,6 +2,7 @@
 
 ## 1.3.1
 
+- Tell agents which paths are writable and how to set a writable home for a shell command.
 - Add platform icons and clearer download rows to the desktop app dialog. Automatically prefer the latest complete stable GitHub release.
 
 ## 1.3.0

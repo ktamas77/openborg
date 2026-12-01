@@ -173,6 +173,8 @@ createServer(async (request, response) => {
     /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1])
   const teamwork = /^Teamwork fixture ([a-f0-9-]{36}) ([a-f0-9-]{36})\.$/.exec(slackPrompt)
   if (slackPrompt === 'Run the longer task fixture.') {
+    if (!payload.system.includes('default home and the system filesystem are read-only') ||
+        !payload.system.includes('set HOME for that command')) return response.writeHead(422).end()
     block = priorAssistantTurns < 13 ? call('toolu_longer_' + priorAssistantTurns, 'list_routines', {})
       : { type: 'text', text: 'Completed after thirteen tool turns.' }
   } else if (slackPrompt === 'Show the agent pointer fixture.') {
