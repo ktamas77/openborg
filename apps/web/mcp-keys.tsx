@@ -88,7 +88,7 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
       </form>
       {!!agents.length && <details>
         <summary>Manage agent templates</summary>
-        <p>Save an agent’s model, instructions, and resolution for new agents.</p>
+        <p>Save an agent’s provider, model, instructions, and resolution for new agents.</p>
         {settings?.templates.map(template => <div key={template.id} className="actions">
           <span>{template.name} · {template.model}</span>
           <button type="button" disabled={pending} onClick={() => {

@@ -147,6 +147,15 @@ Add agent email sends through SepiaSend and Resend. Verify their shared send con
 
 Owners can create and reorder sidebar sections, assign agents to sections, and designate one coordinator. Explicit sender-to-recipient grants gate informational messages and task delegation. Team inboxes show the sender, recipient, message, task status, and result. Delegation uses the existing run queue, with at most two handoffs and two sub-tasks per task. The coordinator uses the same grants and audit trail as other agents. The owner can share new conversation turns across the web workspace, Slack, and MCP.
 
+## Architecture follow-ups
+
+The [architecture](ARCHITECTURE.md) describes four behaviors that the current release handles more simply.
+
+- Push run updates over a reconnectable event stream. The workspace polls saved run state today.
+- Cap concurrent desktop and terminal streams. The gateway bounds message size and buffered data today.
+- Allow a model override for a single task. Each run uses its agent’s provider and model today.
+- Store computer leases durably before running more than one runtime manager. Leases live in the manager’s memory today.
+
 ## Later — Voice conversations
 
 Add continuous full-duplex voice conversations in desktop web, mobile web, and the native desktop apps. Let users speak and listen concurrently, interrupt a spoken reply naturally, and switch back to typing. The owner can choose a voice for each agent from multiple masculine and feminine variations. Keep voice transcripts in the agent’s conversation and provide clear controls for microphone use and audio retention.
