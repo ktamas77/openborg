@@ -931,4 +931,22 @@ test('reply text streams to the workspace while the run is still working', { tim
 
   await reader.response('/api/logout', {}, 204)
   assert.equal(await Promise.race([reading.then(() => 'closed'), sleep(5000).then(() => 'open')]), 'closed')
+
+  // A stream that is still opening while its session signs out must not stay open either.
+  const ended = async stream => {
+    try {
+      const body = stream.getReader()
+      for (;;) if ((await body.read()).done) return true
+    } catch {
+      return true
+    }
+  }
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const visitor = ownerClient(origin)
+    await visitor.login()
+    const opening = visitor.response(base + '/events').catch(() => undefined)
+    await visitor.response('/api/logout', {}, 204)
+    const opened = await opening
+    assert.ok(!opened || await Promise.race([ended(opened.body), sleep(3000).then(() => false)]), 'A stream stayed open after sign-out')
+  }
 })

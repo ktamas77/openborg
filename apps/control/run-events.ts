@@ -52,16 +52,28 @@ export function runEventRoutes(app: FastifyInstance, session: {
   app.get<{ Params: { id: string } }>('/api/agents/:id/events', async (request, reply) => {
     const agent = z.uuid().parse(request.params.id)
     const hash = session.hash(request.headers.cookie)
-    const until = await session.expiry(hash)
-    if (!hash || !until) return reply.code(401).send({ error: 'Sign in required' })
-    if (!(await db.query('SELECT 1 FROM agents WHERE id = $1', [agent])).rowCount) return reply.code(404).send({ error: 'Agent not found' })
-    const sockets = session.sockets.get(hash) ?? new Set<Duplex>()
-    if (sockets.size >= maxSessionStreams) return reply.code(429).send({ error: 'Too many open streams' })
-    // Sign-out destroys every socket registered for the session.
-    session.sockets.set(hash, sockets)
+    if (!hash) return reply.code(401).send({ error: 'Sign in required' })
+    // Sign-out destroys every socket registered for the session. Register before the first wait,
+    // so a sign-out during the checks below closes this request as well.
     const socket = request.raw.socket
+    const sockets = session.sockets.get(hash) ?? new Set<Duplex>()
+    const open = sockets.size
+    session.sockets.set(hash, sockets)
     sockets.add(socket)
+    const release = () => {
+      sockets.delete(socket)
+      if (!sockets.size && session.sockets.get(hash) === sockets) session.sockets.delete(hash)
+    }
+    const refuse = (status: number, error: string) => {
+      release()
+      return reply.code(status).send({ error })
+    }
+    const until = await session.expiry(hash)
+    if (!until) return refuse(401, 'Sign in required')
+    if (!(await db.query('SELECT 1 FROM agents WHERE id = $1', [agent])).rowCount) return refuse(404, 'Agent not found')
+    if (open >= maxSessionStreams) return refuse(429, 'Too many open streams')
     reply.hijack()
+    if (socket.destroyed) return release()
     const stream = reply.raw
     // A hijacked reply no longer sends the security headers the request hook prepared.
     for (const [name, value] of Object.entries(reply.getHeaders())) if (value !== undefined) stream.setHeader(name, value)
@@ -77,8 +89,7 @@ export function runEventRoutes(app: FastifyInstance, session: {
       clearTimeout(expire)
       streams.delete(stream)
       if (!streams.size) subscribers.delete(agent)
-      sockets.delete(socket)
-      if (!sockets.size) session.sockets.delete(hash)
+      release()
     })
   })
 }
