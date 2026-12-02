@@ -8,7 +8,8 @@
     "lint": "oxlint --deny-warnings apps tests",
     "check": "tsc --noEmit",
     "test": "node --test tests/*.test.ts",
-    "test:browser": "node --test tests/browser.test.mjs"
+    "test:browser": "node --test tests/browser.test.mjs",
+    "prepare": "node -e \"try{require('node:child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\""
   },
   "engines": {
     "node": ">=24"
