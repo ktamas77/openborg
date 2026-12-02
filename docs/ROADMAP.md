@@ -149,8 +149,8 @@ Owners can create and reorder sidebar sections, assign agents to sections, and d
 
 The [architecture](ARCHITECTURE.md) describes four behaviors that the current release handles more simply.
 
-- Push run updates over a reconnectable event stream. The workspace polls saved run state today.
-- Cap concurrent desktop and terminal streams. The gateway bounds message size and buffered data today.
+- Move run status, tool activity, and the working indicator onto the event stream. Reply text streams today, and the workspace polls saved run state for the rest.
+- Cap concurrent desktop and terminal streams. The gateway bounds their message size and buffered data today, and only the reply stream is limited per session.
 - Allow a model override for a single task. Each run uses its agent’s provider and model today.
 - Store computer leases durably before running more than one runtime manager. Leases live in the manager’s memory today.
 

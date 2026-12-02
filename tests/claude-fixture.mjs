@@ -164,6 +164,7 @@ createServer(async (request, response) => {
   const reportResource = 'sheet_workflow|Report!A1:B2'
   let block
   let progress
+  let parts
   const [slackPrompt, reactions] = (messages[promptIndex]?.content ?? '').split('\n\nRecent emoji reactions from the Slack thread: ')
   const pull = /^Track example\/openborg-fixture #42 with ([a-f0-9-]{36})\.$/.exec(slackPrompt)
   const reschedule = /^Please (move|make|pause|resume) "([^"]+)" (.+)\.$/.exec(slackPrompt)
@@ -178,6 +179,9 @@ createServer(async (request, response) => {
         !payload.system.includes('Check available tools before promising to use them')) return response.writeHead(422).end()
     block = priorAssistantTurns < 13 ? call('toolu_longer_' + priorAssistantTurns, 'list_routines', {})
       : { type: 'text', text: 'Completed after thirteen tool turns.' }
+  } else if (slackPrompt === 'Stream a reply in two parts.') {
+    block = { type: 'text', text: '' }
+    parts = ['First part of the stream. ', 'Second part of the stream.']
   } else if (slackPrompt === 'Show the agent pointer fixture.') {
     if (!priorAssistantTurns) block = call('toolu_pointer_open', 'web', { url: 'http://openborg.test/' })
     else if (priorAssistantTurns === 1) block = call('toolu_pointer_web', 'web', { action: 'click', selector: 'h1' })
@@ -359,6 +363,12 @@ createServer(async (request, response) => {
   event('content_block_start', { index, content_block: { ...block, ...(tool ? { input: {} } : { text: '' }) } })
   if (echoedKey) {
     for (const text of ['Before ' + echoedKey.slice(0, 4), echoedKey.slice(4) + ' after.']) {
+      event('content_block_delta', { index, delta: { type: 'text_delta', text } })
+    }
+  } else if (parts) {
+    for (const [position, text] of parts.entries()) {
+      // The pause leaves time to see the first part before the reply is complete.
+      if (position) await new Promise(resolve => setTimeout(resolve, 4000))
       event('content_block_delta', { index, delta: { type: 'text_delta', text } })
     }
   } else {

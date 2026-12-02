@@ -10,6 +10,7 @@ import { reserveCall } from './spending.ts'
 import { estimateCallMicros, summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
 import { providerOutputFilter } from './provider-output.ts'
+import { runOutputChannel, runOutputPayloads } from './run-output.ts'
 import { serviceConnections, githubConnections, slackConnections, mcpConnections, useService, useSlack, useMCP } from './vault.ts'
 import { githubRunTool } from './github-activity.ts'
 import { isServiceKind } from './service-kinds.ts'
@@ -48,6 +49,19 @@ async function execute(run: Run) {
   const filter = providerOutputFilter(process.env[providerKey])
   let output = ''
   let saved = ''
+  let streamed = 0
+  let publishing = Promise.resolve()
+  // Open workspaces show this text as it is written. The saved reply stays the source of truth,
+  // so a notification that fails only delays its text until the next save.
+  const publish = () => publishing = publishing.then(async () => {
+    if (streamed === output.length) return
+    const from = streamed
+    streamed = output.length
+    for (const payload of runOutputPayloads(run.agent_id, run.id, from, output.slice(from, streamed))) {
+      await db.query('SELECT pg_notify($1, $2)', [runOutputChannel, payload])
+    }
+  }).catch(() => {})
+  const stream = setInterval(publish, 80)
   let separateOutput = false
   let key: string | undefined
   let status = 'completed'
@@ -194,7 +208,9 @@ async function execute(run: Run) {
     }
   } finally {
     clearInterval(timer)
+    clearInterval(stream)
     output += filter.finish()
+    await publish()
     if (status === 'interrupted') await runtime(base + '/recover', 'POST', {})
     else if (key) {
       const leasePath = base + '/lease/' + key

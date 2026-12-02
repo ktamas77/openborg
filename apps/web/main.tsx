@@ -18,6 +18,7 @@ import { Files } from './files.tsx'
 import { DownloadDesktop } from './desktop-downloads.tsx'
 import { TeamInbox, TeamSettings, type Team } from './teamwork.tsx'
 import type { Lease } from './computer-stream.ts'
+import { mergeOutput, reconcileOutputs, type LiveOutput } from './live-output.ts'
 import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
 
@@ -429,6 +430,40 @@ function Workspace({ agent, onUpdate, linkedRun, onLinkedRun }: {
   const latestRun = runs.at(-1)
   const previousLatestRun = useRef<string>(undefined)
   const historyScroll = useRef({ follow: true, scrollingDown: false, lastTop: 0 })
+  // Reply text streams in ahead of the saved reply. The saved copy from polling stays the source of truth.
+  const [live, setLive] = useState<Record<string, LiveOutput>>({})
+  const savedRuns = useRef(runs)
+  const replyText = (run: Run) => {
+    const streamed = activeRun(run) ? live[run.id]?.text : undefined
+    return streamed && streamed.length > run.output.length ? streamed : run.output
+  }
+  useEffect(() => {
+    savedRuns.current = runs
+    setLive(current => reconcileOutputs(current, runs.map(run => ({ id: run.id, output: run.output, active: activeRun(run) }))))
+  }, [runs])
+  useEffect(() => {
+    let source: EventSource | undefined
+    // A hidden tab releases its connection. Browsers allow only a few per server without HTTP/2.
+    const connect = () => {
+      if (document.visibilityState !== 'visible') {
+        source?.close()
+        source = undefined
+      } else if (!source) {
+        source = new EventSource('/api' + base + '/events')
+        source.onmessage = message => {
+          const { run, at, text } = JSON.parse(message.data) as { run: string; at: number; text: string }
+          const saved = savedRuns.current.find(item => item.id === run)?.output ?? ''
+          setLive(current => ({ ...current, [run]: mergeOutput(current[run], saved, { at, text }) }))
+        }
+      }
+    }
+    connect()
+    document.addEventListener('visibilitychange', connect)
+    return () => {
+      document.removeEventListener('visibilitychange', connect)
+      source?.close()
+    }
+  }, [base])
   useEffect(() => {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
@@ -485,7 +520,7 @@ function Workspace({ agent, onUpdate, linkedRun, onLinkedRun }: {
     state.lastTop = pane.scrollTop
     const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     pane.scrollTo({ top: pane.scrollHeight, behavior: first || reduceMotion ? 'instant' : 'smooth' })
-  }, [latestRun?.id, latestRun?.output, latestRun?.status, waitingApproval])
+  }, [latestRun?.id, latestRun && replyText(latestRun), latestRun?.status, waitingApproval])
 
   useLayoutEffect(() => {
     const pane = historyPane.current
@@ -688,8 +723,8 @@ function Workspace({ agent, onUpdate, linkedRun, onLinkedRun }: {
             <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
-              {run.output ? <div className="reply"><Markdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkGfm]}
-                urlTransform={url => /^https?:\/\//i.test(url) ? url : undefined} components={replyMarkup}>{run.output}</Markdown></div>
+              {replyText(run) ? <div className="reply"><Markdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkGfm]}
+                urlTransform={url => /^https?:\/\//i.test(url) ? url : undefined} components={replyMarkup}>{replyText(run)}</Markdown></div>
                 : activeRun(run) && <p>Working…</p>}
               {run.error && <p className="error">{run.error}</p>}
               {run.slack_user && online && <button onClick={() => setSharingFile(run.id)}>Share file in Slack</button>}

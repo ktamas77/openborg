@@ -13,6 +13,7 @@ import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
 import { backupRoutes } from './backup.ts'
 import { mcpAccessRoutes } from './mcp-access.ts'
+import { runEventRoutes } from './run-events.ts'
 import { passkeys } from './passkeys.ts'
 import { billing } from './billing.ts'
 import { approvalKind, approvalTables } from './write-approvals.ts'
@@ -161,6 +162,7 @@ async function issueSession(reply: FastifyReply) {
   return reply.header('Set-Cookie', 'openborg_session=' + bearer + cookieOptions + '; Max-Age=' + maxAge).send({ signedIn: true })
 }
 mcpAccessRoutes(app, publicOrigin)
+runEventRoutes(app, { hash: hashSession, expiry: sessionExpiry, sockets: sessionSockets })
 passkeys(app, publicOrigin, hashSession, issueSession)
 billing(app)
 backupRoutes(app)

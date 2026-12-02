@@ -1,7 +1,8 @@
 import pg from 'pg'
 import { providerIds } from './providers.ts'
 
-export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+// PostgreSQL's JIT compiled the conversation query on every call. That took about 700 ms for a query that runs in under 1 ms.
+export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: '-c jit=off' })
 db.on('error', () => console.error('Database connection lost'))
 
 // Advance this version when the schema DDL changes.

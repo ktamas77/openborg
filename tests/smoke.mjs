@@ -250,6 +250,14 @@ await until(async () => (await call(base + '/computer')).status === 'running', '
 const workProfile = (await runPrompt(base, profilePrompt)).output
 assert.notEqual(workProfile, profile, 'Named profiles must use separate Chromium sessions')
 const namedRuns = await call(base + '/runs')
+// Every open workspace reads the conversation about once a second.
+const conversationReads = []
+for (let attempt = 0; attempt < 5; attempt++) {
+  const from = performance.now()
+  await call(base + '/runs')
+  conversationReads.push(Math.round(performance.now() - from))
+}
+assert.ok(conversationReads.toSorted((a, b) => a - b)[2] < 250, 'Conversation reads took ' + conversationReads.join(', ') + ' ms')
 assert.equal(namedRuns.at(-1).profile, 'Work')
 await call(base + '/computer', { action: 'stop' })
 await call(base + '/profile', { profile: 'default' })

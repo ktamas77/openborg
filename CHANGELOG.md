@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0
+
+- Show replies as the model writes them. Reply text streams to open workspaces, and the saved conversation fills in whenever the stream is unavailable.
+- Load conversations faster. PostgreSQL compiled the conversation query on every read, which took about 700 ms. OpenBorg’s database connections now turn that compilation off.
+
 ## 1.4.0
 
 - Link MCP results to the web workspace. Agents, conversation turns, and sent messages include a URL that opens that agent or turn after owner sign-in.

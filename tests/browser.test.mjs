@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { createHmac, generateKeyPairSync } from 'node:crypto'
+import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, devices, webkit } from 'playwright-core'
 import { ownerClient, waitFor } from './owner-client.mjs'
 
@@ -863,4 +864,71 @@ test('working avatars animate off focus and respect reduced motion', { timeout: 
   assert.equal(await visitor.getByRole('navigation', { name: 'Agents' })
     .getByRole('button', { name: worker.name, exact: true }).getAttribute('aria-current'), 'page')
   assert.equal(new URL(visitor.url()).search, '')
+})
+
+test('reply text streams to the workspace while the run is still working', { timeout: 120000 }, async t => {
+  assert.equal((await fetch(origin + '/api/agents/' + randomUUID() + '/events')).status, 401)
+  const { login, request } = ownerClient(origin)
+  await login()
+  const agent = await request('/api/agents', { name: 'Reply stream ' + Date.now() }, 201)
+  const base = '/api/agents/' + agent.id
+  t.after(() => request(base + '/halt', {}))
+  await request(base + '/computer', { action: 'start' })
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'reply stream desktop')
+
+  // A second owner session reads the stream directly and later signs out.
+  const reader = ownerClient(origin)
+  await reader.login()
+  await reader.response('/api/agents/' + randomUUID() + '/events', undefined, 404)
+  const events = await reader.response(base + '/events')
+  assert.match(events.headers.get('content-type'), /^text\/event-stream/)
+  assert.equal(events.headers.get('x-content-type-options'), 'nosniff')
+  const received = []
+  const reading = (async () => {
+    const decoder = new TextDecoder()
+    let buffer = ''
+    for await (const chunk of events.body) {
+      buffer += decoder.decode(chunk, { stream: true })
+      for (let end; (end = buffer.indexOf('\n\n')) >= 0; buffer = buffer.slice(end + 2)) {
+        if (buffer.startsWith('data: ')) received.push(JSON.parse(buffer.slice(6, end)))
+      }
+    }
+  })().catch(() => {})
+
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  // Hold back the saved reply of a working run, so only the stream can show its text.
+  await page.route('**' + base + '/runs', async route => {
+    const saved = await route.fetch()
+    const runs = await saved.json()
+    await route.fulfill({ response: saved, json: runs.map(run => ['queued', 'running'].includes(run.status) ? { ...run, output: '' } : run) })
+  })
+  const streaming = page.waitForResponse(response => response.url().endsWith(base + '/events') && response.status() === 200)
+  await page.goto(origin + '/?agent=' + agent.id)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await streaming
+
+  const run = await request(base + '/runs', { prompt: 'Stream a reply in two parts.' }, 201)
+  const turn = page.locator('#run-' + run.id)
+  await turn.getByText('First part of the stream.').waitFor()
+  assert.equal((await request(base + '/runs')).find(item => item.id === run.id).status, 'running')
+  assert.equal(await turn.getByText('Second part of the stream.').count(), 0)
+  await turn.getByText('First part of the stream. Second part of the stream.').waitFor()
+  const finished = await waitFor(async () => (await request(base + '/runs'))
+    .find(item => item.id === run.id && item.status === 'completed'), 'streamed run completion')
+  assert.equal(finished.output, 'First part of the stream. Second part of the stream.')
+
+  // The pieces rejoin at their offsets into exactly the saved reply.
+  let text = ''
+  for (const piece of received.filter(piece => piece.run === run.id)) {
+    assert.equal(piece.at, text.length)
+    text += piece.text
+  }
+  assert.equal(text, finished.output)
+  assert.ok(received.filter(piece => piece.run === run.id).length > 1)
+
+  await reader.response('/api/logout', {}, 204)
+  assert.equal(await Promise.race([reading.then(() => 'closed'), sleep(5000).then(() => 'open')]), 'closed')
 })
