@@ -46,7 +46,7 @@ async function windows(client: Pick<PoolClient, 'query'>, agent: string | null, 
       SELECT COALESCE(sum(c.estimated_micros),0)::float8 AS recorded,
         COALESCE(sum(c.reserved_micros) FILTER (WHERE c.estimated_micros IS NULL),0)::float8 AS reserved,
         count(*) FILTER (WHERE c.estimated_micros IS NULL AND c.reserved_micros IS NULL)::int AS unknown
-      FROM model_calls c JOIN runs r ON r.id=c.run_id
+      FROM model_calls c LEFT JOIN runs r ON r.id=c.run_id
       WHERE c.created_at >= (p.starts AT TIME ZONE 'UTC') AND (p.agent_id IS NULL OR r.agent_id=p.agent_id)
     ) totals
     ORDER BY array_position($3::text[],period)

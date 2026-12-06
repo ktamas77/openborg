@@ -200,6 +200,7 @@ export function slackRoutes(app: FastifyInstance) {
           AND CASE WHEN $7::uuid IS NULL THEN NOT EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.team_id=b.team_id)
             ELSE EXISTS (SELECT 1 FROM slack_workspaces w WHERE w.id=$7 AND w.team_id=b.team_id AND w.credential_id=b.credential_id) END
           AND (SELECT count(*) FROM slack_events e WHERE e.binding_id=b.id AND e.run_id IS NULL AND e.user_id=ANY(b.allowed_users)) < 30
+        FOR SHARE OF a
         ON CONFLICT (event_id) DO NOTHING
       `, [id, thread ?? ts, prompt, team, channel, user, installation, ts, files])
       return { ok: true }

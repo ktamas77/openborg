@@ -36,7 +36,7 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
       </div>}
       {settings?.keys.map(key => <section key={key.id}>
         <strong>{key.name}</strong>
-        <p>{key.agents ? key.agents.map(id => agents.find(agent => agent.id === id)?.name ?? id).join(', ') : 'All agents, including future agents'}</p>
+        <p>{key.agents ? key.agents.map(id => agents.find(agent => agent.id === id)?.name ?? id).join(', ') || 'No remaining agents' : 'All agents, including future agents'}</p>
         <small>{['Read', ...key.scopes.map(permission => permission[0].toUpperCase() + permission.slice(1))].join(' · ')}</small>
         {!!key.templates.length && <p>Creation templates · {key.templates.map(id => settings.templates.find(item => item.id === id)?.name ?? 'Revoked').join(', ')}</p>}
         <div className="actions"><button type="button" disabled={pending} onClick={() => {
@@ -72,6 +72,7 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
           <legend>Permissions</legend>
           <label><input type="checkbox" checked disabled />Read conversation</label>
           <label><input type="checkbox" name="permissions" value="chat" />Send messages</label>
+          <label><input type="checkbox" name="permissions" value="delete" />Delete agents permanently</label>
           <label><input type="checkbox" name="permissions" value="rename" />Rename agents</label>
           <label><input type="checkbox" name="permissions" value="cancel" />Cancel runs</label>
           <label><input type="checkbox" name="permissions" value="computer" />Start and stop computers</label>

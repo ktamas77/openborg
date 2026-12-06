@@ -19,6 +19,8 @@ Inbound MCP keys are shown once, stored as digests, and scoped to explicit agent
 
 A requested self-rename is a proposal. Only an authenticated owner can apply the exact name to that agent. An interactive run can propose one routine for its agent and browser profile. Only the owner can approve it, and the approval and schedule creation commit together. Scheduled runs cannot propose more routines. An edit is bound to the selected agent and the routine revision. If the routine changes before approval, the owner can deny the old proposal and review a fresh one. Activity links a pull request only after the GitHub broker verifies that exact repository and number. Refresh checks the current grant again. OpenBorg retains the last verified status as run history.
 
+Agent deletion requires the current agent name and an owner session or an explicitly granted MCP deletion scope. It removes the selected agent’s grants and scoped key assignments. The runtime manager accepts storage deletion only from the owner service credential and derives the Docker resource names from the validated agent UUID.
+
 State exports require an owner session. Agent archives can contain active browser sessions. The global database export contains encrypted vault records, and the original vault key remains with the deployment secrets. Protect the downloaded files.
 
 Signing out closes that session’s open and connecting desktop and terminal streams. Other signed-in owner sessions remain active.

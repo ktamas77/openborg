@@ -87,13 +87,13 @@ Use the signed-in agent browser to open and edit Google Docs.
 
 ## Manage agent state
 
-Rename an agent from its workspace, or ask it to suggest its own name and approve the suggestion in the conversation. Renaming preserves its computer and history.
+Rename an agent from its workspace, or ask it to suggest its own name and approve the suggestion in the conversation. Renaming preserves its computer and history. To remove an agent permanently, open **Agent settings → Delete agent** and type its current name. Export it first if you need its files or history. [Agent deletion](docs/DEPLOYMENT.md#delete-an-agent)
 
 Download a stopped agent’s persistent state from **Agent settings → Export**, or export the installation database from **Settings → Export settings**. Both downloads are `.tar.gz` files with checksums. The host CLI saves encrypted restic snapshots and syncs selected workspace files to a private GitHub or Gitea repository. [Backup and restore](docs/DEPLOYMENT.md#back-up-and-restore) · [Off-site backups](docs/DEPLOYMENT.md#encrypted-off-site-backups) · [Selected-file sync](docs/DEPLOYMENT.md#sync-selected-files)
 
 ## Connect a local assistant to OpenBorg
 
-Open **Settings → MCP keys** to create a key for one agent, a selection, or all agents. Every key can read conversations and browse earlier messages, and each result links to that agent or turn in the web workspace. Give it only the other permissions the client needs: **Send messages**, **Rename agents**, **Cancel runs**, **Start and stop computers**, **Pause and resume work**, and **Read routine history**. A key for all agents can also create agents from templates you select. Resume any conversation from the web workspace, and revoke a key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
+Open **Settings → MCP keys** to create a key for one agent, a selection, or all agents. Every key can read conversations and browse earlier messages, and each result links to that agent or turn in the web workspace. Give it only the other permissions the client needs: **Send messages**, **Rename agents**, **Delete agents permanently**, **Cancel runs**, **Start and stop computers**, **Pause and resume work**, and **Read routine history**. A key for all agents can also create agents from templates you select. Resume any conversation from the web workspace, and revoke a key at any time. [MCP access setup](docs/DEPLOYMENT.md#connect-an-mcp-client-to-openborg)
 
 ## Connect a custom MCP tool
 

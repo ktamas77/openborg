@@ -7,7 +7,8 @@ import Fastify, { type FastifyReply } from 'fastify'
 import staticFiles from '@fastify/static'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
-import { db, migrate } from './db.ts'
+import { db, migrate, transaction } from './db.ts'
+import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
 import { changeComputer } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
@@ -68,25 +69,14 @@ function resolveModel(provider: Provider, model: string) {
 async function getAgent(value: string, client?: PoolClient) {
   const id = z.uuid().parse(value)
   const { rows } = await (client ?? db).query<{
-    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string; work_paused: boolean; halt_state: 'enabled' | 'stopping' | 'halted'
+    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string; work_paused: boolean; halt_state: 'enabled' | 'stopping' | 'halted' | 'deleting'
   }>('SELECT id, name, resolution, provider, model, browser_profile, halt_state, work_paused FROM agents WHERE id = $1' + (client ? ' FOR UPDATE' : ''), [id])
   if (!rows[0]) throw new RuntimeError(404, 'Agent not found')
   return rows[0]
 }
 
 async function lockAgent<T>(id: string, action: (agent: Awaited<ReturnType<typeof getAgent>>, client: PoolClient) => Promise<T>) {
-  const client = await db.connect()
-  try {
-    await client.query('BEGIN')
-    const result = await action(await getAgent(id, client), client)
-    await client.query('COMMIT')
-    return result
-  } catch (error) {
-    await client.query('ROLLBACK')
-    throw error
-  } finally {
-    client.release()
-  }
+  return transaction(async client => action(await getAgent(id, client), client))
 }
 
 function requireEnabled(agent: Awaited<ReturnType<typeof getAgent>>) {
@@ -102,14 +92,19 @@ async function finishStop(agentId: string) {
   })
 }
 
-async function recoverStops() {
+async function recoverLifecycleChanges() {
   for (;;) {
     await sleep(5000, undefined, { ref: false })
     try {
-      const { rows } = await db.query<{ id: string }>("SELECT id FROM agents WHERE halt_state = 'stopping'")
-      await Promise.allSettled(rows.map(({ id }) => finishStop(id)))
+      const { rows } = await db.query<{ id: string; halt_state: string }>("SELECT id,halt_state FROM agents WHERE halt_state IN ('stopping','deleting')")
+      await Promise.all(rows.map(async ({ id, halt_state }) => {
+        try {
+          if (halt_state === 'deleting') await finishAgentDeletion(id)
+          else await finishStop(id)
+        } catch { console.error('Will retry agent lifecycle operation', id, halt_state) }
+      }))
     } catch {
-      console.error('Could not check pending emergency stops')
+      console.error('Could not check pending agent lifecycle operations')
     }
   }
 }
@@ -185,7 +180,7 @@ app.get('/health', async () => {
 teamworkRoutes(app)
 
 app.get('/api/agents', async () => {
-  const result = await db.query('SELECT id, name, provider, model, resolution FROM agents ORDER BY created_at')
+  const result = await db.query("SELECT id, name, provider, model, resolution FROM agents WHERE halt_state<>'deleting' ORDER BY created_at")
   return result.rows
 })
 app.get('/api/agents/activity', async () => {
@@ -233,6 +228,12 @@ app.post('/api/agents', async (request, reply) => {
     [randomUUID(), name, instructions, provider, resolveModel(provider, model), resolution],
   )
   return reply.code(201).send(result.rows[0])
+})
+app.delete<{ Params: { id: string } }>('/api/agents/:id', async (request, reply) => {
+  const { confirm_name } = z.object({ confirm_name: confirmAgentName }).parse(request.body)
+  const id = z.uuid().parse(request.params.id)
+  const result = await transaction(client => requestAgentDeletion(client, id, confirm_name))
+  return reply.code(202).send(result)
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/name', async request => {
   const id = z.uuid().parse(request.params.id)
@@ -335,6 +336,7 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/halt', async request => {
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/resume', async request => {
   return lockAgent(request.params.id, async ({ id, halt_state }, client) => {
+    if (halt_state === 'deleting') throw new RuntimeError(409, 'Agent deletion is in progress')
     if (halt_state === 'stopping') throw new RuntimeError(409, 'Wait for the computer to stop')
     if (halt_state === 'enabled') return { haltState: halt_state }
     const active = await client.query("SELECT id FROM runs WHERE agent_id = $1 AND status IN ('queued','running')", [id])
@@ -525,4 +527,4 @@ app.server.on('upgrade', async (req, socket, head) => {
 await migrate()
 await app.register(staticFiles, { root: fileURLToPath(new URL('../web/dist', import.meta.url)) })
 await app.listen({ host: '0.0.0.0', port: 4080 })
-void recoverStops()
+void recoverLifecycleChanges()

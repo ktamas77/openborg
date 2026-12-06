@@ -54,6 +54,7 @@ async function restore() {
     await client.query(`
       INSERT INTO model_calls SELECT v.* FROM jsonb_populate_recordset(NULL::model_calls,$2) v
       JOIN runs r ON r.id=v.run_id AND r.agent_id=$1
+      ON CONFLICT (run_id,round) DO NOTHING
     `, [id, JSON.stringify(data.model_calls)])
     await client.query(`
       INSERT INTO spending_limits (agent_id,period,cap_micros)

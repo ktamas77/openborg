@@ -160,7 +160,7 @@ The use of information received from Google Workspace scopes will adhere to the 
 
 ## Connect an MCP client to OpenBorg
 
-In the web workspace, open **Settings → MCP keys**. Name the key and choose one agent, selected agents, or all agents. All-agent access also covers future agents. Select only the permissions the client needs: **Send messages**, **Rename agents**, **Cancel runs**, **Start and stop computers**, **Pause and resume work**, and **Read routine history**. All keys can read the conversation of agents they cover.
+In the web workspace, open **Settings → MCP keys**. Name the key and choose one agent, selected agents, or all agents. All-agent access also covers future agents. Select only the permissions the client needs: **Send messages**, **Rename agents**, **Delete agents permanently**, **Cancel runs**, **Start and stop computers**, **Pause and resume work**, and **Read routine history**. All keys can read the conversation of agents they cover.
 
 Copy the key when issued. Configure your MCP client for Streamable HTTP with the displayed endpoint and an `Authorization: Bearer <key>` header. Use HTTPS or the local development URL. To revoke access, return to **Settings → MCP keys** and choose **Revoke**.
 
@@ -244,6 +244,14 @@ node --env-file=.env tests/connected-release.mjs "$AUTOMATION_ID" \
   'spreadsheet-id|Report!A1:B2' '[["Total",5]]' 'C0123456789' \
   'The scheduled sheet total is now 5.'
 ```
+
+## Delete an agent
+
+Open **Agent settings → Delete agent** and type the agent’s current name. Finish or cancel its current task and release takeover first. OpenBorg stops the computer and permanently removes its home, browser profiles, workspace, conversations, routines, team relationships, and credential grants. For a recoverable copy, stop the computer and use **Agent settings → Export** before deleting. Existing backups, shared Vault credentials, credential audit records, and installation spending totals are retained.
+
+The signed-in owner can send `DELETE /api/agents/{id}` with the installation’s `Origin` header, session cookie, and JSON body `{"confirm_name":"Current agent name"}`. The API returns HTTP 202 after recording the request. The agent leaves the workspace list immediately. Cleanup retries automatically after interruptions. An active task, takeover, or mismatched name returns HTTP 409.
+
+An MCP key with **Delete agents permanently** can call `delete_agent` with `agent_id` and `confirm_name` for an agent in its scope. Existing keys require a replacement key with the new permission to use this tool.
 
 ## Back up and restore
 

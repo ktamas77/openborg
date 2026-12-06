@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
@@ -87,6 +88,7 @@ try {
   const turn = { agent_id: alpha, request_id: randomUUID(), prompt: 'Report the browser profile ID.' }
   const run = value(await call(one.client, 'send_message', turn))
   const link = origin + '/?agent=' + alpha + '&run=' + run.id
+  await owner.response(alphaPath, { confirm_name: 'Renamed through MCP' }, 409, 'DELETE')
   const again = value(await call(one.client, 'send_message', turn))
   assert.deepEqual([run.url, again.id, again.url], [link, run.id, link])
   assert.equal(value(await call(one.client, 'list_agents', {}))[0].url, origin + '/?agent=' + alpha)
@@ -116,7 +118,16 @@ try {
   assert.ok(!(await selected.client.listTools()).tools.some(tool => tool.name === 'read_history'))
 
 
+  const deletion = await open('Delete fixture', [alpha, agent.id], ['delete'])
+  const confirmed = { agent_id: alpha, confirm_name: 'Renamed through MCP' }
+  assert.ok(!(await one.client.listTools()).tools.some(tool => tool.name === 'delete_agent'))
+  assert.ok((await call(one.client, 'delete_agent', confirmed)).isError)
+  assert.ok((await call(deletion.client, 'delete_agent', { agent_id: beta, confirm_name: agents[1].name })).isError)
+  assert.ok((await call(deletion.client, 'delete_agent', { ...confirmed, confirm_name: agents[0].name })).isError)
+  await owner.response(alphaPath, {}, 400, 'DELETE')
+  await owner.response(alphaPath, { confirm_name: 'Stale name' }, 409, 'DELETE')
   const lease = await owner.request('/api/agents/' + alpha + '/takeover', {})
+  await owner.response(alphaPath, { confirm_name: confirmed.confirm_name }, 409, 'DELETE')
   const blocked = await call(one.client, 'send_message', { ...turn, request_id: randomUUID() })
   assert.ok(blocked.isError)
   assert.match(blocked.content[0].text, /Release desktop takeover/)
@@ -141,6 +152,42 @@ try {
   await owner.response(keys + '/' + one.id + '/revoke', {}, 204)
   assert.equal((await fetch(endpoint, { method: 'POST', headers, body })).status, 401)
   await owner.request('/api/agents/' + alpha + '/computer', { action: 'stop' })
+  const billing = await owner.request('/api/billing')
+  assert.ok(billing.agents.some(item => item.id === alpha && item.calls > 0))
+  const budget = await owner.request('/api/billing/limits')
+  const resources = () => [
+    ['container', 'openborg-agent-' + alpha], ['network', 'openborg-agent-net-' + alpha],
+    ['volume', 'openborg-workspace-' + alpha], ['volume', 'openborg-home-' + alpha],
+  ].map(([kind, name]) => execFileSync('docker', [kind, 'ls', ...(kind === 'container' ? ['-a'] : []),
+    '--filter', 'name=' + name, '--format', kind === 'container' ? '{{.Names}}' : '{{.Name}}'], { encoding: 'utf8' }).trim())
+  assert.ok(resources().every(Boolean))
+  // Pin just this fixture's workspace so the first cleanup attempt can only finish partway.
+  const holder = execFileSync('docker', ['create', '--network', 'none', '--mount',
+    'type=volume,source=openborg-workspace-' + alpha + ',target=/workspace', 'openborg-agent:local', '/bin/true'], { encoding: 'utf8' }).trim()
+  try {
+    assert.equal(value(await call(deletion.client, 'delete_agent', confirmed)).status, 'deleting')
+    assert.ok(!(await list(all.client)).has(alpha))
+    await waitFor(() => {
+      const [container, network, workspace, home] = resources()
+      return !container && !network && workspace && !home
+    }, 'partial cleanup with workspace held')
+    await owner.response(alphaPath + '/resume', {}, 409)
+    await owner.response(alphaPath + '/runs', { prompt: 'Blocked during deletion' }, 409)
+  } finally { execFileSync('docker', ['rm', holder]) }
+  await waitFor(async () => !(await owner.request('/api/teamwork')).agents.some(item => item.id === alpha), 'permanent agent deletion')
+  assert.ok(resources().every(resource => !resource))
+  assert.deepEqual((await owner.request('/api/billing')).total, billing.total)
+  assert.deepEqual((await owner.request('/api/billing/limits')).limits, budget.limits)
+  assert.deepEqual(await owner.request('/api/automations?agent=' + alpha), { automations: [], history: [] })
+  assert.deepEqual(await list(selected.client), new Set([beta]))
+  await owner.response(alphaPath + '/computer', undefined, 404)
+  await owner.response(alphaPath, { confirm_name: confirmed.confirm_name }, 404, 'DELETE')
+
+  await owner.response('/api/agents/' + agent.id, { confirm_name: agent.name }, 202, 'DELETE')
+  await waitFor(async () => !(await owner.request('/api/teamwork')).agents.some(item => item.id === agent.id), 'never-started agent deletion')
+  assert.ok((await call(creator.client, 'create_agent', creation)).isError)
+  assert.deepEqual(await list(deletion.client), new Set())
+  console.log('Verified agent deletion, scoped permissions, confirmation, Docker cleanup, billing retention, and template creation retries')
   console.log('Verified scoped MCP keys, shared web history, request deduplication, independent controls, historical pagination, workspace links, computer restart, template grants, and revocation')
 } finally {
   await Promise.all(clients.map(client => client.close()))

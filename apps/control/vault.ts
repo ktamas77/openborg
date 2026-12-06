@@ -76,7 +76,9 @@ export function vault(app: FastifyInstance, googleOAuth: boolean) {
           ARRAY(SELECT agent_id FROM vault_grants WHERE credential_id = c.id) AS grants
         FROM vault_credentials c ORDER BY c.created_at DESC
       `),
-      db.query('SELECT a.id, a.action, a.created_at, a.detail, c.name, g.name AS agent FROM vault_audit a JOIN vault_credentials c ON c.id = a.credential_id LEFT JOIN agents g ON g.id = a.agent_id ORDER BY a.id DESC LIMIT 50'),
+      db.query(`SELECT a.id, a.action, a.created_at, a.detail, c.name, COALESCE(g.name, a.agent_id::text) AS agent
+        FROM vault_audit a JOIN vault_credentials c ON c.id = a.credential_id LEFT JOIN agents g ON g.id = a.agent_id
+        ORDER BY a.id DESC LIMIT 50`),
     ])
     return { enabled: true, openbao: openbaoConfigured(), googleOAuth, credentials: credentials.rows, audit: events.rows }
   })

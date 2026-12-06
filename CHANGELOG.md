@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.6.0
+
+- Delete an agent from Agent settings, the owner API, or an MCP key explicitly granted deletion. Confirm its current name to remove its computer, files, conversations, and routines. Installation billing and Vault audit history are retained.
+
 ## 1.5.0
 
 - Show replies as the model writes them. Reply text streams to open workspaces, and the saved conversation fills in whenever the stream is unavailable.

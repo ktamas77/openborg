@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -56,7 +56,7 @@ type Run = {
   approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
 type Computer = {
   workPaused?: boolean
-  status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted'
+  status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted' | 'deleting'
 }
 type Passkey = { id: string; label: string }
 const Desktop = lazy(() => import('./desktop.tsx'))
@@ -64,13 +64,13 @@ const Shell = lazy(() => import('./terminal.tsx'))
 
 const activeRun = (run: Run) => run.status === 'running' || run.status === 'queued'
 
-async function api<T>(path: string, data?: unknown): Promise<T> {
+async function api<T>(path: string, data?: unknown, method = 'POST'): Promise<T> {
   const response = await fetch('/api' + path, data === undefined ? undefined : {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
+    method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
   })
   if (response.status === 204) return undefined as T
   const body = await response.json()
-  if (!response.ok) throw new Error(body.error ?? 'Request failed')
+  if (!response.ok) throw Object.assign(new Error(body.error ?? 'Request failed'), { status: response.status })
   return body as T
 }
 
@@ -227,6 +227,32 @@ function RenameAgent({ agent, close, saved }: { agent: Agent; close: () => void;
       <label>Name<input name="name" defaultValue={agent.name} required maxLength={80} autoFocus /></label>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={pending}>Save name</button></div>
+    </form>
+  </dialog>
+}
+
+function DeleteAgent({ agent, close, deleted }: { agent: Agent; close: () => void; deleted: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [name, setName] = useState('')
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  useEffect(() => { dialog.current?.showModal() }, [])
+  return <dialog ref={dialog} onCancel={event => pending ? event.preventDefault() : close()} aria-labelledby="delete-title">
+    <form className="create-form" onSubmit={async event => {
+      event.preventDefault()
+      if (pending || name !== agent.name) return
+      setPending(true)
+      try {
+        await api('/agents/' + agent.id, { confirm_name: name }, 'DELETE')
+        deleted()
+      } catch (failure) { setError((failure as Error).message); setPending(false) }
+    }}>
+      <h2 id="delete-title">Delete agent</h2>
+      <p>This permanently removes the computer, workspace files, browser profiles, conversations, and routines. Export a copy first if you need them.</p>
+      <label>Type <strong>{agent.name}</strong> to confirm<input value={name} onChange={event => setName(event.target.value)} required autoFocus autoComplete="off" /></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="actions"><button type="button" disabled={pending} onClick={close}>Cancel</button>
+        <button disabled={pending || name !== agent.name}>{pending ? 'Deleting…' : 'Delete agent'}</button></div>
     </form>
   </dialog>
 }
@@ -395,14 +421,16 @@ function routineTimingText(schedule: RoutineTiming) {
   return 'Recurring · ' + schedule.cron + ' · ' + schedule.timezone
 }
 
-function Workspace({ agent, onUpdate, linkedRun, onLinkedRun }: {
-  agent: Agent; onUpdate: (agent: Agent) => void; linkedRun?: string; onLinkedRun: () => void
+function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
+  agent: Agent; onUpdate: (agent: Agent) => void; onDelete: () => void; linkedRun?: string; onLinkedRun: () => void
 }) {
+  const removeDeletedAgent = useEffectEvent(onDelete)
   const agentSettings = useRef<HTMLDialogElement>(null)
   const [teamInbox, setTeamInbox] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [editingModel, setEditingModel] = useState(false)
   const [sharingFile, setSharingFile] = useState<string>()
+  const [deleting, setDeleting] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [editingSlack, setEditingSlack] = useState(false)
   const [expanded, setExpanded] = useState(false)
@@ -471,6 +499,10 @@ function Workspace({ agent, onUpdate, linkedRun, onLinkedRun }: {
       const revision = computerRevision.current
       const [state, history] = await Promise.allSettled([api<Computer>(base + '/computer'), api<Run[]>(base + '/runs')])
       if (stopped) return
+      if ((state.status === 'rejected' && state.reason?.status === 404) || (state.status === 'fulfilled' && state.value.haltState === 'deleting')) {
+        removeDeletedAgent()
+        return
+      }
       if (state.status === 'fulfilled' && revision === computerRevision.current) {
         setComputer(state.value)
         if (state.value.haltState !== 'enabled') {
@@ -691,8 +723,12 @@ function Workspace({ agent, onUpdate, linkedRun, onLinkedRun }: {
         <button aria-labelledby="agent-export" aria-describedby="agent-export-help" onClick={() => { agentSettings.current?.close(); setExporting(true) }}>
           <strong id="agent-export">Export</strong><small id="agent-export-help">Download a copy of the agent’s workspace and state.</small>
         </button>
+        <button aria-labelledby="agent-delete" aria-describedby="agent-delete-help" onClick={() => { agentSettings.current?.close(); setDeleting(true) }}>
+          <strong id="agent-delete">Delete agent</strong><small id="agent-delete-help">Permanently remove this agent and its data.</small>
+        </button>
       </section>
     </dialog>
+    {deleting && <DeleteAgent agent={agent} close={() => setDeleting(false)} deleted={onDelete} />}
     {teamInbox && <TeamInbox agent={agent.id} close={() => setTeamInbox(false)} request={api} />}
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
@@ -1009,7 +1045,12 @@ function App() {
       </section>
     </dialog>
     {error && <p className="error" role="alert">{error}</p>}
-    {agent ? <Workspace key={agent.id} agent={agent} onUpdate={updated => setAgents(items => items?.map(item => item.id === updated.id ? updated : item))}
+    {agent ? <Workspace key={agent.id} agent={agent} onDelete={() => {
+      const remaining = agents.filter(item => item.id !== agent.id)
+      setAgents(remaining)
+      setCurrent(remaining[0]?.id ?? '')
+      void refreshTeam().catch(() => {})
+    }} onUpdate={updated => setAgents(items => items?.map(item => item.id === updated.id ? updated : item))}
       linkedRun={agent.id === link.agent ? link.run : undefined} onLinkedRun={() => setLink({ agent: '', run: undefined })} /> : <div className="welcome">
       <img src="/brand/port-mascot.png" alt="" /><h1>Create your first agent</h1>
       <p>Give an agent its own Linux desktop, a browser, and a workspace.</p>

@@ -5,11 +5,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js'
 import { z } from 'zod'
 import { agentName } from './agent-name.ts'
+import { confirmAgentName, requestAgentDeletion } from './delete-agent.ts'
 import { changeComputer } from './computer.ts'
-import { db } from './db.ts'
+import { db, transaction } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 
-const scope = z.enum(['chat', 'rename', 'cancel', 'computer', 'work', 'history'])
+const scope = z.enum(['chat', 'rename', 'cancel', 'computer', 'work', 'history', 'delete'])
 type Access = { id: string; agents: string[] | null; scopes: string[]; templates: string[] }
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 const content = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] })
@@ -64,7 +65,7 @@ function mcpTools(hash: string, access: Access, origin: string) {
     (await readHistory(client, agent, run, before, limit, routines)).map(turn => ({ ...turn, url: link(agent, turn.id) }))
   server.registerTool('list_agents', { description: 'List the OpenBorg agents available to this key. Each url opens the agent in the web workspace.' }, () =>
     useKey(hash, 'read', undefined, async (key, client) => (await client.query(
-      'SELECT id,name,provider,model,halt_state,work_paused FROM agents WHERE $1::uuid[] IS NULL OR id=ANY($1) ORDER BY name,id LIMIT 200', [key.agents],
+      "SELECT id,name,provider,model,halt_state,work_paused FROM agents WHERE halt_state<>'deleting' AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name,id LIMIT 200", [key.agents],
     )).rows.map(withLink)))
   server.registerTool('read_conversation', {
     description: 'Read chat turns for an agent. Page back with the oldest run ID from the previous page, or look up a single run. Each url opens that turn in the web workspace.',
@@ -108,8 +109,11 @@ function mcpTools(hash: string, access: Access, origin: string) {
         'SELECT agent_id,template_id,requested_name FROM mcp_agent_requests WHERE key_id=$1 AND request_id=$2', [key.id, request_id],
       )
       if (prior) {
+        if (!prior.agent_id) throw new RuntimeError(410, 'The agent created by this request was deleted')
         if (prior.template_id !== template_id || prior.requested_name !== name) throw new RuntimeError(409, 'Use a new request ID for different agents')
-        return withLink((await client.query('SELECT id,name,provider,model,resolution FROM agents WHERE id=$1', [prior.agent_id])).rows[0])
+        const { rows: [existing] } = await client.query("SELECT id,name,provider,model,resolution FROM agents WHERE id=$1 AND halt_state<>'deleting'", [prior.agent_id])
+        if (!existing) throw new RuntimeError(410, 'The agent created by this request was deleted')
+        return withLink(existing)
       }
       const { rows: [template] } = await client.query(
         'SELECT provider,model,instructions,resolution FROM mcp_agent_templates WHERE id=$1 AND revoked_at IS NULL FOR SHARE', [template_id],
@@ -150,6 +154,11 @@ function mcpTools(hash: string, access: Access, origin: string) {
     `, [randomUUID(), agent_id, prompt, agent.provider, agent.model, agent.browser_profile, key.id, request_id])
     return { ...run, url: link(agent_id, run.id) }
   }))
+  if (access.scopes.includes('delete')) server.registerTool('delete_agent', {
+    description: 'Permanently delete an agent, its computer files, browser profiles, routines, and conversation. Ask the user to confirm this agent by name before calling.',
+    annotations: { destructiveHint: true },
+    inputSchema: { agent_id: z.uuid(), confirm_name: confirmAgentName },
+  }, ({ agent_id, confirm_name }) => useKey(hash, 'delete', agent_id, (_key, client) => requestAgentDeletion(client, agent_id, confirm_name)))
   if (access.scopes.includes('rename')) server.registerTool('rename_agent', {
     description: 'Change an agent’s display name and keep its computer, permissions, and conversation.',
     inputSchema: { agent_id: z.uuid(), name: agentName },
@@ -197,17 +206,19 @@ export function mcpAccessRoutes(app: FastifyInstance, origin: string) {
       name: agentName, agents: z.array(z.uuid()).min(1).max(100).nullable(), scopes: z.array(scope).max(scope.options.length), templates: z.array(z.uuid()).max(20).default([]),
     }).parse(request.body)
     const allowed = agents && [...new Set(agents)]
-    if (allowed && (await db.query('SELECT id FROM agents WHERE id=ANY($1)', [allowed])).rowCount !== allowed.length) {
-      throw new RuntimeError(400, 'Choose existing agents')
-    }
     const allowedTemplates = [...new Set(templates)]
     if (allowedTemplates.length && (allowed || (await db.query(
       'SELECT id FROM mcp_agent_templates WHERE id=ANY($1) AND revoked_at IS NULL', [allowedTemplates],
     )).rowCount !== allowedTemplates.length)) throw new RuntimeError(400, 'Choose active templates and all-agent access for creation')
     const token = 'obm_' + randomBytes(32).toString('hex')
     const id = randomUUID()
-    await db.query('INSERT INTO mcp_access_keys (id,name,digest,agents,scopes,templates) VALUES ($1,$2,$3,$4,$5,$6)',
-      [id, name, digest(token), allowed, [...new Set(scopes)], allowedTemplates])
+    await transaction(async client => {
+      if (allowed && (await client.query("SELECT id FROM agents WHERE id=ANY($1) AND halt_state<>'deleting' FOR SHARE", [allowed])).rowCount !== allowed.length) {
+        throw new RuntimeError(400, 'Choose existing agents')
+      }
+      await client.query('INSERT INTO mcp_access_keys (id,name,digest,agents,scopes,templates) VALUES ($1,$2,$3,$4,$5,$6)',
+        [id, name, digest(token), allowed, [...new Set(scopes)], allowedTemplates])
+    })
     return reply.code(201).send({ id, token, endpoint: origin + '/mcp' })
   })
   app.post<{ Params: { id: string } }>('/api/settings/mcp/:id/revoke', async (request, reply) => {

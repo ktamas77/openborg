@@ -14,7 +14,7 @@ export function billing(app: FastifyInstance) {
     }).parse(request.query)
     const params = [filters.days === 'all' ? null : Number(filters.days), filters.provider ?? null, filters.model || null]
     const scope = `
-      FROM model_calls AS c JOIN runs AS r ON r.id = c.run_id JOIN agents AS a ON a.id = r.agent_id
+      FROM model_calls AS c LEFT JOIN runs AS r ON r.id = c.run_id LEFT JOIN agents AS a ON a.id = r.agent_id
       WHERE ($1::int IS NULL OR c.created_at >= now() - $1 * interval '1 day')
         AND ($2::text IS NULL OR c.provider = $2) AND ($3::text IS NULL OR c.model = $3)
     `
@@ -31,13 +31,13 @@ export function billing(app: FastifyInstance) {
     `
     const [aggregate, recent] = await Promise.all([
       db.query(`
-        SELECT a.id, a.name, ${sums} ${scope}
-        GROUP BY GROUPING SETS ((a.id, a.name), ()) ORDER BY a.name NULLS FIRST
+        SELECT a.id, CASE WHEN GROUPING(a.id)=0 THEN COALESCE(a.name, 'Deleted agents') END AS name, ${sums} ${scope}
+        GROUP BY GROUPING SETS ((a.id, a.name), ()) ORDER BY GROUPING(a.id) DESC, a.name
       `, params),
       db.query(`
-        SELECT r.id, a.name, c.provider, c.model, min(c.created_at) AS "firstCallAt",
+        SELECT c.run_id AS id, COALESCE(a.name, 'Deleted agent') AS name, c.provider, c.model, min(c.created_at) AS "firstCallAt",
           max(c.created_at) AS "lastCallAt", ${sums} ${scope}
-        GROUP BY r.id, a.name, c.provider, c.model ORDER BY max(c.created_at) DESC LIMIT 50
+        GROUP BY c.run_id, a.name, c.provider, c.model ORDER BY max(c.created_at) DESC LIMIT 50
       `, params),
     ])
     return { total: aggregate.rows[0], agents: aggregate.rows.slice(1), runs: recent.rows }

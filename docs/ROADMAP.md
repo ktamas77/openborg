@@ -2,6 +2,8 @@
 
 OpenBorg 1.0.0 is published and later releases build on it. Sections 1 to 5 record what each phase delivered and the verification still open. The sections after the 1.0 sign-off cover follow-on work, both shipped and planned.
 
+Version 1.6 adds permanent agent deletion to the workspace, owner API, and scoped MCP access. The Compose checks cover confirmation, isolated cleanup of a worker and both volumes, and retained installation billing.
+
 ## 1. Remote computer
 
 1. Compose runs the web/API, runtime manager and PostgreSQL with single-owner bootstrap login, migrations, health checks and session authentication. Local and VPS deployments use the same images.

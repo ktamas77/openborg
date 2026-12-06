@@ -1,12 +1,27 @@
-import pg from 'pg'
+import pg, { type PoolClient } from 'pg'
 import { providerIds } from './providers.ts'
 
 // PostgreSQL's JIT compiled the conversation query on every call. That took about 700 ms for a query that runs in under 1 ms.
 export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: '-c jit=off' })
 db.on('error', () => console.error('Database connection lost'))
 
+export async function transaction<T>(action: (client: PoolClient) => Promise<T>) {
+  const client = await db.connect()
+  try {
+    await client.query('BEGIN')
+    const result = await action(client)
+    await client.query('COMMIT')
+    return result
+  } catch (error) {
+    await client.query('ROLLBACK')
+    throw error
+  } finally {
+    client.release()
+  }
+}
+
 // Advance this version when the schema DDL changes.
-const schemaVersion = 14
+const schemaVersion = 15
 
 export async function migrate() {
   const client = await db.connect()
@@ -212,6 +227,12 @@ export async function migrate() {
             r.status = 'interrupted' AND EXISTS (SELECT 1 FROM model_calls m WHERE m.run_id = r.id)
           )
         );
+      ALTER TABLE agents DROP CONSTRAINT IF EXISTS agents_halt_state_check;
+      ALTER TABLE agents ADD CONSTRAINT agents_halt_state_check CHECK (halt_state IN ('enabled','stopping','halted','deleting'));
+      ALTER TABLE mcp_agent_requests ALTER COLUMN agent_id DROP NOT NULL;
+      -- Accounting and credential audit records outlive the agent and its conversation.
+      ALTER TABLE model_calls DROP CONSTRAINT IF EXISTS model_calls_run_id_fkey;
+      ALTER TABLE vault_audit DROP CONSTRAINT IF EXISTS vault_audit_agent_id_fkey;
       CREATE TABLE IF NOT EXISTS owner_sessions (
         token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL
       );

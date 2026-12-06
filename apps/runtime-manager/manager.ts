@@ -239,6 +239,26 @@ app.get<{ Params: { id: string } }>('/agents/:id', async request => {
   const id = idSchema.parse(request.params.id)
   return { status: await checkComputer(id), ownerControl: state(id)?.mode === 'owner' }
 })
+app.delete<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  if (state(id) || lifecycle.has(id)) return reply.code(409).send({ error: 'The computer is in use' })
+  lifecycle.add(id)
+  const ignoreMissing = (error: unknown) => { if (!missing(error)) throw error }
+  try {
+    await computer(id).remove().catch(ignoreMissing)
+    const network = docker.getNetwork(agentNetwork(id))
+    const details = await network.inspect().catch(error => { ignoreMissing(error); return undefined })
+    for (const [container, endpoint] of Object.entries(details?.Containers ?? {})) {
+      if (endpoint.Name === egress) await network.disconnect({ Container: container })
+    }
+    await network.remove().catch(ignoreMissing)
+    for (const kind of ['home', 'workspace']) {
+      await docker.getVolume('openborg-' + kind + '-' + id).remove().catch(ignoreMissing)
+    }
+    halted.delete(id)
+    return reply.code(204).send()
+  } finally { lifecycle.delete(id) }
+})
 app.get('/archives/database', async (_request, reply) => {
   const payload = await databaseArchive(docker, process.env.OPENBORG_COMPOSE_PROJECT ?? 'openborg')
   reply.raw.once('close', () => payload.destroy())

@@ -3,9 +3,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 
 export function ownerClient(origin, password = process.env.OPENBORG_PASSWORD) {
   let cookie
-  async function response(path, body, status = 200) {
+  async function response(path, body, status = 200, method = body === undefined ? 'GET' : 'POST') {
     const result = await fetch(origin + path, {
-      method: body === undefined ? 'GET' : 'POST',
+      method,
       headers: { origin, ...(cookie && { cookie }), ...(body !== undefined && { 'content-type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(35000),
       redirect: 'error',
