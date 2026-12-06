@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg'
 import { z } from 'zod'
-import { transaction } from './db.ts'
+import { db, transaction } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 
 export const confirmAgentName = z.string().min(1).max(80)
@@ -23,10 +23,12 @@ export async function requestAgentDeletion(client: PoolClient, id: string, confi
 
 // Keep the committed deletion intent until both Docker and PostgreSQL have finished.
 export async function finishAgentDeletion(id: string) {
+  const pending = await db.query("SELECT 1 FROM agents WHERE id=$1 AND halt_state='deleting'", [id])
+  if (!pending.rowCount) return
+  await runtime('/agents/' + id, 'DELETE')
   await transaction(async client => {
     const agent = await client.query("SELECT id FROM agents WHERE id=$1 AND halt_state='deleting' FOR UPDATE", [id])
     if (!agent.rowCount) return
-    await runtime('/agents/' + id, 'DELETE')
     const runs = 'SELECT id FROM runs WHERE agent_id=$1'
     const events = 'SELECT event_id FROM slack_events WHERE binding_id IN (SELECT id FROM slack_bindings WHERE agent_id=$1) OR run_id IN (' + runs + ')'
     await client.query('DELETE FROM slack_reactions WHERE event_id IN (' + events + ')', [id])

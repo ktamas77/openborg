@@ -245,7 +245,7 @@ app.delete<{ Params: { id: string } }>('/agents/:id', async (request, reply) => 
   lifecycle.add(id)
   const ignoreMissing = (error: unknown) => { if (!missing(error)) throw error }
   try {
-    await computer(id).remove().catch(ignoreMissing)
+    await computer(id).remove({ force: true }).catch(ignoreMissing)
     const network = docker.getNetwork(agentNetwork(id))
     const details = await network.inspect().catch(error => { ignoreMissing(error); return undefined })
     for (const [container, endpoint] of Object.entries(details?.Containers ?? {})) {
