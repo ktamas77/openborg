@@ -73,6 +73,15 @@ For Ollama, use the private address reachable from the dispatcher with the `/v1`
 
 Set `OPENBORG_COMPATIBLE_MODEL` to provide a fallback when the endpoint’s model list is unavailable. Apply settings with `docker compose up -d api dispatcher`. Choose a model from the dropdown when creating or editing an agent. Compatible endpoints with `/models` can populate the dropdown, and a refresh icon requests a fresh list. Billing shows reported tokens and marks cost as unknown for this provider.
 
+## OpenBorg Cloud managed keys
+
+OpenBorg Cloud provisions machines that run this project and keeps provider keys outside them. It sets four variables in `.env`. Self-hosted installations leave them empty, and OpenBorg then uses its own provider keys exactly as described above.
+
+- `OPENBORG_CLOUD_RELAY` and `OPENBORG_RELAY_TOKEN` go to the dispatcher. Every model call for every provider goes to `OPENBORG_CLOUD_RELAY/<agent id>/<provider>` with `Authorization: Bearer <OPENBORG_RELAY_TOKEN>`, and the dispatcher no longer needs a local provider key. Anthropic calls use `/v1/messages`, Gemini calls use `/v1/models/<model>:streamGenerateContent?alt=sse`, and the other providers use `/v1/responses`.
+- `OPENBORG_CLOUD_SETTINGS` and `OPENBORG_SETTINGS_TOKEN` go to the API. Agent model settings then show a **Shared key** list and accept a typed model ID when the provider’s model list is unavailable. The API reads `GET OPENBORG_CLOUD_SETTINGS/<agent id>/keys` and assigns or clears a key with `PUT` or `DELETE OPENBORG_CLOUD_SETTINGS/<agent id>/keys/<key id>`, using `Authorization: Bearer <OPENBORG_SETTINGS_TOKEN>`.
+
+Set each URL and its token together. Both URLs must use HTTPS, except for loopback addresses during development. A service refuses to start when only one of a pair is set.
+
 ## Browser add-ons
 
 Inside an agent’s desktop, take over and open Chromium’s Bookmark Manager. **OpenBorg add-ons** links to the official **ChatGPT** and **Claude in Chrome** store listings. The image supplies bookmarks, and installation requires accepting the vendor’s browser permissions in the selected profile. Playwright is already available through OpenBorg with your configured model.

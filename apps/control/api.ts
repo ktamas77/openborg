@@ -29,6 +29,7 @@ import { readCatalog, requestCatalogRefresh } from './catalog-store.ts'
 import { desktopDownloads } from './desktop-downloads.ts'
 import { slackRoutes } from './slack-events.ts'
 import { slackWorkspaceRoutes } from './slack-workspaces.ts'
+import { managedSettings, sharedKeys, SharedKeysError } from './managed-cloud.ts'
 
 const app = Fastify({ bodyLimit: 32 * 1024 })
 const publicOrigin = new URL(process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080').origin
@@ -37,6 +38,7 @@ if (!ownerPassword || ownerPassword.length < 16) throw new Error('Set OPENBORG_P
 if (!publicOrigin.startsWith('https:') && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(publicOrigin)) {
   throw new Error('HTTPS is required outside localhost')
 }
+const managed = managedSettings()
 const authHash = (value: string) => createHash('sha256').update(value).digest('hex')
 const passwordHash = authHash(ownerPassword)
 const sessionDigest = (value: string) => authHash(value + ':' + passwordHash)
@@ -271,6 +273,20 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/model', async request => {
   )
   return result.rows[0]
 })
+async function cloudKeys(value: string, change?: { key: string; remove: boolean }) {
+  const { id } = await getAgent(value)
+  if (!managed) throw new RuntimeError(404, 'Shared keys are not configured')
+  try {
+    return await sharedKeys(managed, id, change)
+  } catch (failure) {
+    if (failure instanceof SharedKeysError) throw new RuntimeError(failure.status, failure.message)
+    throw failure
+  }
+}
+app.get('/api/managed', () => ({ sharedKeys: !!managed }))
+app.get<{ Params: { id: string } }>('/api/agents/:id/cloud-keys', request => cloudKeys(request.params.id))
+app.post<{ Params: { id: string } }>('/api/agents/:id/cloud-keys', request =>
+  cloudKeys(request.params.id, z.object({ key: z.uuid(), remove: z.boolean() }).parse(request.body)))
 app.get<{ Params: { id: string } }>('/api/agents/:id/profiles', async request => {
   const { id, browser_profile } = await getAgent(request.params.id)
   const { rows } = await db.query('SELECT id, name FROM browser_profiles WHERE agent_id = $1 ORDER BY created_at', [id])

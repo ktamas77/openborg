@@ -119,7 +119,24 @@ function ManagePasskeys({ close }: { close: () => void }) {
   </dialog>
 }
 
+// OpenBorg Cloud keeps provider keys for its machines. Self-hosted installations never enable this.
+let managedSetup: Promise<{ sharedKeys: boolean }> | undefined
+function useSharedKeys() {
+  const [enabled, setEnabled] = useState(false)
+  useEffect(() => {
+    let current = true
+    managedSetup ??= api<{ sharedKeys: boolean }>('/managed').catch(() => {
+      managedSetup = undefined
+      return { sharedKeys: false }
+    })
+    void managedSetup.then(result => { if (current) setEnabled(result.sharedKeys) })
+    return () => { current = false }
+  }, [])
+  return enabled
+}
+
 function ModelFields({ agent }: { agent?: Agent }) {
+  const sharedKeys = useSharedKeys()
   const [provider, setProvider] = useState<Provider>(agent?.provider ?? 'anthropic')
   const [model, setModel] = useState(agent?.model ?? '')
   const [catalog, setCatalog] = useState<ModelCatalog>()
@@ -159,7 +176,9 @@ function ModelFields({ agent }: { agent?: Agent }) {
   }
   const selected = choices.some(item => item.id === model) ? model
     : choices.find(item => item.id === defaultId)?.id ?? choices[0]?.id ?? ''
-  const notice = failed ? 'Could not load the model list.'
+  // Cloud machines reach providers only through the relay, so they cannot list models. Accept a typed model ID.
+  const typed = sharedKeys && catalog?.status === 'unconfigured'
+  const notice = typed ? '' : failed ? 'Could not load the model list.'
     : !busy && catalog?.status === 'unconfigured' ? 'Set up this provider on the server to load its models.'
     : !busy && catalog?.status === 'unavailable' ? catalog.models.length ? 'Showing the last available model list.' : 'The provider model list is unavailable.'
     : !busy && catalog?.status === 'ready' && choices.length === 0 ? 'No eligible models were returned.' : ''
@@ -171,10 +190,11 @@ function ModelFields({ agent }: { agent?: Agent }) {
       setRefresh(undefined)
     }}>{providerIds.map(id => <option key={id} value={id}>{providerNames[id]}</option>)}</select></label>
     <div className="model-picker">
-      <label>Model<select name="model" aria-label="Model" value={selected} required onChange={event => setModel(event.target.value)}>
-        <option value="" disabled>{busy ? 'Loading models…' : 'Select a model'}</option>
-        {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-      </select></label>
+      {typed ? <label>Model ID<input key={provider} name="model" defaultValue={current ?? defaultId ?? ''} maxLength={100} required /></label>
+        : <label>Model<select name="model" aria-label="Model" value={selected} required onChange={event => setModel(event.target.value)}>
+          <option value="" disabled>{busy ? 'Loading models…' : 'Select a model'}</option>
+          {choices.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select></label>}
       <button type="button" className="model-refresh" aria-label="Refresh model list" title="Refresh model list" aria-busy={busy}
         disabled={busy} onClick={() => setRefresh({ provider })}>↻</button>
     </div>
@@ -182,10 +202,45 @@ function ModelFields({ agent }: { agent?: Agent }) {
   </>
 }
 
+function SharedKeyPicker({ agent }: { agent: Agent }) {
+  type SharedKey = { id: string; name: string; provider: string; selected: boolean }
+  const [keys, setKeys] = useState<SharedKey[]>([])
+  const [busy, setBusy] = useState(true)
+  const [error, setError] = useState('')
+  const path = '/agents/' + agent.id + '/cloud-keys'
+  useEffect(() => {
+    let current = true
+    setBusy(true)
+    void api<SharedKey[]>(path).then(items => { if (current) setKeys(items) })
+      .catch(() => { if (current) setError('Could not load shared keys.') })
+      .finally(() => { if (current) setBusy(false) })
+    return () => { current = false }
+  }, [path])
+  const choices = keys.filter(key => key.provider === agent.provider)
+  const chosen = choices.find(key => key.selected)?.id ?? ''
+  return <label>Shared {providerNames[agent.provider]} key
+    <select value={chosen} disabled={busy} onChange={async event => {
+      const next = event.target.value
+      setBusy(true)
+      setError('')
+      try {
+        await api(path, { key: next || chosen, remove: !next })
+        setKeys(await api<SharedKey[]>(path))
+      } catch { setError('Could not update the agent key.') }
+      finally { setBusy(false) }
+    }}>
+      <option value="">{busy ? 'Loading…' : choices.length ? 'No key assigned' : 'Share a key with this computer in OpenBorg Cloud'}</option>
+      {choices.map(key => <option key={key.id} value={key.id}>{key.name}</option>)}
+    </select>
+    {error && <span role="alert" className="error">{error}</span>}
+  </label>
+}
+
 function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; saved: (agent: Agent) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
+  const sharedKeys = useSharedKeys()
   useEffect(() => { dialog.current?.showModal() }, [])
   return <dialog ref={dialog} onCancel={close} aria-labelledby="model-title">
     <form className="create-form" onSubmit={async event => {
@@ -202,6 +257,7 @@ function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; s
     }}>
       <h2 id="model-title">Agent model</h2>
       <ModelFields agent={agent} />
+      {sharedKeys && <SharedKeyPicker agent={agent} />}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={pending}>Save model</button></div>
     </form>

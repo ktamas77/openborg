@@ -21,6 +21,7 @@ import { proposeAgentName } from './agent-name.ts'
 import { db, migrate } from './db.ts'
 import { teamActivity, teamRecipients, transferToAgent } from './teamwork.ts'
 import { runtime, RuntimeError } from './runtime.ts'
+import { managedRelay, relayRoute } from './managed-cloud.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
 import { maintainVaultAudit, vaultAuditRetentionDays } from './audit-retention.ts'
 import { importSlackAttachments, queueSlackRun, reactToSlackTask, slackTaskAllowed, slackThreadReactions, updateSlackRunSession } from './slack-events.ts'
@@ -36,6 +37,7 @@ const shutdown = new AbortController()
 const concurrency = 2
 const maxTurns = taskTurnLimit(process.env.OPENBORG_MAX_TASK_TURNS)
 const auditRetentionDays = vaultAuditRetentionDays(process.env.OPENBORG_VAULT_AUDIT_RETENTION_DAYS)
+const relay = managedRelay()
 const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, openrouter: runOpenRouter, compatible: runCompatible }
 const terminate = () => shutdown.abort()
 process.on('SIGTERM', terminate)
@@ -89,7 +91,8 @@ async function execute(run: Run) {
     if (run.slack_binding) await updateSlackRunSession(run.id, 'processing', signal)
     signal.throwIfAborted()
     const variable = providerSettings[run.provider].requiredEnv
-    if (!process.env[variable]) throw new Error('Set ' + variable + ' in the server environment to run this model')
+    const cloud = relayRoute(relay, run.agent_id, run.provider)
+    if (!cloud && !process.env[variable]) throw new Error('Set ' + variable + ' in the server environment to run this model')
     if (preparing) {
       if (run.current_profile !== run.browser_profile) {
         preparing = false
@@ -113,7 +116,7 @@ async function execute(run: Run) {
     const ownerTask = !run.automation_id && !run.mcp_key_id && !run.slack_binding && !run.shared_conversation
     const recipients = ownerTask ? await teamRecipients(run.agent_id) : []
     await runModel[run.provider]({
-      model: run.model, maxTurns, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
+      cloud, model: run.model, maxTurns, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackThread: !!run.slack_thread,
       teamwork: ownerTask, teamCoordinator: ownerTask && run.team_coordinator, teamRecipients: recipients,
       slackConnections: await slackConnections(run.agent_id),

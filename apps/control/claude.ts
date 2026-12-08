@@ -3,7 +3,10 @@ import Anthropic from '@anthropic-ai/sdk'
 import { availableTools, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
 
 export async function runClaude(turn: ModelTurn, client?: Anthropic) {
-  const api = client ?? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY, timeout: 60000, maxRetries: 0 })
+  const api = client ?? new Anthropic({
+    ...turn.cloud ? { apiKey: null, authToken: turn.cloud.key, baseURL: turn.cloud.base } : { apiKey: process.env.ANTHROPIC_API_KEY },
+    timeout: 60000, maxRetries: 0,
+  })
   const messages: Anthropic.MessageParam[] = [...turn.history]
   const system = systemPrompt(turn)
   const tools = availableTools(turn)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.8.0
+
+- Support OpenBorg Cloud machines without patching the source. When `OPENBORG_CLOUD_RELAY` and `OPENBORG_RELAY_TOKEN` are set, model calls go through the cloud relay instead of local provider keys. When `OPENBORG_CLOUD_SETTINGS` and `OPENBORG_SETTINGS_TOKEN` are set, Agent model settings let the owner pick a shared provider key and type a model ID. Installations without these settings are unchanged.
+
 ## 1.7.0
 
 - Publish OpenBorg on Docker Hub as `ktamas77/openborg` and `ktamas77/openborg-agent` for Intel and ARM machines. Each release carries a `compose.yaml` that starts those images without a checkout or a local build.

@@ -2,13 +2,18 @@ import OpenAI from 'openai'
 import type { Response, ResponseCreateParamsStreaming, ResponseInput } from 'openai/resources/responses/responses'
 import { availableTools, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
 
+// On OpenBorg Cloud the relay token authenticates the machine and the relay adds the provider key.
+function relayed(turn: ModelTurn, apiKey?: string, baseURL?: string) {
+  return turn.cloud ? { apiKey: turn.cloud.key, baseURL: turn.cloud.base + '/v1' } : { apiKey, baseURL }
+}
+
 export function runOpenAI(turn: ModelTurn) {
-  return runResponses(turn, new OpenAI({ apiKey: process.env.OPENAI_API_KEY, timeout: 60000, maxRetries: 0 }), 'OpenAI')
+  return runResponses(turn, new OpenAI({ ...relayed(turn, process.env.OPENAI_API_KEY), timeout: 60000, maxRetries: 0 }), 'OpenAI')
 }
 
 export function runXAI(turn: ModelTurn) {
   const api = new OpenAI({
-    apiKey: process.env.XAI_API_KEY, baseURL: process.env.XAI_BASE_URL || 'https://api.x.ai/v1',
+    ...relayed(turn, process.env.XAI_API_KEY, process.env.XAI_BASE_URL || 'https://api.x.ai/v1'),
     timeout: 60000, maxRetries: 0,
   })
   return runResponses(turn, api, 'xAI')
@@ -20,7 +25,7 @@ export function openRouterEndpoint() {
 
 export function runOpenRouter(turn: ModelTurn) {
   const api = new OpenAI({
-    apiKey: process.env.OPENROUTER_API_KEY, baseURL: openRouterEndpoint(), timeout: 60_000, maxRetries: 0,
+    ...relayed(turn, process.env.OPENROUTER_API_KEY, openRouterEndpoint()), timeout: 60_000, maxRetries: 0,
     fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }),
   })
   return runResponses(turn, api, 'OpenRouter')
@@ -37,9 +42,9 @@ export function compatibleEndpoint(input: string, apiKey?: string) {
 
 export function runCompatible(turn: ModelTurn) {
   const apiKey = process.env.OPENBORG_COMPATIBLE_API_KEY || undefined
-  const baseURL = compatibleEndpoint(process.env.OPENBORG_COMPATIBLE_BASE_URL ?? '', apiKey)
   const api = new OpenAI({
-    apiKey: apiKey ?? 'openborg-local', baseURL, timeout: 60_000, maxRetries: 0,
+    ...turn.cloud ? relayed(turn) : { apiKey: apiKey ?? 'openborg-local', baseURL: compatibleEndpoint(process.env.OPENBORG_COMPATIBLE_BASE_URL ?? '', apiKey) },
+    timeout: 60_000, maxRetries: 0,
     fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }),
   })
   return runResponses(turn, api, 'OpenAI-compatible')

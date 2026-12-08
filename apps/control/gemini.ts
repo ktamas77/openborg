@@ -3,9 +3,13 @@ import { availableTools, systemPrompt, TaskTurnLimit, type ModelTurn } from './m
 
 export async function runGemini(turn: ModelTurn) {
   const api = new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
+    // The SDK requires an API key. On OpenBorg Cloud the relay adds the real one and ignores this placeholder.
+    apiKey: turn.cloud ? 'openborg-cloud' : process.env.GEMINI_API_KEY,
     vertexai: false,
-    httpOptions: { baseUrl: process.env.GEMINI_BASE_URL, timeout: 60_000, retryOptions: { attempts: 1 } },
+    httpOptions: {
+      baseUrl: turn.cloud?.base ?? process.env.GEMINI_BASE_URL, timeout: 60_000, retryOptions: { attempts: 1 },
+      ...turn.cloud && { headers: { authorization: 'Bearer ' + turn.cloud.key } },
+    },
   })
   const contents: Content[] = turn.history.map(({ role, content }) => ({
     role: role === 'assistant' ? 'model' : 'user', parts: [{ text: content }],

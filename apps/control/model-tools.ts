@@ -19,6 +19,8 @@ export class TaskTurnLimit extends Error {
 export type ToolResult = { text?: string; image?: string }
 export type ModelTurn = {
   model: string
+  // Set only on OpenBorg Cloud machines: send the call through its model relay instead of a local key.
+  cloud?: { base: string; key: string }
   maxTurns: number
   instructions: string
   slackThread?: boolean
