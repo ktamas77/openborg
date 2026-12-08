@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.0
+
+- Pass text in and out of an agent’s desktop through its clipboard. During takeover, **Clipboard** shows what the desktop clipboard holds and sends your text to it, ready to paste with Ctrl+V. On phones, a **Paste** key sits next to the other remote keys. Releasing control clears the desktop clipboard. Restart a computer that was running during the upgrade before using its clipboard.
+- Let MCP keys with **Read and write desktop clipboards** call `read_clipboard` and `set_clipboard`. OpenBorg refuses both while the owner has taken over the desktop.
+- Stop the VNC streams from carrying clipboard data. The clipboard is reachable only through the signed-in workspace during takeover and through MCP keys that were granted it.
+
 ## 1.8.0
 
 - Support OpenBorg Cloud machines without patching the source. When `OPENBORG_CLOUD_RELAY` and `OPENBORG_RELAY_TOKEN` are set, model calls go through the cloud relay instead of local provider keys. When `OPENBORG_CLOUD_SETTINGS` and `OPENBORG_SETTINGS_TOKEN` are set, Agent model settings let the owner pick a shared provider key and type a model ID. Installations without these settings are unchanged.

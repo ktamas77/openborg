@@ -117,6 +117,13 @@ export default function Desktop({ agent, lease, handoff }: { agent: { id: string
     }
   }, [agent.id, connection, lease])
 
+  function control(keysym: number, code: string) {
+    const remote = client.current
+    remote?.sendKey(0xffe3, 'ControlLeft', true)
+    remote?.sendKey(keysym, code)
+    remote?.sendKey(0xffe3, 'ControlLeft', false)
+  }
+
   function sendText(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!client.current) return
@@ -151,12 +158,8 @@ export default function Desktop({ agent, lease, handoff }: { agent: { id: string
         <button disabled={!!connection || !remoteText}>Send text</button>
       </form>
       <div className="touch-keys" aria-label="Remote desktop keys">
-        <button disabled={!!connection} onClick={() => {
-          const remote = client.current
-          remote?.sendKey(0xffe3, 'ControlLeft', true)
-          remote?.sendKey(0x6c, 'KeyL')
-          remote?.sendKey(0xffe3, 'ControlLeft', false)
-        }}>Address bar</button>
+        <button disabled={!!connection} onClick={() => control(0x6c, 'KeyL')}>Address bar</button>
+        <button disabled={!!connection} onClick={() => control(0x76, 'KeyV')}>Paste</button>
         <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff09, 'Tab')}>Tab</button>
         <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff0d, 'Enter')}>Enter</button>
         <button disabled={!!connection} onClick={() => client.current?.sendKey(0xff1b, 'Escape')}>Esc</button>

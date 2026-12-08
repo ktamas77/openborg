@@ -32,7 +32,7 @@ const value = result => {
 const list = async client => new Set(value(await call(client, 'list_agents', {})).map(agent => agent.id))
 
 try {
-  const one = await open('One fixture agent', [alpha], ['chat', 'rename', 'work', 'computer', 'history'])
+  const one = await open('One fixture agent', [alpha], ['chat', 'rename', 'work', 'computer', 'history', 'clipboard'])
   const selected = await open('Selected fixture agents', [alpha, beta], [])
   const all = await open('All fixture agents', null, ['cancel'])
   assert.deepEqual(await list(one.client), new Set([alpha]))
@@ -66,8 +66,20 @@ try {
   assert.ok((await call(one.client, 'set_work_paused', { agent_id: beta, paused: true })).isError)
   assert.ok(!(await selected.client.listTools()).tools.some(tool => tool.name === 'set_work_paused'))
   const alphaPath = '/api/agents/' + alpha
+  assert.ok(!(await selected.client.listTools()).tools.some(tool => /clipboard/.test(tool.name)))
+  assert.ok((await call(one.client, 'read_clipboard', { agent_id: beta })).isError)
+  assert.match((await call(one.client, 'set_clipboard', { agent_id: alpha, text: 'Too early' })).content[0].text, /Start the computer/)
   value(await call(one.client, 'set_computer', { agent_id: alpha, action: 'start' }))
   await waitFor(async () => (await owner.request(alphaPath + '/computer')).status === 'running', 'MCP computer start')
+  const copied = 'árvíztűrő tükörfúrógép 🙂\nsecond line'
+  assert.deepEqual(value(await call(one.client, 'read_clipboard', { agent_id: alpha })), { text: '' })
+  assert.deepEqual(value(await call(one.client, 'set_clipboard', { agent_id: alpha, text: copied })), { id: alpha, characters: copied.length })
+  assert.deepEqual(value(await call(one.client, 'read_clipboard', { agent_id: alpha })), { text: copied })
+  assert.ok((await call(one.client, 'set_clipboard', { agent_id: alpha, text: 'x'.repeat(20001) })).isError)
+  const longest = 'ő'.repeat(20000)
+  value(await call(one.client, 'set_clipboard', { agent_id: alpha, text: longest }))
+  assert.equal(value(await call(one.client, 'read_clipboard', { agent_id: alpha })).text, longest, 'The longest text should survive the round trip')
+  value(await call(one.client, 'set_clipboard', { agent_id: alpha, text: copied }))
   value(await call(one.client, 'set_work_paused', { agent_id: alpha, paused: true }))
   const paused = await owner.request(alphaPath + '/computer')
   assert.equal(paused.workPaused, true)
@@ -134,7 +146,19 @@ try {
   const held = await call(one.client, 'set_computer', { agent_id: alpha, action: 'restart' })
   assert.ok(held.isError)
   assert.match(held.content[0].text, /Release control/)
-  await owner.response('/api/agents/' + alpha + '/release', { key: lease.key }, 204)
+  for (const [tool, args] of [['read_clipboard', {}], ['set_clipboard', { text: 'During takeover' }]]) {
+    assert.match((await call(one.client, tool, { agent_id: alpha, ...args })).content[0].text, /Release desktop takeover/)
+  }
+  assert.deepEqual(await owner.request(alphaPath + '/clipboard/read', { key: lease.key }), { text: copied },
+    'The owner should see what the MCP client put on the clipboard')
+  // With the display frozen the clear on release times out. The owner's text must still not reach the MCP client.
+  const display = signal => execFileSync('docker', ['exec', '-u', 'borgdesk', 'openborg-agent-' + alpha, 'pkill', '-' + signal, 'Xvfb'])
+  display('STOP')
+  try {
+    await owner.response('/api/agents/' + alpha + '/release', { key: lease.key }, 204)
+  } finally { display('CONT') }
+  assert.deepEqual(value(await call(one.client, 'read_clipboard', { agent_id: alpha })), { text: '' },
+    'Releasing control should clear the desktop clipboard')
 
   assert.notEqual(value(await call(one.client, 'set_computer', { agent_id: alpha, action: 'restart' })).status, 'stopped')
   await waitFor(async () => (await owner.request(alphaPath + '/computer')).status === 'running', 'MCP computer restart')
@@ -188,7 +212,7 @@ try {
   assert.ok((await call(creator.client, 'create_agent', creation)).isError)
   assert.deepEqual(await list(deletion.client), new Set())
   console.log('Verified agent deletion, scoped permissions, confirmation, Docker cleanup, billing retention, and template creation retries')
-  console.log('Verified scoped MCP keys, shared web history, request deduplication, independent controls, historical pagination, workspace links, computer restart, template grants, and revocation')
+  console.log('Verified scoped MCP keys, shared web history, request deduplication, independent controls, historical pagination, workspace links, computer restart, the desktop clipboard, template grants, and revocation')
 } finally {
   await Promise.all(clients.map(client => client.close()))
 }

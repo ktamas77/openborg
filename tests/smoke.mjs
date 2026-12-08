@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { createHash, createHmac, generateKeyPairSync } from 'node:crypto'
+import { createHash, createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import WebSocket from 'ws'
@@ -88,7 +88,25 @@ try {
 await assert.rejects(websocket(sockets + '/watch', 'RFB 003.'), /403/)
 await websocket(sockets + '/control?lease=' + owner.key, 'RFB 003.')
 await websocket(sockets + '/terminal?lease=' + owner.key, 'terminal-ok', "printf 'terminal-%s\n' ok\r")
+// The desktop clipboard is available only to the session that holds control.
+const copied = 'árvíztűrő tükörfúrógép 🙂\nsecond line'
+await call(base + '/clipboard', { key: randomUUID(), text: copied }, { status: 409 })
+await call(base + '/clipboard/read', { key: randomUUID() }, { status: 409 })
+await call(base + '/clipboard', { key: owner.key, text: 'x'.repeat(20001) }, { status: 400 })
+await call(base + '/clipboard', { key: owner.key, text: copied }, { status: 204 })
+assert.deepEqual(await call(base + '/clipboard/read', { key: owner.key }), { text: copied })
+const longest = 'ő'.repeat(20000)
+await call(base + '/clipboard', { key: owner.key, text: longest }, { status: 204 })
+assert.equal((await call(base + '/clipboard/read', { key: owner.key })).text, longest, 'The longest text should survive the round trip')
+await call(base + '/clipboard', { key: owner.key, text: copied }, { status: 403, requestOrigin: 'https://untrusted.example' })
+// Text highlighted on the desktop goes to the primary selection, which releasing control clears with the clipboard.
+const selection = (action, input) => execFileSync('docker', ['exec', '-i', '-u', 'borgdesk', '-e', 'DISPLAY=:1', '-e', 'XAUTHORITY=/tmp/openborg-xauth',
+  'openborg-agent-' + agent.id, 'timeout', '5', 'xsel', '--primary', action], { encoding: 'utf8', input, timeout: 12000 })
+selection('--input', 'highlighted during takeover')
+assert.equal(selection('--output'), 'highlighted during takeover')
 await call(base + '/release', { key: owner.key }, { status: 204 })
+assert.equal(selection('--output'), '', 'Releasing control should clear highlighted text')
+await call(base + '/clipboard/read', { key: owner.key }, { status: 409 })
 await assert.rejects(websocket(sockets + '/control?lease=' + owner.key, 'RFB 003.'), /403/)
 await websocket(sockets + '/watch', 'RFB 003.')
 async function runPrompt(agentPath, prompt) {

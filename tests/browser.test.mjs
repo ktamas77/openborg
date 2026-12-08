@@ -8,16 +8,35 @@ import { ownerClient, waitFor } from './owner-client.mjs'
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const ownerPassword = process.env.OPENBORG_PASSWORD
 
-async function drivePhone(phone, computer) {
+async function drivePhone(phone, computer, useClipboard = false) {
   await phone.getByRole('button', { name: 'Start computer' }).tap()
   await computer.getByRole('button', { name: 'Take over', exact: true }).tap({ timeout: 60000 })
   await phone.getByLabel('Controllable Linux desktop').locator('canvas').waitFor()
   await phone.locator('.screen-message').waitFor({ state: 'hidden' })
   await computer.getByRole('button', { name: 'Expand desktop' }).tap()
   await computer.getByRole('button', { name: 'Exit expanded view' }).waitFor()
-  await computer.getByRole('button', { name: 'Address bar' }).tap()
-  await phone.getByRole('textbox', { name: 'Remote keyboard' }).fill('http://openborg.test/')
-  await computer.getByRole('button', { name: 'Send text' }).tap()
+  if (useClipboard) {
+    // The address reaches the remote Chromium through the desktop clipboard.
+    await computer.getByRole('button', { name: 'Clipboard', exact: true }).tap()
+    const clipboard = phone.getByRole('dialog', { name: 'Desktop clipboard' })
+    const clipboardText = clipboard.getByRole('textbox', { name: 'Clipboard text' })
+    const send = clipboard.getByRole('button', { name: 'Send to desktop' })
+    await send.and(phone.locator(':enabled')).waitFor()
+    assert.equal(await clipboardText.inputValue(), '', 'A new desktop should start with an empty clipboard')
+    await clipboardText.fill('http://openborg.test/')
+    await send.tap()
+    await clipboard.waitFor({ state: 'hidden' })
+    await computer.getByRole('button', { name: 'Clipboard', exact: true }).tap()
+    await send.and(phone.locator(':enabled')).waitFor()
+    assert.equal(await clipboardText.inputValue(), 'http://openborg.test/', 'The dialog should show what the desktop clipboard holds')
+    await clipboard.getByRole('button', { name: 'Close' }).tap()
+    await computer.getByRole('button', { name: 'Address bar' }).tap()
+    await computer.getByRole('button', { name: 'Paste', exact: true }).tap()
+  } else {
+    await computer.getByRole('button', { name: 'Address bar' }).tap()
+    await phone.getByRole('textbox', { name: 'Remote keyboard' }).fill('http://openborg.test/')
+    await computer.getByRole('button', { name: 'Send text' }).tap()
+  }
   await computer.getByRole('button', { name: 'Enter', exact: true }).tap()
   await computer.getByRole('button', { name: 'Terminal', exact: true }).tap()
   const mobileTerminal = phone.getByLabel('Agent terminal')
@@ -539,7 +558,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   }))
   assert.ok(layout.desktop < layout.conversation, 'The computer should come first on phones')
   assert.equal(layout.scroll, 0, 'Loading conversation history should keep the phone workspace at the top')
-  await drivePhone(phone, computer)
+  await drivePhone(phone, computer, true)
   await mobile.close()
 })
 

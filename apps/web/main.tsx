@@ -416,6 +416,46 @@ function BrowserProfiles({ agent, canSwitch, close }: { agent: Agent; canSwitch:
   </dialog>
 }
 
+function DesktopClipboard({ agent, lease, close }: { agent: Agent; lease: Lease; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const [text, setText] = useState<string>()
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const path = '/agents/' + agent.id + '/clipboard'
+  const loaded = text !== undefined
+  // Selected text is one keystroke away from being copied out or replaced by a paste.
+  useEffect(() => { if (loaded) field.current?.select() }, [loaded])
+  useEffect(() => {
+    dialog.current?.showModal()
+    api<{ text: string }>(path + '/read', { key: lease.key }).then(result => setText(result.text), failure => {
+      setText('')
+      setError(failure.message)
+    })
+  }, [path, lease.key])
+  return <dialog ref={dialog} onCancel={close} aria-labelledby="clipboard-title">
+    <form className="create-form" onSubmit={async event => {
+      event.preventDefault()
+      setPending(true)
+      setError('')
+      try {
+        await api(path, { key: lease.key, text })
+        close()
+      } catch (failure) {
+        setError((failure as Error).message)
+        setPending(false)
+      }
+    }}>
+      <h2 id="clipboard-title">Desktop clipboard</h2>
+      <p>Send text to the desktop, then paste it there with Ctrl+V. On a touch screen, use the Paste key. The box shows what the desktop clipboard holds now. Releasing control clears it.</p>
+      <label>Clipboard text<textarea ref={field} rows={6} maxLength={20000} value={text ?? ''} readOnly={!loaded}
+        placeholder={loaded ? '' : 'Reading the desktop clipboard…'} onChange={event => setText(event.target.value)} /></label>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="actions"><button type="button" onClick={close}>Close</button><button className="primary" disabled={pending || !loaded}>Send to desktop</button></div>
+    </form>
+  </dialog>
+}
+
 function CreateAgent({ close, create }: { close: () => void; create: (agent: Agent) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [error, setError] = useState('')
@@ -491,6 +531,8 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
   const [editingSlack, setEditingSlack] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
+  // The dialog belongs to one takeover, so it closes when control is released or expires.
+  const [clipboardLease, setClipboardLease] = useState<string>()
   const [files, setFiles] = useState(false)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false, haltState: 'enabled' })
   const computerRevision = useRef(0)
@@ -787,6 +829,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
     {deleting && <DeleteAgent agent={agent} close={() => setDeleting(false)} deleted={onDelete} />}
     {teamInbox && <TeamInbox agent={agent.id} close={() => setTeamInbox(false)} request={api} />}
     {profiles && <BrowserProfiles agent={agent} canSwitch={computer.status === 'stopped' && !running} close={() => setProfiles(false)} />}
+    {lease && clipboardLease === lease.key && <DesktopClipboard agent={agent} lease={lease} close={() => setClipboardLease(undefined)} />}
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
     {renaming && <RenameAgent agent={agent} close={() => setRenaming(false)} saved={updated => { onUpdate(updated); setRenaming(false) }} />}
     {exporting && <StateExport agent={agent} canExport={computer.status === 'stopped' && !running} close={() => setExporting(false)} />}
@@ -917,6 +960,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
             <p>{halted ? 'Tasks and automations are paused until you resume the agent.' : computer.ownerControl ? 'Another session has keyboard and mouse control.' : computer.status === 'starting' ? 'Chromium and the desktop are getting ready.' : "Start the computer to open your agent’s Linux desktop."}</p>
           </div>}
         {tab !== 'activity' && <div className="computer-footer"><span>{lease ? 'Keyboard and mouse enabled' : 'Watch only'}</span><span>XFCE · {agent.resolution} · Chromium</span>
+          {lease && tab === 'desktop' && <button onClick={() => setClipboardLease(lease.key)}>Clipboard</button>}
           {!expanded && <button onClick={() => setProfiles(true)}>Browser profiles</button>}
           {(online || expanded) && <button className="mobile-only" onClick={() => setExpanded(value => !value)}>{expanded ? 'Exit expanded view' : 'Expand desktop'}</button>}
         </div>}

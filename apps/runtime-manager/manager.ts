@@ -8,6 +8,7 @@ import Docker from 'dockerode'
 import { databaseArchive, volumeArchive } from './archive.ts'
 import { WebSocket, WebSocketServer } from 'ws'
 import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from '../control/workspace-files.ts'
+import { clipboardLimit, clipboardRequest, clipboardText } from '../control/clipboard.ts'
 
 const app = Fastify({ bodyLimit: 128 * 1024 })
 const docker = new Docker({ socketPath: '/var/run/docker.sock' })
@@ -70,6 +71,7 @@ function state(id: string) {
     for (const socket of lease.clients) socket.close(1008, 'Lease expired')
     leases.delete(id)
     if (lease.mode === 'run') broadcastPointer(id, null)
+    else void clearClipboard(id)
     return
   }
   return lease
@@ -124,6 +126,27 @@ async function capture(id: string, argv: string[], user = desk, max = 32 * 1024,
     exitCode: status.ExitCode, truncated: size > max,
   }
 }
+
+// xsel keeps serving the text after this command returns, until something else on the desktop copies.
+const xsel = (...args: string[]) => ['timeout', '5', 'xsel', '--clipboard', ...args]
+// Desktops that may still hold what the owner left on the clipboard. Only a clear that worked removes one.
+const uncleared = new Map<string, Promise<boolean>>()
+// Text the owner pasted, copied or highlighted during a private takeover must not stay behind for the agent or an MCP client.
+// Highlighted text sits in the primary selection, which a middle click pastes.
+function clearClipboard(id: string) {
+  const cleared: Promise<boolean> = capture(id, ['timeout', '5', 'sh', '-c', 'xsel --primary --clear && xsel --clipboard --clear'])
+    .then(result => result.exitCode === 0, () => false)
+    .then(done => {
+      if (done && uncleared.get(id) === cleared) uncleared.delete(id)
+      return done
+    })
+  uncleared.set(id, cleared)
+  return cleared
+}
+// Waits for a clear that is under way and repeats one that failed.
+const clipboardCleared = async (id: string) => !uncleared.has(id) || await uncleared.get(id) || clearClipboard(id)
+// A restart gives the computer a new desktop. One that kept running through an upgrade also gets the image that has xsel.
+const needsRestart = (reply: FastifyReply) => reply.code(409).send({ error: 'Restart the computer to use its clipboard' })
 
 async function checkComputer(id: string) {
   try {
@@ -256,6 +279,7 @@ app.delete<{ Params: { id: string } }>('/agents/:id', async (request, reply) => 
       await docker.getVolume('openborg-' + kind + '-' + id).remove().catch(ignoreMissing)
     }
     halted.delete(id)
+    uncleared.delete(id)
     return reply.code(204).send()
   } finally { lifecycle.delete(id) }
 })
@@ -405,6 +429,8 @@ app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply)
     if (mode === 'run' && profile && computerProfile((await computer(id).inspect()).Config.Env) !== profile) {
       return reply.code(409).send({ error: 'Start the browser profile selected for this run' })
     }
+    // Nobody gets the desktop while an earlier takeover's clipboard is still being cleared.
+    await clipboardCleared(id)
     if (leases.get(id) !== lease || halted.has(id)) return reply.code(409).send({ error: 'The lease was revoked' })
     acquired = true
     return { key: lease.key, until: lease.until }
@@ -424,12 +450,61 @@ app.delete<{ Params: { id: string; key: string } }>('/agents/:id/lease/:key', as
   for (const client of lease.clients) client.terminate()
   if (lease.mode === 'owner') {
     await capture(id, ['pkill', '-KILL', '-u', shell], shell).catch(() => {})
+    await clearClipboard(id)
   }
   if (leases.get(id) === lease) {
     leases.delete(id)
     if (lease.mode === 'run') broadcastPointer(id, null)
   }
   return reply.code(204).send()
+})
+
+// The clipboard follows desktop control. With a lease key the caller must hold owner control.
+// Without one, the owner must not hold it, so a private takeover stays private.
+async function useClipboard<T>(id: string, key: string | undefined, reply: FastifyReply, action: () => Promise<T>) {
+  const lease = state(id)
+  if (halted.has(id)) return reply.code(409).send({ error: 'Resume the agent to use its clipboard' })
+  if (key ? lease?.mode !== 'owner' || lease.key !== key : lease?.mode === 'owner') {
+    return reply.code(409).send({ error: key ? 'Take over the desktop to use its clipboard' : 'Release desktop takeover before using the clipboard' })
+  }
+  if (key && lease?.busy) return reply.code(409).send({ error: 'The clipboard is busy. Try again.' })
+  // Releasing control waits for a busy lease, so its clipboard clearing cannot be overtaken by this write.
+  if (key && lease) lease.busy = true
+  try {
+    if (await checkComputer(id) !== 'running') return reply.code(409).send({ error: 'Start the computer to use its clipboard' })
+    // An MCP client never reads or replaces a clipboard that still holds what the owner left.
+    if (!key && !await clipboardCleared(id)) return needsRestart(reply)
+    return await action()
+  } finally {
+    if (key && lease) lease.busy = false
+  }
+}
+app.get<{ Params: { id: string; key?: string } }>('/agents/:id/clipboard/:key?', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  return useClipboard(id, request.params.key, reply, async () => {
+    const result = await capture(id, xsel('--output'), desk, 4 * clipboardLimit)
+    if (result.exitCode === 127) return needsRestart(reply)
+    if (result.exitCode !== 0) throw new Error('Clipboard read failed')
+    // A takeover that began during the read keeps what the owner may have copied since.
+    if (!request.params.key && state(id)?.mode === 'owner') {
+      return reply.code(409).send({ error: 'Release desktop takeover before using the clipboard' })
+    }
+    const text = result.output.toString()
+    if (result.truncated || text.length > clipboardLimit) {
+      return reply.code(413).send({ error: 'The desktop clipboard holds more than 20,000 characters' })
+    }
+    return { text }
+  })
+})
+app.put<{ Params: { id: string; key?: string } }>('/agents/:id/clipboard/:key?', { bodyLimit: clipboardRequest }, async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const { text } = z.object({ text: clipboardText }).parse(request.body)
+  return useClipboard(id, request.params.key, reply, async () => {
+    const result = text ? await capture(id, xsel('--input'), desk, 1024, Buffer.from(text)) : await capture(id, xsel('--clear'))
+    if (result.exitCode === 127) return needsRestart(reply)
+    if (result.exitCode !== 0) throw new Error('Clipboard write failed')
+    return reply.code(204).send()
+  })
 })
 
 app.post<{ Params: { id: string; key: string } }>('/agents/:id/tools/:key', async (request, reply) => {

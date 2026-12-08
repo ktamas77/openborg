@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { db, migrate, transaction } from './db.ts'
 import { openborgVersion } from './version.ts'
 import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
+import { clipboardRequest, clipboardText } from './clipboard.ts'
 import { changeComputer } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
@@ -376,6 +377,20 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/release', async (request, 
   const { id } = await getAgent(request.params.id)
   const { key } = z.object({ key: z.uuid() }).parse(request.body)
   await runtime('/agents/' + id + '/lease/' + key, 'DELETE')
+  return reply.code(204).send()
+})
+// The desktop clipboard is available to the session that holds keyboard and mouse control.
+app.post<{ Params: { id: string } }>('/api/agents/:id/clipboard/read', async request => {
+  const agent = await getAgent(request.params.id)
+  requireEnabled(agent)
+  const { key } = z.object({ key: z.uuid() }).parse(request.body)
+  return runtime<{ text: string }>('/agents/' + agent.id + '/clipboard/' + key)
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/clipboard', { bodyLimit: clipboardRequest }, async (request, reply) => {
+  const agent = await getAgent(request.params.id)
+  requireEnabled(agent)
+  const { key, text } = z.object({ key: z.uuid(), text: clipboardText }).parse(request.body)
+  await runtime('/agents/' + agent.id + '/clipboard/' + key, 'PUT', { text })
   return reply.code(204).send()
 })
 app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
