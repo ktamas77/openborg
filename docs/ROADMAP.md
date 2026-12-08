@@ -113,6 +113,12 @@ An agent can propose a routine from a conversation. The owner reviews the task, 
 
 Activity lists recent pull requests linked to the agent’s runs. GitHub verifies the open, closed, or merged status at link time and on owner refresh, through the same scoped repository grant.
 
+## Long tasks
+
+Each agent has its own turn and time limits, with server defaults, and either limit can be removed. A task that reaches a limit shows as stopped. Continue it with **Continue**, with `continue_task` over MCP, or with a follow-up in the same conversation. For work with several steps the agent keeps a checklist, and a continued task reads it. [Task limits](DEPLOYMENT.md#task-limits)
+
+A continued task receives the stopped task’s request, the reply text it had written, and its checklist. It does not receive that task’s tool calls and their results. Replaying them was considered and left out, because the checklist carries the progress in far less model context. Every turn still sends the task’s whole conversation to the model, screenshots included, so a long task costs more with each turn.
+
 ## Desktop app updates
 
 The desktop packages workflow can sign the Windows installer through Azure Artifact Signing once a signing account is configured, and CI rehearses Authenticode signing with temporary keys. Published Windows installers remain unsigned. Set up Windows Public Trust signing when project adoption or a sponsor justifies the cost.

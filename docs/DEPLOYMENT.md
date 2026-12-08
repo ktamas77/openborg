@@ -43,7 +43,7 @@ A task can make up to 40 model calls, called turns, and run for up to five minut
 
 Each agent can have its own limits. Open **Agent settings → Task limits** and choose the server default, a custom value, or no limit, separately for turns and for minutes. The change applies from that agent’s next task.
 
-A task that reaches a limit stops and names the limit. Choose **Continue** on that task or send a follow-up. The agent then reads the stopped task’s request and the reply it had written so far, and its files and browser are as it left them. The steps it took are not replayed to the model. An MCP client can do the same with `continue_task`.
+A task that reaches a limit stops, shows as **Stopped** in the conversation, and names the limit. Choose **Continue** on that task or send a follow-up. The agent then reads the stopped task’s request and the reply it had written so far, and its files and browser are as it left them. The steps it took are not replayed to the model. An MCP client can do the same with `continue_task`.
 
 For work with more than a few steps, the agent lists the steps in a checklist and marks each one in progress and then done. The list appears with the task in the conversation and holds up to 30 steps of 200 characters each. The agent is told to update it in the same turn as its next action, so keeping the list does not normally use up turns. When a task stops at a limit, the continuation reads which steps were done and which were left. The checklist is the agent’s own record, so it can lag behind what actually happened.
 
