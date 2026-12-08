@@ -414,7 +414,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
   const { before } = z.object({ before: z.uuid().optional() }).parse(request.query)
   const result = await db.query(`
-    SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.limit_reached, r.created_at, r.finished_at, r.cancel_requested,
+    SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.limit_reached, r.checklist, r.created_at, r.finished_at, r.cancel_requested,
       r.routine_proposal, k.name AS mcp_source, sender.name AS agent_source,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN rn.run_id IS NOT NULL THEN jsonb_build_object('name',rn.name,'original',rn.original,'status',rn.status) END AS rename_proposal,

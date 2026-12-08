@@ -971,7 +971,7 @@ test('reply text streams to the workspace while the run is still working', { tim
 })
 
 
-test('each agent has its own task limits, and a task stopped at a limit can be continued', { timeout: 120000 }, async t => {
+test('each agent has its own task limits, and a task stopped at a limit shows its checklist and can be continued', { timeout: 120000 }, async t => {
   const { login, request } = ownerClient(origin)
   await login()
   const agent = await request('/api/agents', { name: 'Task limits ' + Date.now() }, 201)
@@ -1010,16 +1010,20 @@ test('each agent has its own task limits, and a task stopped at a limit can be c
   await dialog.waitFor({ state: 'detached' })
 
   const composer = page.getByRole('textbox', { name: 'Message ' + agent.name })
-  await composer.fill('Run the endless task fixture.')
+  await composer.fill('Run the checklist fixture.')
   const sendTask = page.getByRole('button', { name: 'Send task', exact: true })
   await waitFor(async () => await sendTask.count() && await sendTask.isEnabled(), 'composer ready for the limited task')
   await composer.press('Enter')
   await page.getByText('This task reached its 2-turn limit.').waitFor()
+  const steps = page.getByRole('list', { name: 'Checklist' }).getByRole('listitem')
+  assert.deepEqual(await steps.allTextContents(), ['Open the report', 'Fill in the totals · in progress', 'Send the summary'])
+  assert.deepEqual(await steps.getByRole('checkbox').evaluateAll(boxes => boxes.map(box => [box.checked, box.disabled])),
+    [[true, true], [false, true], [false, true]], 'Only finished steps are ticked, and the owner cannot change them')
   const resume = page.getByRole('button', { name: 'Continue', exact: true })
   await resume.focus()
   await page.keyboard.press('Enter')
-  // The fixture answers only when the continuation can read the stopped task.
-  await page.getByText('Continued after the limit.').waitFor()
+  // The fixture answers only when the continuation can read the stopped task and its checklist.
+  await page.getByText('Continued from the checklist.').waitFor()
   await resume.waitFor({ state: 'detached' })
   const runs = await request(base + '/runs')
   assert.deepEqual(runs.map(run => [run.status, run.limit_reached]), [['failed', 'turns'], ['completed', null]])

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.0
+
+- Give agents a checklist for work with several steps. The agent lists its steps and marks each one in progress and then done, and the list shows with the task in the conversation.
+- Hand the checklist to a continued task. When a task stops at a limit, **Continue** and follow-ups tell the agent which steps were done and which were left.
+- Include each task’s `checklist` in MCP `read_conversation` and `read_history` results.
+
 ## 1.10.0
 
 - Set task limits for each agent. **Agent settings → Task limits** chooses the server default, a custom value, or no limit for the turns and for the minutes one task may take.

@@ -7,6 +7,7 @@ import { runClaude } from './claude.ts'
 import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
 import { TaskTurnLimit, type ToolResult } from './model-tools.ts'
 import { limitMessage, stoppedNote, taskLimitDefaults, type TaskLimit } from './task-limits.ts'
+import { checklistItems, checklistText, type ChecklistItem } from './checklist.ts'
 import { reserveCall } from './spending.ts'
 import { estimateCallMicros, summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
@@ -114,8 +115,8 @@ async function execute(run: Run) {
     preparing = false
     // A task that stopped at a limit stays in the conversation, so a follow-up can pick it up.
     // A continuation also reads the task it continues when that one belongs to another conversation.
-    const history = await db.query<{ prompt: string; output: string; limit_reached: TaskLimit | null }>(`
-      SELECT r.prompt, r.output, r.limit_reached FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id
+    const history = await db.query<{ prompt: string; output: string; limit_reached: TaskLimit | null; checklist: ChecklistItem[] | null }>(`
+      SELECT r.prompt, r.output, r.limit_reached, r.checklist FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id
       WHERE r.agent_id=$1 AND (r.id=$6::uuid OR (r.status='completed' OR r.limit_reached IS NOT NULL) AND COALESCE(r.browser_profile,'default')=$2
         AND (CASE WHEN $5::uuid IS NOT NULL THEN r.shared_conversation=$5
           ELSE r.shared_conversation IS NULL AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END) END))
@@ -134,7 +135,8 @@ async function execute(run: Run) {
       mcpConnections: await mcpConnections(run.agent_id),
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
-        { role: 'assistant' as const, content: (record.output || '(No response)') + (record.limit_reached ? '\n\n' + stoppedNote : '') },
+        { role: 'assistant' as const, content: (record.output || '(No response)') + (record.limit_reached ? '\n\n' + stoppedNote
+          + (record.checklist?.length ? '\nIts checklist when it stopped:\n' + checklistText(record.checklist) : '') : '') },
       ]), { role: 'user', content: (run.sender_name ? 'Delegated by ' + JSON.stringify(run.sender_name) + ':\n' : '') + run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
       output: delta => {
         const text = filter.write(delta)
@@ -173,6 +175,12 @@ async function execute(run: Run) {
           return transferToAgent(run.id, run.agent_id, name === 'message_agent' ? 'message' : 'delegate', {
             recipient: input.recipient, content: typeof input.content === 'string' ? filter.redact(input.content) : input.content,
           })
+        }
+        if (name === 'checklist') {
+          const items = checklistItems.safeParse(input.items)
+          if (!items.success) return { text: 'Send items as a list of up to 30 steps. Each step needs text of up to 200 characters and a status of pending, in_progress, or done.' }
+          await db.query('UPDATE runs SET checklist=$2 WHERE id=$1', [run.id, JSON.stringify(items.data.map(item => ({ ...item, text: filter.redact(item.text) })))])
+          return { text: 'Checklist saved.' }
         }
         if (name === 'list_routines') return listRoutines(run.agent_id, input)
         if (name === 'propose_routine' || name === 'propose_routine_update') {

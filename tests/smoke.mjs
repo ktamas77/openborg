@@ -154,6 +154,15 @@ assert.match(timed.error, /^This task reached its 1-minute limit\. /)
 assert.ok(timed.activity.length > 40, 'A task without a turn limit stopped after ' + timed.activity.length + ' turns')
 // A typed follow-up reads the stopped task too.
 assert.equal((await runPrompt(base, 'Continue the previous task from where it stopped.')).output, 'Continued after the limit.')
+// The agent's checklist is saved with the task, and a continuation reads how far it got.
+await call(base + '/limits', { turns: 2, minutes: null })
+const listed = await runTask(base, { prompt: 'Run the checklist fixture.' })
+assert.deepEqual([listed.status, listed.limit_reached, listed.activity], ['failed', 'turns', ['checklist', 'checklist']], JSON.stringify(listed))
+assert.deepEqual(listed.checklist, [
+  { text: 'Open the report', status: 'done' }, { text: 'Fill in the totals', status: 'in_progress' }, { text: 'Send the summary', status: 'pending' },
+])
+assert.equal((await runTask(base, { continues: listed.id })).output, 'Continued from the checklist.')
+assert.equal(stopped.checklist, null, 'A task without a checklist has none')
 assert.deepEqual(await call(base + '/limits', { turns: null, minutes: null }), { turns: null, minutes: null, defaults: serverLimits })
 // A run lease lasts for as long as the dispatcher keeps renewing it.
 compose('exec', '-T', '-e', 'OPENBORG_TEST_AGENT=' + agent.id, 'dispatcher', 'node', '--input-type=module', '-e', `

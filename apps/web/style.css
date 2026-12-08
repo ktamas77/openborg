@@ -513,6 +513,25 @@ h3 {
 .message details summary {
   cursor: pointer;
 }
+.checklist {
+  list-style: none;
+  padding: 0;
+  margin: 0.45rem 0;
+  display: grid;
+  gap: 0.25rem;
+}
+/* A step is plain text beside its tick, not a form field label or a status chip. */
+.checklist label {
+  align-items: baseline;
+  font-weight: inherit;
+}
+.checklist label span {
+  color: #eff5f4;
+  font-weight: 500;
+}
+.checklist small {
+  text-transform: none;
+}
 .send-shortcut {
   margin-inline-start: 0.3rem;
   font: inherit;

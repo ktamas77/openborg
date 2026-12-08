@@ -183,11 +183,22 @@ createServer(async (request, response) => {
     // Never finishes on its own, so only a task limit stops it.
     await new Promise(resolve => setTimeout(resolve, 400))
     block = call('toolu_endless_' + priorAssistantTurns, 'list_routines', {})
+  } else if (slackPrompt === 'Run the checklist fixture.') {
+    // Works down a three-step list one step per turn and never finishes, so a two-turn limit stops it part way.
+    if (!payload.system.includes('list the steps with the checklist tool') ||
+        (priorAssistantTurns && last[0].content[0].text !== 'Checklist saved.')) return response.writeHead(422).end()
+    block = call('toolu_checklist_' + priorAssistantTurns, 'checklist', { items: ['Open the report', 'Fill in the totals', 'Send the summary'].map((text, index) => ({
+      text, status: index < priorAssistantTurns ? 'done' : index === priorAssistantTurns ? 'in_progress' : 'pending',
+    })) })
   } else if (slackPrompt === 'Continue the previous task from where it stopped.') {
     const [asked, stopped] = messages.slice(Math.max(promptIndex - 2, 0), promptIndex)
-    if (asked?.content !== 'Run the endless task fixture.' ||
-        !String(stopped?.content).endsWith('(This task stopped at its limit before it was finished.)')) return response.writeHead(422).end()
-    block = { type: 'text', text: 'Continued after the limit.' }
+    const note = '(This task stopped at its limit before it was finished.)'
+    const reply = String(stopped?.content)
+    if (asked?.content === 'Run the endless task fixture.' && reply.endsWith(note)) block = { type: 'text', text: 'Continued after the limit.' }
+    else if (asked?.content === 'Run the checklist fixture.' &&
+        reply.endsWith(note + '\nIts checklist when it stopped:\n[x] Open the report\n[~] Fill in the totals\n[ ] Send the summary')) {
+      block = { type: 'text', text: 'Continued from the checklist.' }
+    } else return response.writeHead(422).end()
   } else if (slackPrompt === 'Stream a reply in two parts.') {
     block = { type: 'text', text: '' }
     parts = ['First part of the stream. ', 'Second part of the stream.']

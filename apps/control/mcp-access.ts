@@ -45,7 +45,7 @@ async function useKey(hash: string, permission: string, agent: string | undefine
 
 async function readHistory(client: PoolClient, agent: string, run: string | undefined, before: string | undefined, limit: number, includeRoutines: boolean) {
   const { rows } = await client.query(`
-    SELECT r.id,r.prompt,CASE WHEN $2::uuid IS NULL THEN left(r.output,20000) ELSE r.output END AS output,r.status,r.limit_reached,r.created_at,r.finished_at,
+    SELECT r.id,r.prompt,CASE WHEN $2::uuid IS NULL THEN left(r.output,20000) ELSE r.output END AS output,r.status,r.limit_reached,r.checklist,r.created_at,r.finished_at,
       CASE WHEN r.automation_id IS NOT NULL THEN 'routine' WHEN e.run_id IS NOT NULL THEN 'slack' WHEN r.mcp_key_id IS NOT NULL THEN 'mcp'
         WHEN cardinality(r.team_path)>0 THEN 'team' ELSE 'web' END AS source,
       CASE WHEN e.run_id IS NOT NULL OR n.shared_conversation IS NOT NULL THEN CASE
@@ -70,7 +70,7 @@ function mcpTools(hash: string, access: Access, origin: string) {
       "SELECT id,name,provider,model,halt_state,work_paused FROM agents WHERE halt_state<>'deleting' AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name,id LIMIT 200", [key.agents],
     )).rows.map(withLink)))
   server.registerTool('read_conversation', {
-    description: 'Read chat turns for an agent. Page back with the oldest run ID from the previous page, or look up a single run. Each url opens that turn in the web workspace. limit_reached is "turns" or "minutes" when a task stopped at its limit before finishing.',
+    description: 'Read chat turns for an agent. Page back with the oldest run ID from the previous page, or look up a single run. Each url opens that turn in the web workspace. limit_reached is "turns" or "minutes" when a task stopped at its limit before finishing. checklist holds the steps the agent listed for the task and how far it got.',
     inputSchema: { agent_id: z.uuid(), run_id: z.uuid().optional(), before: z.uuid().optional(), limit: z.number().int().min(1).max(20).default(10) },
   }, ({ agent_id, run_id, before, limit }) => useKey(hash, 'read', agent_id, (_key, client) =>
     history(client, agent_id, run_id, before, limit, false)))

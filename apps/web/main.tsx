@@ -22,6 +22,7 @@ import { mergeOutput, reconcileOutputs, type LiveOutput } from './live-output.ts
 import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
 import { taskLimits, type TaskLimit, type TaskLimits as LimitValues } from '../control/task-limits.ts'
+import type { ChecklistItem } from '../control/checklist.ts'
 
 const macKeyboard = navigator.platform.startsWith('Mac')
 
@@ -55,7 +56,7 @@ type Run = {
   slack_user?: string | null; slack_reply?: string | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
   approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string
-  limit_reached: TaskLimit | null }
+  limit_reached: TaskLimit | null; checklist: ChecklistItem[] | null }
 type Computer = {
   workPaused?: boolean
   status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted' | 'deleting'
@@ -926,6 +927,9 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
             <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
             <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
+              {!!run.checklist?.length && <ul className="checklist" aria-label="Checklist">{run.checklist.map((item, index) => <li key={index}>
+                <label className="checkbox-label"><input type="checkbox" disabled checked={item.status === 'done'} /><span>{item.text}{item.status === 'in_progress' && <small> · in progress</small>}</span></label>
+              </li>)}</ul>}
               {replyText(run) ? <div className="reply"><Markdown skipHtml disallowedElements={['img']} remarkPlugins={[remarkGfm]}
                 urlTransform={url => /^https?:\/\//i.test(url) ? url : undefined} components={replyMarkup}>{replyText(run)}</Markdown></div>
                 : activeRun(run) && <p>Working…</p>}
