@@ -33,6 +33,8 @@ The third command creates `.env` readable only by you and refuses to replace an 
 
 The images are built by the **Docker images** workflow from the tagged commit. On each architecture it builds both images, installs from them with the release’s `compose.yaml`, and has an agent complete a task before anything is pushed. After pushing, a clean runner on each architecture repeats the commands above against Docker Hub. The release notes list each image’s digest, and `SHA256SUMS` covers `compose.yaml`. The workflow needs a Docker Hub access token with read and write access in the `DOCKERHUB_TOKEN` repository secret.
 
+The two repository pages on Docker Hub take their short description and overview from `infrastructure/dockerhub`. The **Docker Hub overview** workflow updates them when those files change on `main` and checks the public pages afterwards. Docker Hub only lets a token with read, write, and delete access edit a repository’s details, so this workflow uses a second token in `DOCKERHUB_ADMIN_TOKEN`. Image publishing keeps the narrower one.
+
 ## Task limits
 
 A task can make up to 40 model calls by default. In `.env`, set `OPENBORG_MAX_TASK_TURNS` to a whole number from 1 to 128, or set it to `0` to remove the call count cap. Run `docker compose up -d dispatcher` to apply the change. The five-minute task timeout and configured spending limits still apply. Two tasks run at a time across the installation, and a shell command can run for up to 18 seconds. Private takeover lasts up to 10 minutes. Take over again to continue.
