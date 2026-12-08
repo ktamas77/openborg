@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.0
+
+- Give each agent a notes file. The agent is told to keep what a later task should know in `/workspace/NOTES.md`: how a site or tool works, where things are, what you prefer, and what did not work. It reads the file when a task starts. An agent connected to a Slack channel keeps no notes, because tasks from the channel share its workspace. A later task used to get only the conversation’s requests and replies, so the agent worked the same things out again.
+
 ## 1.12.0
 
 - Cut what a long task costs with Claude. OpenBorg marks each task’s conversation for Anthropic’s prompt caching, so the part Claude has already read is billed at the cached rate. A measured task of 24 model calls and 12 screenshots cost $0.18 with Claude Sonnet 4.6, down from $0.82.

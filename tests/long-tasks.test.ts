@@ -5,7 +5,7 @@ import { test } from 'node:test'
 import type Anthropic from '@anthropic-ai/sdk'
 import { runClaude } from '../apps/control/claude.ts'
 import { runGemini } from '../apps/control/gemini.ts'
-import { droppedScreenshot, keepScreenshots, type ModelTurn } from '../apps/control/model-tools.ts'
+import { droppedScreenshot, keepScreenshots, systemPrompt, type ModelTurn } from '../apps/control/model-tools.ts'
 import { runCompatible, runOpenAI } from '../apps/control/openai.ts'
 
 // The task takes one screenshot per model call, enough of them to pass the point where the old ones are dropped.
@@ -103,4 +103,9 @@ test('OpenAI, OpenAI-compatible, and Gemini tasks drop old screenshots in batche
     process.env = saved
     await new Promise(resolve => server.close(resolve))
   }
+})
+
+test('only a task in the private conversation is told to keep and read a notes file', () => {
+  assert.ok(systemPrompt({ ...task([]), keepsNotes: true }).includes('Keep what it should know in /workspace/NOTES.md'))
+  assert.ok(!systemPrompt(task([])).includes('NOTES.md'))
 })

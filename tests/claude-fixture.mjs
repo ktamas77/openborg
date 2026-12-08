@@ -153,6 +153,8 @@ createServer(async (request, response) => {
     return openaiFixture(payload, response)
   }
   const { model, tools } = payload
+  // A task from a Slack thread belongs to an agent with a channel, which keeps no notes file.
+  if (tools.some(tool => tool.name === 'slack_react') && JSON.stringify(payload.system).includes('NOTES.md')) return response.writeHead(422).end()
   // OpenBorg marks the instructions and the end of the conversation for prompt caching. Refuse a request whose marks are
   // anywhere else, then read it as plain text the way the rest of this fixture expects.
   const blocks = payload.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
@@ -185,7 +187,8 @@ createServer(async (request, response) => {
   if (slackPrompt === 'Run the longer task fixture.') {
     if (!payload.system.includes('default home and the system filesystem are read-only') ||
         !payload.system.includes('private /workspace') || !payload.system.includes('set HOME for that command') ||
-        !payload.system.includes('Check available tools before promising to use them')) return response.writeHead(422).end()
+        !payload.system.includes('Check available tools before promising to use them') ||
+        !payload.system.includes('Keep what it should know in /workspace/NOTES.md')) return response.writeHead(422).end()
     block = priorAssistantTurns < 13 ? call('toolu_longer_' + priorAssistantTurns, 'list_routines', {})
       : { type: 'text', text: 'Completed after thirteen tool turns.' }
   } else if (slackPrompt === 'Run the endless task fixture.') {
@@ -317,6 +320,9 @@ createServer(async (request, response) => {
     const expected = { private: [], web: [], slack: ['web'], mcp: ['web', 'slack'], after: ['private'] }[from]
     if (!expected || JSON.stringify(earlier) !== JSON.stringify(expected.flatMap(source =>
       ['Conversation fixture ' + source, 'Conversation reply ' + source]))) return response.writeHead(422).end()
+    // This agent has a Slack channel, whose tasks share its workspace. None of its tasks is told to keep notes, the
+    // private ones included.
+    if (payload.system.includes('NOTES.md')) return response.writeHead(422).end()
     if (from === 'web') await new Promise(resolve => setTimeout(resolve, 3300))
     block = { type: 'text', text: 'Conversation reply ' + from }
   } else if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {

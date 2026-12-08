@@ -125,6 +125,10 @@ async function execute(run: Run) {
     const attachments = run.slack_thread ? await importSlackAttachments(run.id, key, signal) : ''
     const reactions = run.slack_binding && run.slack_thread ? await slackThreadReactions(run.slack_binding, run.slack_thread) : ''
     const ownerTask = !run.automation_id && !run.mcp_key_id && !run.slack_binding && !run.shared_conversation
+    // Every task of an agent works in the same workspace, and tasks from its Slack channel are other people's. An agent
+    // with a channel therefore keeps no notes: what its private tasks would write down stays out of those people's
+    // reach, and nothing they have it write is read back by a private task.
+    const keepsNotes = !(await db.query('SELECT 1 FROM slack_bindings WHERE agent_id=$1', [run.agent_id])).rows.length
     const recipients = ownerTask ? await teamRecipients(run.agent_id) : []
     await runModel[run.provider]({
       cloud, model: run.model, maxTurns: limits.turns || Infinity, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
@@ -133,6 +137,7 @@ async function execute(run: Run) {
       slackConnections: await slackConnections(run.agent_id),
       serviceConnections: await serviceConnections(run.agent_id),
       mcpConnections: await mcpConnections(run.agent_id),
+      keepsNotes,
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
         { role: 'assistant' as const, content: (record.output || '(No response)') + (record.limit_reached ? '\n\n' + stoppedNote
