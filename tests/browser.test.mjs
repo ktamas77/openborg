@@ -53,6 +53,29 @@ async function drivePhone(phone, computer, useClipboard = false) {
   await phone.getByText('Computer is offline').waitFor()
 }
 
+// Chromium abandons a page load when the machine's network interfaces change, and Docker adds or removes one whenever
+// an agent computer starts or stops. Nothing has reached the page by then, so the load can be repeated.
+async function visit(page, url) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await page.goto(url) }
+    catch (failure) {
+      if (attempt === 3 || !String(failure?.message).includes('net::ERR_NETWORK_CHANGED')) throw failure
+    }
+  }
+}
+
+test('a page load interrupted by a network change is repeated, and any other failure is reported', async () => {
+  const page = failures => ({ loads: 0, async goto(url) { if (this.loads++ < failures.length) throw new Error(failures[this.loads - 1] + ' at ' + url) } })
+  const interrupted = page(['page.goto: net::ERR_NETWORK_CHANGED', 'page.goto: net::ERR_NETWORK_CHANGED'])
+  await visit(interrupted, origin)
+  assert.equal(interrupted.loads, 3)
+  const offline = page(['page.goto: net::ERR_NETWORK_CHANGED', 'page.goto: net::ERR_NETWORK_CHANGED', 'page.goto: net::ERR_NETWORK_CHANGED'])
+  await assert.rejects(visit(offline, origin), /ERR_NETWORK_CHANGED/)
+  const refused = page(['page.goto: net::ERR_CONNECTION_REFUSED'])
+  await assert.rejects(visit(refused, origin), /ERR_CONNECTION_REFUSED/)
+  assert.equal(refused.loads, 1)
+})
+
 async function openSetting(page, name) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name, exact: true }).click()
@@ -76,7 +99,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   t.after(() => browser.close())
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
   const page = await context.newPage()
-  await page.goto(origin)
+  await visit(page, origin)
 
   const cdp = await context.newCDPSession(page)
   await cdp.send('WebAuthn.enable')
@@ -539,7 +562,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
     storageState: await context.storageState(),
   })
   const phone = await mobile.newPage()
-  await phone.goto(origin)
+  await visit(phone, origin)
   const menu = phone.getByRole('button', { name: 'Menu', exact: true })
   assert.equal(await phone.getByRole('navigation', { name: 'Agents', exact: true }).isVisible(), false)
   await menu.tap()
@@ -571,7 +594,7 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
   const browser = await webkit.launch()
   t.after(() => browser.close())
   const phone = await browser.newPage(devices['iPhone 13'])
-  await phone.goto(origin)
+  await visit(phone, origin)
   const password = phone.getByLabel('Owner password')
   assert.ok(await password.evaluate(node => parseFloat(getComputedStyle(node).fontSize) >= 16),
     'Safari should leave the page scale unchanged when the password field receives focus')
@@ -596,7 +619,7 @@ test('the owner can download agent state and global settings from the workspace'
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const page = await browser.newPage()
-  await page.goto(origin)
+  await visit(page, origin)
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: new RegExp(agent.name) }).click()
@@ -641,7 +664,7 @@ test('the agent Activity tab shows only its own routines and linked pull request
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const page = await browser.newPage({ ...devices['Pixel 7'] })
-  await page.goto(origin)
+  await visit(page, origin)
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   const agents = page.getByRole('navigation', { name: 'Agents' })
@@ -753,7 +776,7 @@ test('chat can reschedule an agent’s routine without replacing it', { timeout:
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  await page.goto(origin)
+  await visit(page, origin)
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('navigation', { name: 'Agents' }).getByRole('button', { name: agent.name }).click()
@@ -832,7 +855,7 @@ test('working avatars animate off focus and respect reduced motion', { timeout: 
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const page = await browser.newPage()
-  await page.goto(origin)
+  await visit(page, origin)
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   const agents = page.getByRole('navigation', { name: 'Agents' })
@@ -874,7 +897,7 @@ test('working avatars animate off focus and respect reduced motion', { timeout: 
   // A workspace link, in the form MCP returns, survives sign-in and opens its agent at the linked turn.
   assert.equal(await workingButton.getAttribute('aria-current'), null)
   const visitor = await browser.newPage()
-  await visitor.goto(origin + '/?agent=' + worker.id + '&run=' + run.id)
+  await visit(visitor, origin + '/?agent=' + worker.id + '&run=' + run.id)
   await visitor.getByLabel('Owner password').fill(ownerPassword)
   await visitor.getByRole('button', { name: 'Sign in', exact: true }).click()
   const linkedTurn = visitor.locator('#run-' + run.id + '.linked')
@@ -924,7 +947,7 @@ test('reply text streams to the workspace while the run is still working', { tim
     await route.fulfill({ response: saved, json: runs.map(run => ['queued', 'running'].includes(run.status) ? { ...run, output: '' } : run) })
   })
   const streaming = page.waitForResponse(response => response.url().endsWith(base + '/events') && response.status() === 200)
-  await page.goto(origin + '/?agent=' + agent.id)
+  await visit(page, origin + '/?agent=' + agent.id)
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await streaming
@@ -982,7 +1005,7 @@ test('each agent has its own task limits, and a task stopped at a limit shows it
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const page = await browser.newPage()
-  await page.goto(origin + '/?agent=' + agent.id)
+  await visit(page, origin + '/?agent=' + agent.id)
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
@@ -1039,7 +1062,7 @@ test('delete an agent by confirming its name in workspace settings', { timeout: 
   const browser = await chromium.launch()
   t.after(() => browser.close())
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } })
-  await page.goto(origin + '/?agent=' + agent.id)
+  await visit(page, origin + '/?agent=' + agent.id)
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await openAgentSetting(page, 'Delete agent')
