@@ -1,3 +1,8 @@
+# The first stage installs the browser driver. Its npm cache stays out of the desktop image.
+FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4 AS tools
+WORKDIR /opt/openborg
+RUN npm install --no-save --omit=dev playwright-core@1.65.1
+
 FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
 RUN apt-get update && apt-get install -y --no-install-recommends \
     chromium ca-certificates curl dbus-x11 git imagemagick procps socat tini \
@@ -11,8 +16,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && touch /workspace/.keep \
     && mkdir /opt/openborg
 WORKDIR /opt/openborg
-RUN npm install --no-save --omit=dev playwright-core@1.65.1 \
-    && ln -s /opt/openborg/node_modules/.bin/playwright-core /usr/local/bin/playwright
+COPY --from=tools /opt/openborg/node_modules ./node_modules
+RUN ln -s /opt/openborg/node_modules/.bin/playwright-core /usr/local/bin/playwright
 COPY infrastructure/agent-image/desktop.sh infrastructure/agent-image/browser.mjs infrastructure/agent-image/workspace-files.mjs ./
 COPY infrastructure/agent-image/browser-addons.json /etc/chromium/policies/managed/openborg-addons.json
 USER borgdesk

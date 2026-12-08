@@ -1,0 +1,20 @@
+# Runs the published images instead of building from a checkout.
+# docs/DEPLOYMENT.md explains how each release turns this into a standalone compose.yaml.
+services:
+  agent-image:
+    build: !reset null
+    image: ktamas77/openborg-agent:${OPENBORG_VERSION}
+  egress:
+    build: !reset null
+    image: ktamas77/openborg:${OPENBORG_VERSION}
+  runtime:
+    build: !reset null
+    image: ktamas77/openborg:${OPENBORG_VERSION}
+    environment:
+      AGENT_IMAGE: ktamas77/openborg-agent:${OPENBORG_VERSION}
+  api:
+    build: !reset null
+    image: ktamas77/openborg:${OPENBORG_VERSION}
+  dispatcher:
+    build: !reset null
+    image: ktamas77/openborg:${OPENBORG_VERSION}

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0
+
+- Publish OpenBorg on Docker Hub as `ktamas77/openborg` and `ktamas77/openborg-agent` for Intel and ARM machines. Each release carries a `compose.yaml` that starts those images without a checkout or a local build.
+- Build the agent desktop image in two stages, which keeps the installer’s cache out of it.
+
 ## 1.6.0
 
 - Delete an agent from Agent settings, the owner API, or an MCP key explicitly granted deletion. Confirm its current name to remove its computer, files, conversations, and routines. Installation billing and Vault audit history are retained.

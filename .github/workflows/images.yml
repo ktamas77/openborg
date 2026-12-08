@@ -1,0 +1,147 @@
+name: Docker images
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['.github/workflows/images.yml', 'Dockerfile', '.dockerignore', 'docker-compose.yml', 'package-lock.json', 'infrastructure/agent-image/**', 'infrastructure/deployment/compose.images.yml', 'infrastructure/deployment/release-compose.sh', 'apps/control/new-env.ts', 'tests/image-install.*', 'tests/compose.yml', 'tests/release-drill.mjs']
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+env:
+  SERVER: ktamas77/openborg
+  AGENT: ktamas77/openborg-agent
+
+jobs:
+  release-check:
+    if: github.ref_type == 'tag' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/verify-desktop-release "$GITHUB_REF_NAME"
+
+  build:
+    name: Build and test (${{ matrix.arch }})
+    needs: release-check
+    if: ${{ !cancelled() && (needs.release-check.result == 'success' || needs.release-check.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - name: Read the version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then test "v$version" = "$GITHUB_REF_NAME"; fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build the server and agent images
+        run: |
+          docker buildx create --name openborg --use
+          bash infrastructure/deployment/build-images.sh --load --provenance=false
+      - name: Install from the images and run an agent task
+        run: bash tests/image-install.sh "$VERSION" built
+      - name: Verify Chromium runs sandboxed in the agent image
+        run: >-
+          docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges
+          --security-opt seccomp=infrastructure/agent-image/chromium-seccomp.json -e HOME=/home/borgdesk
+          --entrypoint node "$AGENT:$VERSION" --input-type=module < tests/browser-addons.mjs
+      - name: Push the tested images by digest
+        if: github.ref_type == 'tag'
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          docker login -u ktamas77 --password-stdin <<< "$DOCKERHUB_TOKEN"
+          # The builder still holds every layer of the images tested above, so this pushes those layers.
+          bash infrastructure/deployment/build-images.sh --push-by-digest digests "$ARCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.ref_type == 'tag'
+        with:
+          name: digests-${{ matrix.arch }}
+          path: digests
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish multi-platform tags
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: digests-*
+          merge-multiple: true
+          path: digests
+      - env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          tags=("$version")
+          # A prerelease stays out of the tags people follow.
+          [[ "$version" == *-* ]] || tags+=("${version%.*}" latest)
+          docker login -u ktamas77 --password-stdin <<< "$DOCKERHUB_TOKEN"
+          for image in server agent; do
+            name=$SERVER
+            [[ $image == server ]] || name=$AGENT
+            names=()
+            for tag in "${tags[@]}"; do names+=(-t "$name:$tag"); done
+            docker buildx imagetools create "${names[@]}" "$name@$(cat "digests/$image-amd64")" "$name@$(cat "digests/$image-arm64")"
+            docker buildx imagetools inspect "$name:$version" --format '{{json .Manifest}}' |
+              jq -e '[.manifests[].platform | select(.os == "linux") | .architecture] | sort == ["amd64", "arm64"]'
+          done
+
+  verify:
+    name: Install from Docker Hub (${{ matrix.arch }})
+    if: github.ref_type == 'tag'
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+      - run: bash tests/image-install.sh "${GITHUB_REF_NAME#v}" published
+
+  release:
+    name: Add the images to the release
+    if: github.ref_type == 'tag'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash infrastructure/deployment/release-images.sh "$GITHUB_REF_NAME"

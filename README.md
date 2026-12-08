@@ -47,7 +47,18 @@ Use OpenBorg in your browser or install the desktop app for macOS, Linux, or Win
 
 ## Quick start
 
-Install Docker Engine 28 or newer with Compose and Chromium-compatible user namespaces. From a new checkout, run the local installer to generate private settings and start the stack.
+Install Docker Engine 28 or newer with Compose and Chromium-compatible user namespaces. Then pull the published images and start them. They run on Intel and ARM machines.
+
+```sh
+mkdir openborg && cd openborg
+curl -fsSLO https://github.com/ktamas77/openborg/releases/latest/download/compose.yaml
+docker run --rm ktamas77/openborg node apps/control/new-env.ts > .env && chmod 600 .env
+docker compose up -d
+```
+
+The second command downloads the latest release’s Compose file, which pins that release’s images. The third writes private settings with a generated owner password. [Install from Docker Hub](docs/DEPLOYMENT.md#install-from-docker-hub) covers servers, HTTPS, and upgrades.
+
+To build from source instead, clone the repository and run the local installer. It generates the same settings and builds the images on your machine.
 
 ```sh
 git clone https://github.com/ktamas77/openborg.git
@@ -121,7 +132,7 @@ Start with **2 vCPUs, 4 GiB RAM, and 50 GiB disk** for one active desktop. For t
 
 Provision a Droplet or EC2 VM with `bin/openborg deploy droplet agents.example.com` or `bin/openborg deploy ec2 agents.example.com`. The [deployment guide](docs/DEPLOYMENT.md) covers prerequisites, DNS, backups, and recovery. Fresh DigitalOcean and EC2 deployments passed the [public HTTPS, reboot, and restore rehearsals](docs/ROADMAP.md#10-sign-off).
 
-On an existing server, start with the same Compose stack. Set `OPENBORG_ORIGIN` to the HTTPS URL you’ll use to sign in, then choose an ingress option.
+On an existing server, start with the same Compose stack, from a checkout or [from the published images](docs/DEPLOYMENT.md#install-from-docker-hub). Set `OPENBORG_ORIGIN` to the HTTPS URL you’ll use to sign in, then choose an ingress option. The commands below are for a checkout.
 
 | Access | Setup |
 | --- | --- |

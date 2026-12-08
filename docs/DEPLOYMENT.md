@@ -6,6 +6,33 @@ OpenBorg runs the same Compose stack on local Docker and Ubuntu 24.04 VMs. Base,
 
 Run `bin/openborg install` from a checkout with Docker and Compose. It creates a private `.env` on first run and waits for the stack to become healthy. Running it again uses your existing configuration. For a plain Docker installation, open `http://localhost:4080` and read the owner password from `.env`. If you write `.env` yourself, use an owner password of at least 16 characters and an HTTPS `OPENBORG_ORIGIN` unless it is `localhost` or `127.0.0.1`.
 
+## Install from Docker Hub
+
+Each release publishes two images for `linux/amd64` and `linux/arm64`: `ktamas77/openborg` runs the API, dispatcher, runtime manager, and egress proxy, and `ktamas77/openborg-agent` is the Linux desktop each agent gets. The release also carries `compose.yaml`, the Compose file from this repository with that release’s images in place of local builds.
+
+```sh
+mkdir openborg && cd openborg
+curl -fsSLO https://github.com/ktamas77/openborg/releases/latest/download/compose.yaml
+docker run --rm ktamas77/openborg node apps/control/new-env.ts > .env && chmod 600 .env
+docker compose up -d
+```
+
+Open `http://localhost:4080` and sign in with `OPENBORG_PASSWORD` from `.env`. Add a provider key to `.env` and run `docker compose up -d dispatcher` to give agents a model. To install a specific version, download `compose.yaml` from that release’s page and use the same version tag in the `docker run` command.
+
+- **An existing installation on the same machine.** The Compose project is named `openborg` in both kinds of installation, so they share one database. Copy the existing `.env` into the new folder instead of generating one. A new `.env` has a different database password and vault key, and the API will not start with it.
+- **A server.** Add `OPENBORG_ORIGIN=https://agents.example.com` to `.env`. For direct HTTPS also add `OPENBORG_DOMAIN=agents.example.com`, download the overlay, and start both files. Use the release’s tag in place of `v1.7.0`.
+
+  ```sh
+  curl -fsSLO https://raw.githubusercontent.com/ktamas77/openborg/v1.7.0/infrastructure/deployment/compose.tls.yml
+  docker compose -f compose.yaml -f compose.tls.yml up -d
+  ```
+
+  `compose.cloudflare.yml` and `compose.tailscale.yml` in the same folder work the same way. The README’s [ingress table](../README.md#deploy-on-your-server) lists what each needs.
+- **Upgrades.** Take a backup, download the new release’s `compose.yaml` over the old one, then run `docker compose pull` and `docker compose up -d`. `.env`, the database, and every agent’s home and workspace stay in place. Restart an agent’s computer to move it to the new desktop image.
+- **What needs a checkout.** `bin/openborg` provides backup, restore, off-site backup, file sync, storage quotas, and cloud provisioning. Clone the repository at the same release tag to use it against this installation.
+
+The images are built by the **Docker images** workflow from the tagged commit. On each architecture it builds both images, installs from them with the release’s `compose.yaml`, and has an agent complete a task before anything is pushed. After pushing, a clean runner on each architecture repeats the commands above against Docker Hub. The release notes list each image’s digest, and `SHA256SUMS` covers `compose.yaml`. The workflow needs a Docker Hub access token with read and write access in the `DOCKERHUB_TOKEN` repository secret.
+
 ## Task limits
 
 A task can make up to 40 model calls by default. In `.env`, set `OPENBORG_MAX_TASK_TURNS` to a whole number from 1 to 128, or set it to `0` to remove the call count cap. Run `docker compose up -d dispatcher` to apply the change. The five-minute task timeout and configured spending limits still apply. Two tasks run at a time across the installation, and a shell command can run for up to 18 seconds. Private takeover lasts up to 10 minutes. Take over again to continue.
@@ -28,7 +55,7 @@ Ask an agent from its web or desktop workspace to message a teammate or delegate
 
 ## Signed desktop releases
 
-The **Desktop packages** workflow can build and verify signed installers from `main` with the `signed` input. Select `platform` to build all platforms or run macOS, Windows, or Linux independently. With `signed` enabled, the all-platform run signs macOS and Linux and installs and smoke-tests the unsigned Windows package. macOS verifies both CPU architectures. The previous `macos_only` input still selects macOS. Before creating a stable tag, merge the matching application and desktop versions to `main`. Wait for core CI and **Install, upgrade and rollback rehearsal** to pass on that exact commit. Start the rehearsal manually on `main` if the push did not trigger it. The stable workflow checks these prerequisites before signing and verifies Apple notarization and the Linux detached signature before publishing. It also verifies that the unsigned Windows installer installs and opens the workspace.
+The **Desktop packages** workflow can build and verify signed installers from `main` with the `signed` input. Select `platform` to build all platforms or run macOS, Windows, or Linux independently. With `signed` enabled, the all-platform run signs macOS and Linux and installs and smoke-tests the unsigned Windows package. macOS verifies both CPU architectures. The previous `macos_only` input still selects macOS. Before creating a stable tag, merge the matching application and desktop versions to `main`. Wait for core CI and **Install, upgrade and rollback rehearsal** to pass on that exact commit. Start the rehearsal manually on `main` if the push did not trigger it. The stable workflow checks these prerequisites before signing and verifies Apple notarization and the Linux detached signature before publishing. The same tag starts the **Docker images** workflow, which checks the same prerequisites, publishes the images, and adds `compose.yaml` to the release. [Install from Docker Hub](#install-from-docker-hub) It also verifies that the unsigned Windows installer installs and opens the workspace.
 
 - macOS signing needs `MAC_CSC_LINK` (the base64 Developer ID Application certificate with its private key) and `MAC_CSC_KEY_PASSWORD`. For notarization, set either `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_SPECIFIC_PASSWORD`, or `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER` for an App Store Connect team API key. The account holder must keep the required Apple agreements current. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/) · [Electron signing](https://www.electron.build/v26/docs/mac/)
 - Windows signing is deferred until project adoption or sponsorship justifies it. The optional Windows-only signed rehearsal uses Azure Artifact Signing. Set `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET` as secrets. Set `OPENBORG_WIN_PUBLISHER`, `OPENBORG_WIN_ENDPOINT`, `OPENBORG_WIN_SIGNING_ACCOUNT`, and `OPENBORG_WIN_CERTIFICATE_PROFILE` as repository variables. Give the service principal permission on the relevant signing profile. [Electron Azure signing options](https://www.electron.build/v26/docs/features/code-signing/code-signing-win/)
