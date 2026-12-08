@@ -1,5 +1,6 @@
 // Prints a private .env for an installation that runs the published images:
-//   docker run --rm ktamas77/openborg:VERSION node apps/control/new-env.ts > .env
+//   (umask 077; set -C; docker run --rm ktamas77/openborg:VERSION node apps/control/new-env.ts > .env)
+// The subshell creates the file private and refuses to replace an existing one.
 // infrastructure/deployment/local-env.sh writes the same settings for a checkout.
 import { randomBytes } from 'node:crypto'
 

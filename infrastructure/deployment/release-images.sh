@@ -33,7 +33,7 @@ gh release edit "$tag" --repo "$repo" --notes "<!-- docker-images -->
 \`\`\`sh
 mkdir openborg && cd openborg
 curl -fsSLO https://github.com/$repo/releases/download/$tag/compose.yaml
-docker run --rm ktamas77/openborg:$version node apps/control/new-env.ts > .env && chmod 600 .env
+(umask 077; set -C; docker run --rm ktamas77/openborg:$version node apps/control/new-env.ts > .env)
 docker compose up -d
 \`\`\`
 

@@ -11,7 +11,8 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 install=$(mktemp -d)
 bash "$repo/infrastructure/deployment/release-compose.sh" "$version" > "$install/compose.yaml"
 cd "$install"
-(umask 077; docker run --rm "ktamas77/openborg:$version" node apps/control/new-env.ts > .env)
+(umask 077; set -C; docker run --rm "ktamas77/openborg:$version" node apps/control/new-env.ts > .env)
+test "$(stat -c %a .env)" = 600
 
 compose=(docker compose)
 if [[ "$2" == built ]]; then

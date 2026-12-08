@@ -13,11 +13,11 @@ Each release publishes two images for `linux/amd64` and `linux/arm64`: `ktamas77
 ```sh
 mkdir openborg && cd openborg
 curl -fsSLO https://github.com/ktamas77/openborg/releases/latest/download/compose.yaml
-docker run --rm ktamas77/openborg node apps/control/new-env.ts > .env && chmod 600 .env
+(umask 077; set -C; docker run --rm ktamas77/openborg node apps/control/new-env.ts > .env)
 docker compose up -d
 ```
 
-Open `http://localhost:4080` and sign in with `OPENBORG_PASSWORD` from `.env`. Add a provider key to `.env` and run `docker compose up -d dispatcher` to give agents a model. To install a specific version, download `compose.yaml` from that release’s page and use the same version tag in the `docker run` command.
+The third command creates `.env` readable only by you and refuses to replace an existing one, because a replaced `.env` loses the database password and the vault key. Open `http://localhost:4080` and sign in with `OPENBORG_PASSWORD` from `.env`. Add a provider key to `.env` and run `docker compose up -d dispatcher` to give agents a model. To install a specific version, download `compose.yaml` from that release’s page and use the same version tag in the `docker run` command.
 
 - **An existing installation on the same machine.** The Compose project is named `openborg` in both kinds of installation, so they share one database. Copy the existing `.env` into the new folder instead of generating one. A new `.env` has a different database password and vault key, and the API will not start with it.
 - **A server.** Add `OPENBORG_ORIGIN=https://agents.example.com` to `.env`. For direct HTTPS also add `OPENBORG_DOMAIN=agents.example.com`, download the overlay, and start both files. Use the release’s tag in place of `v1.7.0`.

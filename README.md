@@ -52,11 +52,11 @@ Install Docker Engine 28 or newer with Compose and Chromium-compatible user name
 ```sh
 mkdir openborg && cd openborg
 curl -fsSLO https://github.com/ktamas77/openborg/releases/latest/download/compose.yaml
-docker run --rm ktamas77/openborg node apps/control/new-env.ts > .env && chmod 600 .env
+(umask 077; set -C; docker run --rm ktamas77/openborg node apps/control/new-env.ts > .env)
 docker compose up -d
 ```
 
-The second command downloads the latest release’s Compose file, which pins that release’s images. The third writes private settings with a generated owner password. [Install from Docker Hub](docs/DEPLOYMENT.md#install-from-docker-hub) covers servers, HTTPS, and upgrades.
+The second command downloads the latest release’s Compose file, which pins that release’s images. The third writes private settings with a generated owner password. It creates `.env` readable only by you and refuses to replace an existing one. [Install from Docker Hub](docs/DEPLOYMENT.md#install-from-docker-hub) covers servers, HTTPS, and upgrades.
 
 To build from source instead, clone the repository and run the local installer. It generates the same settings and builds the images on your machine.
 
