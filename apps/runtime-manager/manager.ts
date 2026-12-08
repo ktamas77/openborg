@@ -135,7 +135,9 @@ const uncleared = new Map<string, Promise<boolean>>()
 // Highlighted text sits in the primary selection, which a middle click pastes.
 function clearClipboard(id: string) {
   const cleared: Promise<boolean> = capture(id, ['timeout', '5', 'sh', '-c', 'xsel --primary --clear && xsel --clipboard --clear'])
-    .then(result => result.exitCode === 0, () => false)
+    // The earlier desktop image has no xsel and exits with 127. OpenBorg can neither fill nor read that desktop's clipboard,
+    // so it behaves as it did before the upgrade until its restart.
+    .then(result => result.exitCode === 0 || result.exitCode === 127, () => false)
     .then(done => {
       if (done && uncleared.get(id) === cleared) uncleared.delete(id)
       return done
@@ -430,7 +432,10 @@ app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply)
       return reply.code(409).send({ error: 'Start the browser profile selected for this run' })
     }
     // Nobody gets the desktop while an earlier takeover's clipboard is still being cleared.
-    await clipboardCleared(id)
+    // The agent does not get it back at all until that has worked. The owner may, because the text is the owner's.
+    if (!await clipboardCleared(id) && mode === 'run') {
+      return reply.code(409).send({ error: 'The desktop clipboard could not be cleared after takeover. Restart the computer.' })
+    }
     if (leases.get(id) !== lease || halted.has(id)) return reply.code(409).send({ error: 'The lease was revoked' })
     acquired = true
     return { key: lease.key, until: lease.until }

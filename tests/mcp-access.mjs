@@ -151,11 +151,15 @@ try {
   }
   assert.deepEqual(await owner.request(alphaPath + '/clipboard/read', { key: lease.key }), { text: copied },
     'The owner should see what the MCP client put on the clipboard')
-  // With the display frozen the clear on release times out. The owner's text must still not reach the MCP client.
+  // With the display frozen the clear on release times out. The owner's text must still not reach the agent or the MCP client.
   const display = signal => execFileSync('docker', ['exec', '-u', 'borgdesk', 'openborg-agent-' + alpha, 'pkill', '-' + signal, 'Xvfb'])
   display('STOP')
   try {
     await owner.response('/api/agents/' + alpha + '/release', { key: lease.key }, 204)
+    const refused = value(await call(one.client, 'send_message', { ...turn, request_id: randomUUID() }))
+    const { error } = await waitFor(async () => (await owner.request(alphaPath + '/runs'))
+      .find(entry => entry.id === refused.id && entry.status === 'failed'), 'the run refused before the clipboard is cleared')
+    assert.match(error, /clipboard could not be cleared/)
   } finally { display('CONT') }
   assert.deepEqual(value(await call(one.client, 'read_clipboard', { agent_id: alpha })), { text: '' },
     'Releasing control should clear the desktop clipboard')
