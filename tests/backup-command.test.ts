@@ -26,7 +26,11 @@ case "$1 $2" in
     [[ "$3" == '--' && "$4" == 'fixture-lock' ]]
     rmdir "$TEST_DOCKER_DIR/maintenance"
     ;;
-  'compose ps') printf 'db\\n' ;;
+  'compose ps')
+    printf 'db\\n'
+    # A long listing makes grep -q exit before the writer finishes, which pipefail reports as a failed match.
+    if [[ "$TEST_DOCKER_ERROR" == 'running' ]]; then printf 'api\\n'; for _ in $(seq 20000); do printf 'service-padding\\n'; done; fi
+    ;;
   'compose images') printf 'pg-fixture\\n' ;;
   'ps --filter') [[ "$TEST_DOCKER_ERROR" != 'guests' ]] ;;
   'volume ls') [[ "$TEST_DOCKER_ERROR" != 'list' ]] ;;
@@ -82,6 +86,16 @@ test('backup fails if Docker cannot confirm agent state or enumerate volumes', t
   for (const error of ['list', 'guests']) {
     const result = run('backup', error)
     assert.equal(result.status, 1, result.stdout)
+    assert.equal(existsSync(snapshot), false)
+  }
+})
+
+test('backup refuses to run while application services are running, however long the service list', t => {
+  const { snapshot, run } = fixture(t)
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const result = run('backup', 'running')
+    assert.equal(result.status, 1, result.stdout)
+    assert.match(result.stderr, /Stop api, dispatcher, and runtime/)
     assert.equal(existsSync(snapshot), false)
   }
 })

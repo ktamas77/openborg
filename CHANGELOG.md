@@ -3,6 +3,7 @@
 ## 1.8.0
 
 - Support OpenBorg Cloud machines without patching the source. When `OPENBORG_CLOUD_RELAY` and `OPENBORG_RELAY_TOKEN` are set, model calls go through the cloud relay instead of local provider keys. When `OPENBORG_CLOUD_SETTINGS` and `OPENBORG_SETTINGS_TOKEN` are set, Agent model settings let the owner pick a shared provider key and type a model ID. Installations without these settings are unchanged.
+- Make `bin/openborg backup` and `restore` reliably refuse to run while the api, dispatcher, or runtime service is up. A service check could pass by mistake when Docker listed many services.
 
 ## 1.7.0
 

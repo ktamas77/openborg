@@ -117,12 +117,13 @@ quiesced() {
   need docker
   local active guests
   active=$(docker compose ps --status running --services)
-  if printf '%s\n' "$active" | grep -Eq '^(api|dispatcher|runtime)$'; then
+  # Here-strings, not pipes: under pipefail an early grep -q exit can fail the writer and invert the check.
+  if grep -Eq '^(api|dispatcher|runtime)$' <<< "$active"; then
     fail 'Stop api, dispatcher, and runtime before backing up or restoring.'
   fi
   guests=$(docker ps --filter label=org.openborg.agent --format '{{.ID}}') || fail 'Could not check for running agent computers.'
   [[ -z "$guests" ]] || fail 'Stop all OpenBorg agent computers first.'
-  printf '%s\n' "$active" | grep -qx db || fail 'Start the db Compose service.'
+  grep -qx db <<< "$active" || fail 'Start the db Compose service.'
 }
 
 maintenance() {
