@@ -5,6 +5,7 @@
 - Give agents a checklist for work with several steps. The agent lists its steps and marks each one in progress and then done, and the list shows with the task in the conversation.
 - Hand the checklist to a continued task. When a task stops at a limit, **Continue** and follow-ups tell the agent which steps were done and which were left.
 - Include each task’s `checklist` in MCP `read_conversation` and `read_history` results.
+- Label a task that reached its limit **Stopped** in the conversation. It was shown as failed.
 
 ## 1.10.0
 

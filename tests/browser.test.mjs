@@ -1015,6 +1015,9 @@ test('each agent has its own task limits, and a task stopped at a limit shows it
   await waitFor(async () => await sendTask.count() && await sendTask.isEnabled(), 'composer ready for the limited task')
   await composer.press('Enter')
   await page.getByText('This task reached its 2-turn limit.').waitFor()
+  const task = page.getByRole('article').filter({ hasText: 'Run the checklist fixture.' })
+  assert.equal(await task.getByText('stopped', { exact: true }).count(), 1, 'A task that reached its limit reads as stopped')
+  assert.equal(await task.getByText('failed', { exact: true }).count(), 0)
   const steps = page.getByRole('list', { name: 'Checklist' }).getByRole('listitem')
   assert.deepEqual(await steps.allTextContents(), ['Open the report', 'Fill in the totals · in progress', 'Send the summary'])
   assert.deepEqual(await steps.getByRole('checkbox').evaluateAll(boxes => boxes.map(box => [box.checked, box.disabled])),

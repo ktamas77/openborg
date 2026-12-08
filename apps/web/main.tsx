@@ -925,7 +925,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
           {[...olderRuns.filter(run => !runs.some(current => current.id === run.id)), ...runs].map(run => <article
             className={run.id === shownRun ? 'run linked' : 'run'} id={'run-' + run.id} aria-current={run.id === shownRun ? 'location' : undefined} key={run.id}>
             <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
-            <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.status}</small></span>
+            <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.limit_reached ? 'stopped' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               {!!run.checklist?.length && <ul className="checklist" aria-label="Checklist">{run.checklist.map((item, index) => <li key={index}>
                 <label className="checkbox-label"><input type="checkbox" disabled checked={item.status === 'done'} /><span>{item.text}{item.status === 'in_progress' && <small> · in progress</small>}</span></label>
