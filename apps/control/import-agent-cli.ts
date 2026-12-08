@@ -24,8 +24,8 @@ async function restore() {
   try {
     await client.query('BEGIN')
     await client.query(`
-      INSERT INTO agents (id,name,instructions,model,resolution,created_at,provider,browser_profile,work_paused)
-      SELECT id,name,instructions,model,resolution,created_at,provider,browser_profile,true
+      INSERT INTO agents (id,name,instructions,model,resolution,created_at,provider,browser_profile,max_task_turns,max_task_minutes,work_paused)
+      SELECT id,name,instructions,model,resolution,created_at,provider,browser_profile,max_task_turns,max_task_minutes,true
       FROM jsonb_populate_record(NULL::agents,$1)
     `, [JSON.stringify(data.agent)])
     await client.query(`

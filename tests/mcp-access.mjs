@@ -129,6 +129,27 @@ try {
   assert.deepEqual(value(await call(one.client, 'read_history', { agent_id: alpha, before: routineRun.id })).map(item => item.id), [run.id])
   assert.ok(!(await selected.client.listTools()).tools.some(tool => tool.name === 'read_history'))
 
+  // A task that stops at its limit can be continued through MCP, and the agent reads the stopped task.
+  const continuing = () => call(one.client, 'continue_task', { agent_id: alpha, request_id: randomUUID() })
+  assert.match((await continuing()).content[0].text, /did not stop at a limit/)
+  await owner.request(alphaPath + '/limits', { turns: 2, minutes: null })
+  const ended = id => waitFor(async () => {
+    const [item] = value(await call(one.client, 'read_conversation', { agent_id: alpha, run_id: id }))
+    return item && !['queued', 'running'].includes(item.status) && item
+  }, 'MCP task ' + id)
+  const endless = value(await call(one.client, 'send_message', { agent_id: alpha, request_id: randomUUID(), prompt: 'Run the endless task fixture.' }))
+  const stopped = await ended(endless.id)
+  assert.deepEqual([stopped.status, stopped.limit_reached], ['failed', 'turns'])
+  const resume = { agent_id: alpha, request_id: randomUUID() }
+  const continued = value(await call(one.client, 'continue_task', resume))
+  assert.equal(continued.url, origin + '/?agent=' + alpha + '&run=' + continued.id)
+  assert.equal(value(await call(one.client, 'continue_task', resume)).id, continued.id, 'A retry should return the same continuation')
+  const picked = await ended(continued.id)
+  assert.deepEqual([picked.status, picked.limit_reached, picked.output], ['completed', null, 'Continued after the limit.'])
+  assert.ok((await continuing()).isError, 'A finished continuation leaves nothing to continue')
+  assert.ok(!(await all.client.listTools()).tools.some(tool => tool.name === 'continue_task'), 'Continuing needs the chat permission')
+  await owner.request(alphaPath + '/limits', { turns: null, minutes: null })
+
 
   const deletion = await open('Delete fixture', [alpha, agent.id], ['delete'])
   const confirmed = { agent_id: alpha, confirm_name: 'Renamed through MCP' }

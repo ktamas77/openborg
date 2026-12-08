@@ -21,6 +21,7 @@ import type { Lease } from './computer-stream.ts'
 import { mergeOutput, reconcileOutputs, type LiveOutput } from './live-output.ts'
 import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
+import { taskLimits, type TaskLimit, type TaskLimits as LimitValues } from '../control/task-limits.ts'
 
 const macKeyboard = navigator.platform.startsWith('Mac')
 
@@ -53,7 +54,8 @@ type Run = {
   rename_proposal: { name: string; original: string; status: string } | null
   slack_user?: string | null; slack_reply?: string | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
-  approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string }
+  approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string
+  limit_reached: TaskLimit | null }
 type Computer = {
   workPaused?: boolean
   status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted' | 'deleting'
@@ -456,6 +458,65 @@ function DesktopClipboard({ agent, lease, close }: { agent: Agent; lease: Lease;
   </dialog>
 }
 
+// An agent's own limit: null follows the server default and 0 means no limit.
+type AgentLimits = Record<TaskLimit, number | null> & { defaults: LimitValues }
+const limitFields = [
+  { kind: 'turns', label: 'Turns per task', unit: 'turns' },
+  { kind: 'minutes', label: 'Minutes per task', unit: 'minutes' },
+] as const
+
+function TaskLimits({ agent, close }: { agent: Agent; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [limits, setLimits] = useState<AgentLimits>()
+  const [custom, setCustom] = useState({ turns: false, minutes: false })
+  const [error, setError] = useState('')
+  const [pending, setPending] = useState(false)
+  const path = '/agents/' + agent.id + '/limits'
+  useEffect(() => {
+    dialog.current?.showModal()
+    api<AgentLimits>(path).then(saved => {
+      setCustom({ turns: !!saved.turns, minutes: !!saved.minutes })
+      setLimits(saved)
+    }, failure => setError(failure.message))
+  }, [path])
+  return <dialog ref={dialog} onCancel={close} aria-labelledby="limits-title">
+    <form className="create-form" onSubmit={async event => {
+      event.preventDefault()
+      const form = new FormData(event.currentTarget)
+      const chosen = (kind: TaskLimit) => form.get(kind) === 'default' ? null : form.get(kind) === 'none' ? 0 : Number(form.get(kind + '-custom'))
+      setPending(true)
+      setError('')
+      try {
+        await api(path, { turns: chosen('turns'), minutes: chosen('minutes') })
+        close()
+      } catch (failure) {
+        setError((failure as Error).message)
+        setPending(false)
+      }
+    }}>
+      <h2 id="limits-title">Task limits</h2>
+      <p>One turn is one model call, usually one action on the desktop. A task that reaches a limit stops, and you can continue it. These limits apply to {agent.name} only.</p>
+      {limits && limitFields.map(({ kind, label, unit }) => {
+        const value = limits[kind]
+        const standard = limits.defaults[kind]
+        return <div className="limit-field" key={kind}>
+          <label>{label}<select name={kind} defaultValue={value === null ? 'default' : value ? 'custom' : 'none'}
+            onChange={event => setCustom({ ...custom, [kind]: event.target.value === 'custom' })}>
+            <option value="default">Server default ({standard ? standard + ' ' + unit : 'no limit'})</option>
+            <option value="custom">Custom</option>
+            <option value="none">No limit</option>
+          </select></label>
+          {custom[kind] && <label>Custom {unit}<input name={kind + '-custom'} type="number" inputMode="numeric" min={1} max={taskLimits[kind].most} step={1} required
+            defaultValue={value || standard || taskLimits[kind].standard} /></label>}
+        </div>
+      })}
+      {!limits && !error && <p>Loading…</p>}
+      {error && <p role="alert" className="error">{error}</p>}
+      <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={pending || !limits}>Save limits</button></div>
+    </form>
+  </dialog>
+}
+
 function CreateAgent({ close, create }: { close: () => void; create: (agent: Agent) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [error, setError] = useState('')
@@ -529,6 +590,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
   const [deleting, setDeleting] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [editingSlack, setEditingSlack] = useState(false)
+  const [editingLimits, setEditingLimits] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
   // The dialog belongs to one takeover, so it closes when control is released or expires.
@@ -764,16 +826,18 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
     })
   }
   const online = !halted && computer.status === 'running'
-  const canSend = online && !computer.workPaused && !pending && !running && !lease && !computer.ownerControl && !!prompt.trim()
+  const canRun = online && !computer.workPaused && !pending && !running && !lease && !computer.ownerControl
+  const canSend = canRun && !!prompt.trim()
+  // A task is a typed prompt, or the continuation of a task that stopped at its limit.
+  const send = (task: { prompt: string } | { continues: string }) => action('prompt', async () => {
+    await api(base + '/runs', task)
+    historyScroll.current.follow = true
+    if ('prompt' in task) setPrompt('')
+    setRuns(await api<Run[]>(base + '/runs'))
+  })
   async function submit(event: FormEvent) {
     event.preventDefault()
-    if (!canSend) return
-    await action('prompt', async () => {
-      await api(base + '/runs', { prompt })
-      historyScroll.current.follow = true
-      setPrompt('')
-      setRuns(await api<Run[]>(base + '/runs'))
-    })
+    if (canSend) await send({ prompt })
   }
   return <div className="workspace">
     <header className="workspace-header">
@@ -818,6 +882,9 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
         <button aria-labelledby="agent-slack" aria-describedby="agent-slack-help" onClick={() => { agentSettings.current?.close(); setEditingSlack(true) }}>
           <strong id="agent-slack">Slack</strong><small id="agent-slack-help">Choose the channel this agent uses for conversations.</small>
         </button>
+        <button aria-labelledby="agent-limits" aria-describedby="agent-limits-help" onClick={() => { agentSettings.current?.close(); setEditingLimits(true) }}>
+          <strong id="agent-limits">Task limits</strong><small id="agent-limits-help">Set how many turns and minutes one task may take.</small>
+        </button>
         <button aria-labelledby="agent-export" aria-describedby="agent-export-help" onClick={() => { agentSettings.current?.close(); setExporting(true) }}>
           <strong id="agent-export">Export</strong><small id="agent-export-help">Download a copy of the agent’s workspace and state.</small>
         </button>
@@ -836,6 +903,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
     {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
     {sharingFile && <SlackFileShare agent={agent.id} run={sharingFile} close={() => setSharingFile(undefined)} request={api} />}
     {editingSlack && <SlackChannelSettings agent={agent} close={() => setEditingSlack(false)} />}
+    {editingLimits && <TaskLimits agent={agent} close={() => setEditingLimits(false)} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
       <section className="panel conversation" aria-label="Conversation">
@@ -862,6 +930,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
                 urlTransform={url => /^https?:\/\//i.test(url) ? url : undefined} components={replyMarkup}>{replyText(run)}</Markdown></div>
                 : activeRun(run) && <p>Working…</p>}
               {run.error && <p className="error">{run.error}</p>}
+              {run.limit_reached && run.id === runs.at(-1)?.id && <button disabled={!canRun} onClick={() => void send({ continues: run.id })}>Continue</button>}
               {run.slack_user && online && <button onClick={() => setSharingFile(run.id)}>Share file in Slack</button>}
               {run.rename_proposal && <ApprovalCard label="Proposed agent name" destination={run.rename_proposal.name}
                 status={run.rename_proposal.status === 'pending' ? 'expired' : run.rename_proposal.status}

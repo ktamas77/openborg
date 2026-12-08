@@ -50,6 +50,7 @@ const tools = z.discriminatedUnion('name', [
   z.object({ name: z.literal('shell'), command: z.string().min(1).max(6000).refine(s => !s.includes('\0')) }),
 ])
 
+const runLease = 6 * 60_000
 function authorized(mode: 'owner' | 'run', value?: string) {
   const actual = Buffer.from(value ?? '')
   const expected = Buffer.from('Bearer ' + tokens[mode])
@@ -245,6 +246,7 @@ app.addHook('onRequest', async (request, reply) => {
   if (request.url === '/health') return
   const route = request.routeOptions.url
   const permission = route === '/agents/:id/tools/:key' || route === '/agents/:id/import/:key' || route === '/agents/:id/prepare' || route === '/agents/:id/recover' ? 'run'
+    : route === '/agents/:id/lease/:key/renew' ? 'run'
     : route === '/agents/:id/lease' || route === '/agents/:id/lease/:key' ? undefined : 'owner'
   const header = request.headers.authorization
   if (permission ? !authorized(permission, header) : !authorized('owner', header) && !authorized('run', header)) {
@@ -421,7 +423,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply)
   const { mode, profile } = z.object({ mode: z.enum(['run', 'owner']), profile: profileSchema.optional() }).parse(request.body)
   if (!authorized(mode, request.headers.authorization)) return reply.code(403).send({ error: 'Invalid lease role' })
   if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
-  const lease = { mode, key: randomUUID(), until: Date.now() + (mode === 'owner' ? 10 : 6) * 60_000, clients: new Set<WebSocket>(), busy: false }
+  const lease = { mode, key: randomUUID(), until: Date.now() + (mode === 'owner' ? 10 * 60_000 : runLease), clients: new Set<WebSocket>(), busy: false }
   leases.set(id, lease)
   let acquired = false
   try {
@@ -442,6 +444,14 @@ app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply)
   } finally {
     if (!acquired && leases.get(id) === lease) leases.delete(id)
   }
+})
+// The dispatcher renews its lease while the task runs. A lease that is no longer renewed frees the desktop.
+app.post<{ Params: { id: string; key: string } }>('/agents/:id/lease/:key/renew', async (request, reply) => {
+  const id = idSchema.parse(request.params.id)
+  const lease = state(id)
+  if (lease?.mode !== 'run' || lease.key !== request.params.key) return reply.code(409).send({ error: 'An active run lease is required' })
+  lease.until = Date.now() + runLease
+  return { until: lease.until }
 })
 app.delete<{ Params: { id: string; key: string } }>('/agents/:id/lease/:key', async (request, reply) => {
   const id = idSchema.parse(request.params.id)

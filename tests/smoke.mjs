@@ -109,12 +109,15 @@ assert.equal(selection('--output'), '', 'Releasing control should clear highligh
 await call(base + '/clipboard/read', { key: owner.key }, { status: 409 })
 await assert.rejects(websocket(sockets + '/control?lease=' + owner.key, 'RFB 003.'), /403/)
 await websocket(sockets + '/watch', 'RFB 003.')
-async function runPrompt(agentPath, prompt) {
-  const run = await call(agentPath + '/runs', { prompt }, { status: 201 })
-  const result = await until(async () => {
+async function runTask(agentPath, task) {
+  const run = await call(agentPath + '/runs', task, { status: 201 })
+  return until(async () => {
     const current = (await call(agentPath + '/runs')).find(entry => entry.id === run.id)
     return current && !['running', 'queued'].includes(current.status) && current
   }, 'run completion', 120000)
+}
+async function runPrompt(agentPath, prompt) {
+  const result = await runTask(agentPath, { prompt })
   assert.equal(result.status, 'completed', JSON.stringify(result))
   return result
 }
@@ -126,6 +129,53 @@ assert.equal((await runPrompt(base, 'Run the split provider key fixture.')).outp
 const longerTask = await runPrompt(base, 'Run the longer task fixture.')
 assert.equal(longerTask.activity.length, 13)
 assert.equal(longerTask.output, 'Completed after thirteen tool turns.')
+
+// Task limits: the server defaults apply until an agent sets its own, and zero turns a limit off.
+const serverLimits = { turns: 40, minutes: 5 }
+assert.deepEqual(await call(base + '/limits'), { turns: null, minutes: null, defaults: serverLimits })
+for (const invalid of [{ turns: 1001, minutes: null }, { turns: null, minutes: 1441 }, { turns: -1, minutes: null }, { turns: 1.5, minutes: null }, { turns: 3 }]) {
+  await call(base + '/limits', invalid, { status: 400 })
+}
+assert.deepEqual(await call(base + '/limits', { turns: 3, minutes: null }), { turns: 3, minutes: null, defaults: serverLimits })
+const endless = { prompt: 'Run the endless task fixture.' }
+const stopped = await runTask(base, endless)
+assert.deepEqual([stopped.status, stopped.limit_reached, stopped.activity.length], ['failed', 'turns', 3], JSON.stringify(stopped))
+assert.equal(stopped.error, 'This task reached its 3-turn limit. Continue it or send a follow-up, and the agent picks it up where it stopped.')
+// Only the latest task continues, and only when a limit stopped it. The fixture answers when it can read the stopped task.
+await call(base + '/runs', { continues: randomUUID() }, { status: 409 })
+const continued = await runTask(base, { continues: stopped.id })
+assert.deepEqual([continued.status, continued.output, continued.limit_reached], ['completed', 'Continued after the limit.', null], JSON.stringify(continued))
+await call(base + '/runs', { continues: stopped.id }, { status: 409 })
+// With no turn limit the task goes past the default of 40 turns, until its one-minute limit stops it.
+await call(base + '/limits', { turns: 0, minutes: 1 })
+const timed = await runTask(base, endless)
+assert.deepEqual([timed.status, timed.limit_reached], ['failed', 'minutes'], JSON.stringify({ ...timed, activity: timed.activity.length }))
+assert.match(timed.error, /^This task reached its 1-minute limit\. /)
+assert.ok(timed.activity.length > 40, 'A task without a turn limit stopped after ' + timed.activity.length + ' turns')
+// A typed follow-up reads the stopped task too.
+assert.equal((await runPrompt(base, 'Continue the previous task from where it stopped.')).output, 'Continued after the limit.')
+assert.deepEqual(await call(base + '/limits', { turns: null, minutes: null }), { turns: null, minutes: null, defaults: serverLimits })
+// A run lease lasts for as long as the dispatcher keeps renewing it.
+compose('exec', '-T', '-e', 'OPENBORG_TEST_AGENT=' + agent.id, 'dispatcher', 'node', '--input-type=module', '-e', `
+  import assert from 'node:assert/strict'
+  import { setTimeout as wait } from 'node:timers/promises'
+  const base = 'http://runtime:3091/agents/' + process.env.OPENBORG_TEST_AGENT
+  const request = (path, method, data) => fetch(base + path, { method,
+    headers: { authorization: 'Bearer ' + process.env.RUNTIME_TOKEN, ...(data ? { 'content-type': 'application/json' } : {}) },
+    body: data && JSON.stringify(data) })
+  const { key } = await (await request('/lease', 'POST', { mode: 'run' })).json()
+  const renew = async (lease = key) => {
+    const response = await request('/lease/' + lease + '/renew', 'POST')
+    return [response.status, (await response.json()).until]
+  }
+  const [, first] = await renew()
+  await wait(50)
+  const [status, second] = await renew()
+  assert.ok(status === 200 && second > first && second > Date.now() + 300000, 'Renewing should move the expiry: ' + first + ' ' + second)
+  assert.equal((await renew('another-key'))[0], 409)
+  assert.equal((await request('/lease/' + key, 'DELETE')).status, 204)
+  assert.equal((await renew())[0], 409, 'A released lease cannot be renewed')
+`)
 
 if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   compose('exec', '-T', '-e', 'OPENBORG_TEST_AGENT=' + agent.id, 'dispatcher', 'node', '--input-type=module', '-e', `

@@ -5,7 +5,8 @@ import { ApiError as GeminiAPIError } from '@google/genai'
 import { runGemini } from './gemini.ts'
 import { runClaude } from './claude.ts'
 import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
-import { taskTurnLimit, TaskTurnLimit, type ToolResult } from './model-tools.ts'
+import { TaskTurnLimit, type ToolResult } from './model-tools.ts'
+import { limitMessage, stoppedNote, taskLimitDefaults, type TaskLimit } from './task-limits.ts'
 import { reserveCall } from './spending.ts'
 import { estimateCallMicros, summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
@@ -30,12 +31,12 @@ type Run = {
   id: string; agent_id: string; prompt: string; provider: Provider; browser_profile: string; model: string; instructions: string
   automation_id: string | null; mcp_key_id: string | null; ready_attempts: number; current_profile: string; resolution: string
   slack_binding: string | null; slack_thread: string | null; shared_conversation: string | null; team_path: string[]; sender_name: string | null
-  teamwork_allowed: boolean; team_coordinator: boolean
+  teamwork_allowed: boolean; team_coordinator: boolean; max_task_turns: number | null; max_task_minutes: number | null; continues: string | null
 }
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
 const concurrency = 2
-const maxTurns = taskTurnLimit(process.env.OPENBORG_MAX_TASK_TURNS)
+const limitDefaults = taskLimitDefaults(process.env)
 const auditRetentionDays = vaultAuditRetentionDays(process.env.OPENBORG_VAULT_AUDIT_RETENTION_DAYS)
 const relay = managedRelay()
 const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, openrouter: runOpenRouter, compatible: runCompatible }
@@ -46,7 +47,10 @@ process.on('SIGINT', terminate)
 async function execute(run: Run) {
   const base = '/agents/' + run.agent_id
   const abort = new AbortController()
-  const signal = AbortSignal.any([abort.signal, shutdown.signal, AbortSignal.timeout(300000)])
+  // An agent's own limits replace the server defaults. Zero turns a limit off.
+  const limits = { turns: run.max_task_turns ?? limitDefaults.turns, minutes: run.max_task_minutes ?? limitDefaults.minutes }
+  const signal = AbortSignal.any([abort.signal, shutdown.signal, ...(limits.minutes ? [AbortSignal.timeout(limits.minutes * 60_000)] : [])])
+  let limitReached: TaskLimit | undefined
   const providerKey = run.provider === 'compatible' ? 'OPENBORG_COMPATIBLE_API_KEY' : providerSettings[run.provider].requiredEnv
   const filter = providerOutputFilter(process.env[providerKey])
   let output = ''
@@ -69,6 +73,10 @@ async function execute(run: Run) {
   let status = 'completed'
   let error: string | undefined
   let preparing = !!(run.automation_id || run.mcp_key_id || run.slack_binding || run.team_path.length)
+  // The runtime frees a run lease that stops being renewed, so a task of any length keeps renewing its own.
+  const renewal = setInterval(() => {
+    if (key) void runtime(base + '/lease/' + key + '/renew', 'POST').catch(() => {})
+  }, 60_000)
   const timer = setInterval(async () => {
     try {
       const snapshot = output
@@ -104,19 +112,21 @@ async function execute(run: Run) {
     const lease = await runtime<{ key: string }>(base + '/lease', 'POST', { mode: 'run', profile: run.browser_profile })
     key = lease.key
     preparing = false
-    const history = await db.query<{ prompt: string; output: string }>(`
-      SELECT r.prompt, r.output FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id
-      WHERE r.agent_id=$1 AND r.status='completed' AND COALESCE(r.browser_profile,'default')=$2
+    // A task that stopped at a limit stays in the conversation, so a follow-up can pick it up.
+    // A continuation also reads the task it continues when that one belongs to another conversation.
+    const history = await db.query<{ prompt: string; output: string; limit_reached: TaskLimit | null }>(`
+      SELECT r.prompt, r.output, r.limit_reached FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id
+      WHERE r.agent_id=$1 AND (r.id=$6::uuid OR (r.status='completed' OR r.limit_reached IS NOT NULL) AND COALESCE(r.browser_profile,'default')=$2
         AND (CASE WHEN $5::uuid IS NOT NULL THEN r.shared_conversation=$5
-          ELSE r.shared_conversation IS NULL AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END) END)
+          ELSE r.shared_conversation IS NULL AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END) END))
       ORDER BY r.created_at DESC LIMIT 8
-    `, [run.agent_id, run.browser_profile, run.slack_binding, run.slack_thread, run.shared_conversation])
+    `, [run.agent_id, run.browser_profile, run.slack_binding, run.slack_thread, run.shared_conversation, run.continues])
     const attachments = run.slack_thread ? await importSlackAttachments(run.id, key, signal) : ''
     const reactions = run.slack_binding && run.slack_thread ? await slackThreadReactions(run.slack_binding, run.slack_thread) : ''
     const ownerTask = !run.automation_id && !run.mcp_key_id && !run.slack_binding && !run.shared_conversation
     const recipients = ownerTask ? await teamRecipients(run.agent_id) : []
     await runModel[run.provider]({
-      cloud, model: run.model, maxTurns, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
+      cloud, model: run.model, maxTurns: limits.turns || Infinity, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackThread: !!run.slack_thread,
       teamwork: ownerTask, teamCoordinator: ownerTask && run.team_coordinator, teamRecipients: recipients,
       slackConnections: await slackConnections(run.agent_id),
@@ -124,7 +134,7 @@ async function execute(run: Run) {
       mcpConnections: await mcpConnections(run.agent_id),
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
-        { role: 'assistant' as const, content: record.output || '(No response)' },
+        { role: 'assistant' as const, content: (record.output || '(No response)') + (record.limit_reached ? '\n\n' + stoppedNote : '') },
       ]), { role: 'user', content: (run.sender_name ? 'Delegated by ' + JSON.stringify(run.sender_name) + ':\n' : '') + run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
       output: delta => {
         const text = filter.write(delta)
@@ -203,7 +213,9 @@ async function execute(run: Run) {
       error = 'Waiting to retry computer setup'
     } else {
       status = 'failed'
-      error = signal.aborted ? 'The task timed out'
+      // Cancellation and shutdown were handled above, so an aborted signal here is the time limit.
+      limitReached = signal.aborted ? 'minutes' : failure instanceof TaskTurnLimit ? 'turns' : undefined
+      error = limitReached === 'minutes' ? limitMessage('minutes', limits.minutes)
         : failure instanceof Anthropic.APIError || failure instanceof OpenAI.APIError || failure instanceof GeminiAPIError ? providerNames[run.provider] + ' API request failed' + (failure.status ? ' (HTTP ' + failure.status + ')' : '')
         : failure instanceof RuntimeError || failure instanceof TaskTurnLimit ? failure.message
         : failure instanceof Error && /^(Set (ANTHROPIC|OPENAI|XAI|GEMINI|OPENROUTER|OPENBORG_COMPATIBLE)|Claude reached|(OpenAI(?:-compatible)?|xAI|Gemini|OpenRouter) (reached|did not complete))/.test(failure.message) ? failure.message
@@ -212,6 +224,7 @@ async function execute(run: Run) {
   } finally {
     clearInterval(timer)
     clearInterval(stream)
+    clearInterval(renewal)
     output += filter.finish()
     await publish()
     if (status === 'interrupted') await runtime(base + '/recover', 'POST', {})
@@ -230,6 +243,7 @@ async function execute(run: Run) {
       WITH final AS (UPDATE runs SET output = $2, status = CASE
         WHEN cancel_requested AND $3::text <> 'interrupted' THEN 'cancelled' ELSE $3 END,
         error = CASE WHEN cancel_requested THEN NULL ELSE $4 END,
+        limit_reached = CASE WHEN cancel_requested THEN NULL ELSE $6::text END,
         finished_at = CASE WHEN $3 = 'queued' AND NOT cancel_requested THEN NULL ELSE now() END,
         available_at = CASE WHEN $3 = 'queued' THEN now() + ($5::int * interval '5 seconds') ELSE available_at END
       WHERE id = $1 RETURNING id, agent_id, status, automation_id, shared_conversation)
@@ -246,7 +260,7 @@ async function execute(run: Run) {
         AND NOT EXISTS (SELECT 1 FROM sheets_approvals w WHERE w.run_id=f.id AND w.status='uncertain')
         AND ((a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL) OR b.id IS NOT NULL)
       ON CONFLICT DO NOTHING
-    `, [run.id, output, status, error ? filter.redact(error) : null, run.ready_attempts])
+    `, [run.id, output, status, error ? filter.redact(error) : null, run.ready_attempts, limitReached ?? null])
   }
 }
 
@@ -341,6 +355,7 @@ try {
             COALESCE(claimed.model, agents.model) AS model,
             COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions,
             claimed.automation_id, claimed.mcp_key_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution,
+            agents.max_task_turns, agents.max_task_minutes, claimed.continues,
             e.binding_id AS slack_binding,e.thread_ts AS slack_thread,claimed.shared_conversation,
             claimed.team_path, sender.name AS sender_name, COALESCE(g.delegate,false) AS teamwork_allowed,
             EXISTS (SELECT 1 FROM teamwork_coordinator WHERE agent_id=claimed.agent_id) AS team_coordinator

@@ -11,6 +11,7 @@ import { db, migrate, transaction } from './db.ts'
 import { openborgVersion } from './version.ts'
 import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
+import { continuePrompt, notStopped, stoppedTask, taskLimitDefaults, taskLimits } from './task-limits.ts'
 import { changeComputer } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
@@ -275,6 +276,22 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/model', async request => {
   )
   return result.rows[0]
 })
+// The server defaults come from the environment. An agent's own value replaces one, and zero turns that limit off.
+const limitDefaults = taskLimitDefaults(process.env)
+const agentLimit = (most: number) => z.number().int().min(0).max(most).nullable()
+async function agentLimits(value: string, change?: unknown) {
+  const { id } = await getAgent(value)
+  const { turns, minutes } = change === undefined ? {} : z.object({
+    turns: agentLimit(taskLimits.turns.most), minutes: agentLimit(taskLimits.minutes.most),
+  }).parse(change)
+  const { rows: [limits] } = await db.query<{ turns: number | null; minutes: number | null }>(change === undefined
+    ? 'SELECT max_task_turns AS turns, max_task_minutes AS minutes FROM agents WHERE id=$1'
+    : 'UPDATE agents SET max_task_turns=$2, max_task_minutes=$3 WHERE id=$1 RETURNING max_task_turns AS turns, max_task_minutes AS minutes',
+  change === undefined ? [id] : [id, turns, minutes])
+  return { ...limits, defaults: limitDefaults }
+}
+app.get<{ Params: { id: string } }>('/api/agents/:id/limits', request => agentLimits(request.params.id))
+app.post<{ Params: { id: string } }>('/api/agents/:id/limits', request => agentLimits(request.params.id, request.body))
 async function cloudKeys(value: string, change?: { key: string; remove: boolean }) {
   const { id } = await getAgent(value)
   if (!managed) throw new RuntimeError(404, 'Shared keys are not configured')
@@ -397,7 +414,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   const { id } = await getAgent(request.params.id)
   const { before } = z.object({ before: z.uuid().optional() }).parse(request.query)
   const result = await db.query(`
-    SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.created_at, r.finished_at, r.cancel_requested,
+    SELECT r.id, r.prompt, r.output, r.activity, r.status, r.error, r.limit_reached, r.created_at, r.finished_at, r.cancel_requested,
       r.routine_proposal, k.name AS mcp_source, sender.name AS agent_source,
       COALESCE(p.name, 'Default') AS profile, v.reason AS review_reason, r.reviewed_at,
       CASE WHEN rn.run_id IS NOT NULL THEN jsonb_build_object('name',rn.name,'original',rn.original,'status',rn.status) END AS rename_proposal,
@@ -422,18 +439,21 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/runs', async request => {
   return result.rows.reverse()
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/runs', async (request, reply) => {
-  const { prompt } = z.object({ prompt: z.string().trim().min(1).max(10000) }).parse(request.body)
+  // A task is a prompt, or the continuation of the latest task when that one stopped at a limit.
+  const task = z.union([z.object({ prompt: z.string().trim().min(1).max(10000) }), z.object({ continues: z.uuid() })]).parse(request.body)
   const run = await lockAgent(request.params.id, async (agent, client) => {
     requireEnabled(agent)
     if (agent.work_paused) throw new RuntimeError(409, 'Resume work before sending a task')
     const { id, provider, model, browser_profile } = agent
+    const continues = 'continues' in task ? task.continues : null
+    if (continues && await stoppedTask(client, id) !== continues) throw new RuntimeError(409, notStopped)
     const computer = await runtime<{ status: string; ownerControl: boolean }>('/agents/' + id)
     if (computer.status !== 'running' || computer.ownerControl) throw new RuntimeError(409, 'Start the computer and release takeover before running a task')
     try {
       const result = await client.query(
-        `INSERT INTO runs (id, agent_id, prompt, status, provider, model, browser_profile, shared_conversation) VALUES ($1,$2,$3,'queued',$4,$5,$6,
+        `INSERT INTO runs (id, agent_id, prompt, status, provider, model, browser_profile, continues, shared_conversation) VALUES ($1,$2,$3,'queued',$4,$5,$6,$7,
           (SELECT conversation_id FROM slack_bindings WHERE agent_id=$2)) RETURNING id,status`,
-        [randomUUID(), id, prompt, provider, model, browser_profile],
+        [randomUUID(), id, 'prompt' in task ? task.prompt : continuePrompt, provider, model, browser_profile, continues],
       )
       return result.rows[0]
     } catch (error) {

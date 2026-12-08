@@ -753,6 +753,11 @@ dialog::backdrop {
 .create-form h2 {
   font-size: 1.3rem;
 }
+
+.limit-field {
+  display: grid;
+  gap: 0.9rem;
+}
 .visually-hidden {
   position: absolute;
   width: 1px;

@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { agentName } from './agent-name.ts'
 import { confirmAgentName, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
+import { continuePrompt, notStopped, stoppedTask } from './task-limits.ts'
 import { changeComputer } from './computer.ts'
 import { db, transaction } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
@@ -44,7 +45,7 @@ async function useKey(hash: string, permission: string, agent: string | undefine
 
 async function readHistory(client: PoolClient, agent: string, run: string | undefined, before: string | undefined, limit: number, includeRoutines: boolean) {
   const { rows } = await client.query(`
-    SELECT r.id,r.prompt,CASE WHEN $2::uuid IS NULL THEN left(r.output,20000) ELSE r.output END AS output,r.status,r.created_at,r.finished_at,
+    SELECT r.id,r.prompt,CASE WHEN $2::uuid IS NULL THEN left(r.output,20000) ELSE r.output END AS output,r.status,r.limit_reached,r.created_at,r.finished_at,
       CASE WHEN r.automation_id IS NOT NULL THEN 'routine' WHEN e.run_id IS NOT NULL THEN 'slack' WHEN r.mcp_key_id IS NOT NULL THEN 'mcp'
         WHEN cardinality(r.team_path)>0 THEN 'team' ELSE 'web' END AS source,
       CASE WHEN e.run_id IS NOT NULL OR n.shared_conversation IS NOT NULL THEN CASE
@@ -69,7 +70,7 @@ function mcpTools(hash: string, access: Access, origin: string) {
       "SELECT id,name,provider,model,halt_state,work_paused FROM agents WHERE halt_state<>'deleting' AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name,id LIMIT 200", [key.agents],
     )).rows.map(withLink)))
   server.registerTool('read_conversation', {
-    description: 'Read chat turns for an agent. Page back with the oldest run ID from the previous page, or look up a single run. Each url opens that turn in the web workspace.',
+    description: 'Read chat turns for an agent. Page back with the oldest run ID from the previous page, or look up a single run. Each url opens that turn in the web workspace. limit_reached is "turns" or "minutes" when a task stopped at its limit before finishing.',
     inputSchema: { agent_id: z.uuid(), run_id: z.uuid().optional(), before: z.uuid().optional(), limit: z.number().int().min(1).max(20).default(10) },
   }, ({ agent_id, run_id, before, limit }) => useKey(hash, 'read', agent_id, (_key, client) =>
     history(client, agent_id, run_id, before, limit, false)))
@@ -150,10 +151,8 @@ function mcpTools(hash: string, access: Access, origin: string) {
       return withLink(agent)
     }))
   }
-  if (access.scopes.includes('chat')) server.registerTool('send_message', {
-    description: 'Send a message to an agent. Supply a unique request_id and reuse it on transport retries. The task continues after disconnect. The url opens the task in the web workspace.',
-    inputSchema: { agent_id: z.uuid(), request_id: z.uuid(), prompt: z.string().trim().min(1).max(10000) },
-  }, ({ agent_id, request_id, prompt }) => useKey(hash, 'chat', agent_id, async (key, client) => {
+  // A continuation is a message too. The agent reads the stopped task in its conversation.
+  const send = (agent_id: string, request_id: string, prompt: string, continuing = false) => useKey(hash, 'chat', agent_id, async (key, client) => {
     const { rows: [agent] } = await client.query('SELECT provider,model,browser_profile,halt_state,work_paused FROM agents WHERE id=$1 FOR UPDATE', [agent_id])
     if (!agent) throw new RuntimeError(404, 'Agent not found')
     const { rows: [prior] } = await client.query(
@@ -163,16 +162,28 @@ function mcpTools(hash: string, access: Access, origin: string) {
       if (prior.agent_id !== agent_id || prior.prompt !== prompt) throw new RuntimeError(409, 'Use a new request ID for different work')
       return { id: prior.id, status: prior.status, url: link(agent_id, prior.id) }
     }
+    const continues = continuing ? await stoppedTask(client, agent_id) : null
+    if (continuing && !continues) throw new RuntimeError(409, notStopped)
     if (agent.halt_state !== 'enabled') throw new RuntimeError(409, 'Resume the agent before starting work')
     if (agent.work_paused) throw new RuntimeError(409, 'Resume work before sending a task')
     const computer = await runtime<{ ownerControl: boolean }>('/agents/' + agent_id)
     if (computer.ownerControl) throw new RuntimeError(409, 'Release desktop takeover before sending work')
     const { rows: [run] } = await client.query(`
-      INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile,mcp_key_id,mcp_request_id,shared_conversation)
-      VALUES ($1,$2,$3,'queued',$4,$5,$6,$7,$8,(SELECT conversation_id FROM slack_bindings WHERE agent_id=$2)) RETURNING id,status
-    `, [randomUUID(), agent_id, prompt, agent.provider, agent.model, agent.browser_profile, key.id, request_id])
+      INSERT INTO runs (id,agent_id,prompt,status,provider,model,browser_profile,mcp_key_id,mcp_request_id,continues,shared_conversation)
+      VALUES ($1,$2,$3,'queued',$4,$5,$6,$7,$8,$9,(SELECT conversation_id FROM slack_bindings WHERE agent_id=$2)) RETURNING id,status
+    `, [randomUUID(), agent_id, prompt, agent.provider, agent.model, agent.browser_profile, key.id, request_id, continues])
     return { ...run, url: link(agent_id, run.id) }
-  }))
+  })
+  if (access.scopes.includes('chat')) {
+    server.registerTool('send_message', {
+      description: 'Send a message to an agent. Supply a unique request_id and reuse it on transport retries. The task continues after disconnect. The url opens the task in the web workspace.',
+      inputSchema: { agent_id: z.uuid(), request_id: z.uuid(), prompt: z.string().trim().min(1).max(10000) },
+    }, ({ agent_id, request_id, prompt }) => send(agent_id, request_id, prompt))
+    server.registerTool('continue_task', {
+      description: 'Continue an agent’s latest task after it stopped at its turn or time limit, shown as limit_reached in read_conversation. The agent picks the task up where it stopped. Supply a unique request_id and reuse it on transport retries.',
+      inputSchema: { agent_id: z.uuid(), request_id: z.uuid() },
+    }, ({ agent_id, request_id }) => send(agent_id, request_id, continuePrompt, true))
+  }
   if (access.scopes.includes('delete')) server.registerTool('delete_agent', {
     description: 'Permanently delete an agent, its computer files, browser profiles, routines, and conversation. Ask the user to confirm this agent by name before calling.',
     annotations: { destructiveHint: true },

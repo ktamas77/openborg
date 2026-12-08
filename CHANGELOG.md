@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10.0
+
+- Set task limits for each agent. **Agent settings → Task limits** chooses the server default, a custom value, or no limit for the turns and for the minutes one task may take.
+- Add `OPENBORG_MAX_TASK_MINUTES` for the server’s default time limit, which was fixed at five minutes. `OPENBORG_MAX_TASK_TURNS` now accepts up to 1,000. Set either to `0` to remove that limit.
+- Continue a task that stopped at a limit. **Continue** appears on the stopped task, and the agent picks the work up with that task’s request and partial reply in front of it. A typed follow-up reads them as well. Until now a stopped task was left out of what the agent could see.
+- Let MCP clients continue a stopped task. `read_conversation` reports `limit_reached`, and a key with **Send messages** can call `continue_task`.
+- Keep the desktop for tasks longer than six minutes. The dispatcher renews its lease on the agent’s computer while a task runs.
+
 ## 1.9.0
 
 - Pass text in and out of an agent’s desktop through its clipboard. During takeover, **Clipboard** shows what the desktop clipboard holds and sends your text to it, ready to paste with Ctrl+V. On phones, a **Paste** key sits next to the other remote keys. Releasing control clears the desktop clipboard. Restart a computer that was running during the upgrade before using its clipboard.

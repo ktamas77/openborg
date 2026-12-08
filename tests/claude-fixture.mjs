@@ -179,6 +179,15 @@ createServer(async (request, response) => {
         !payload.system.includes('Check available tools before promising to use them')) return response.writeHead(422).end()
     block = priorAssistantTurns < 13 ? call('toolu_longer_' + priorAssistantTurns, 'list_routines', {})
       : { type: 'text', text: 'Completed after thirteen tool turns.' }
+  } else if (slackPrompt === 'Run the endless task fixture.') {
+    // Never finishes on its own, so only a task limit stops it.
+    await new Promise(resolve => setTimeout(resolve, 400))
+    block = call('toolu_endless_' + priorAssistantTurns, 'list_routines', {})
+  } else if (slackPrompt === 'Continue the previous task from where it stopped.') {
+    const [asked, stopped] = messages.slice(Math.max(promptIndex - 2, 0), promptIndex)
+    if (asked?.content !== 'Run the endless task fixture.' ||
+        !String(stopped?.content).endsWith('(This task stopped at its limit before it was finished.)')) return response.writeHead(422).end()
+    block = { type: 'text', text: 'Continued after the limit.' }
   } else if (slackPrompt === 'Stream a reply in two parts.') {
     block = { type: 'text', text: '' }
     parts = ['First part of the stream. ', 'Second part of the stream.']

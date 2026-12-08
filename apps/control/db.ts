@@ -93,6 +93,12 @@ export async function migrate() {
       CREATE UNIQUE INDEX IF NOT EXISTS agent_sections_name ON agent_sections (lower(name));
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS section_id uuid REFERENCES agent_sections(id);
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS team_path uuid[] NOT NULL DEFAULT '{}';
+      -- Task limits: NULL uses the server default and 0 turns the limit off.
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_task_turns int CHECK (max_task_turns BETWEEN 0 AND 1000);
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_task_minutes int CHECK (max_task_minutes BETWEEN 0 AND 1440);
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS limit_reached text CHECK (limit_reached IN ('turns','minutes'));
+      -- The stopped task a continuation picks up. Not a foreign key, so runs import and delete in any order.
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS continues uuid;
       CREATE TABLE IF NOT EXISTS teamwork_coordinator (
         singleton boolean PRIMARY KEY CHECK (singleton), agent_id uuid REFERENCES agents(id)
       );
