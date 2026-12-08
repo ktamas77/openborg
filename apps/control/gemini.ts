@@ -1,5 +1,5 @@
 import { GoogleGenAI, FinishReason, type Content, type Part, type GenerateContentResponseUsageMetadata } from '@google/genai'
-import { availableTools, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
+import { availableTools, dropOldScreenshots, droppedScreenshot, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
 
 export async function runGemini(turn: ModelTurn) {
   const api = new GoogleGenAI({
@@ -17,6 +17,7 @@ export async function runGemini(turn: ModelTurn) {
   const functionDeclarations = availableTools(turn).map(tool => ({
     name: tool.name, description: tool.description, parametersJsonSchema: tool.input_schema,
   }))
+  const screenshots: (() => void)[] = []
   for (let round = 0; round < turn.maxTurns; round++) {
     turn.signal.throwIfAborted()
     const request = {
@@ -59,14 +60,20 @@ export async function runGemini(turn: ModelTurn) {
       if (!call?.name) continue
       turn.signal.throwIfAborted()
       const result = await turn.tool(call.name, call.args ?? {})
-      results.push({ functionResponse: {
+      const functionResponse: NonNullable<Part['functionResponse']> = {
         name: call.name, id: call.id,
         response: { output: result.text || (result.image ? { $ref: 'desktop.jpg' } : 'No output') },
         parts: result.image ? [{ inlineData: { mimeType: 'image/jpeg', data: result.image, displayName: 'desktop.jpg' } }] : undefined,
-      } })
+      }
+      if (result.image) screenshots.push(() => {
+        functionResponse.response = { output: droppedScreenshot }
+        functionResponse.parts = undefined
+      })
+      results.push({ functionResponse })
     }
     if (!results.length) return
     contents.push({ role: 'model', parts }, { role: 'user', parts: results })
+    dropOldScreenshots(screenshots)
   }
   throw new TaskTurnLimit(turn.maxTurns)
 }

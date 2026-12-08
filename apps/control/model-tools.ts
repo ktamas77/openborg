@@ -32,6 +32,19 @@ export type ModelTurn = {
   reportUsage: (round: number, usage: ProviderUsage) => Promise<void>
 }
 
+// A long task's screenshots are most of what it sends to the model on every turn, and only the latest few still show
+// the screen as it is. Older ones are replaced with a note, in batches: changing an earlier message makes the provider
+// read the conversation from there at full price again, and a batch does that once for every `keepScreenshots` screenshots.
+export const keepScreenshots = 5
+export const droppedScreenshot = 'You were shown a screenshot here earlier. It has been removed to keep the task short. Take a new screenshot to see the desktop as it is now.'
+// Each entry replaces one screenshot in its adapter's conversation. Returns how many were replaced.
+export function dropOldScreenshots(screenshots: (() => void)[]) {
+  if (screenshots.length < keepScreenshots * 2) return 0
+  const old = screenshots.splice(0, screenshots.length - keepScreenshots)
+  for (const drop of old) drop()
+  return old.length
+}
+
 type ToolSchema = Record<string, unknown> & { type: 'object' }
 
 const schema = (properties: Record<string, unknown> = {}, required: string[] = []): ToolSchema =>

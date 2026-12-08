@@ -117,7 +117,9 @@ Activity lists recent pull requests linked to the agent’s runs. GitHub verifie
 
 Each agent has its own turn and time limits, with server defaults, and either limit can be removed. A task that reaches a limit shows as stopped. Continue it with **Continue**, with `continue_task` over MCP, or with a follow-up in the same conversation. For work with several steps the agent keeps a checklist, and a continued task reads it. [Task limits](DEPLOYMENT.md#task-limits)
 
-A continued task receives the stopped task’s request, the reply text it had written, and its checklist. It does not receive that task’s tool calls and their results. Replaying them was considered and left out, because the checklist carries the progress in far less model context. Every turn still sends the task’s whole conversation to the model, screenshots included, so a long task costs more with each turn.
+A continued task receives the stopped task’s request, the reply text it had written, and its checklist. It does not receive that task’s tool calls and their results. Replaying them was considered and left out, because the checklist carries the progress in far less model context. Every turn still sends the task’s conversation so far to the model, so a long task costs more with each turn. Two things limit that. A task keeps its newest five to nine screenshots and replaces older ones with a note, for every provider. With Claude models the conversation is marked for prompt caching, so the part already read is billed at the cached rate. A measured task of 24 model calls and 12 screenshots with Claude Sonnet 4.6 cost $0.18, down from $0.82.
+
+Prompt caching is marked for Anthropic only. OpenAI, xAI, and Gemini cache a repeated prefix on their own, and what they report shows under Account → Billing, but OpenBorg has not measured it. Screenshot dropping for those providers is covered by tests against local servers and has not been run against the live services. Text that tools return, such as page content and command output, is not trimmed, so a task that reads many long pages still grows.
 
 ## Desktop app updates
 

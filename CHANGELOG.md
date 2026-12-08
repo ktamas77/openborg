@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.0
+
+- Cut what a long task costs with Claude. OpenBorg marks each task’s conversation for Anthropic’s prompt caching, so the part Claude has already read is billed at the cached rate. A measured task of 24 model calls and 12 screenshots cost $0.18 with Claude Sonnet 4.6, down from $0.82.
+- Keep only a task’s newest screenshots in what is sent to the model, for every provider. Once ten are held, the oldest five are replaced with a note. A long task no longer grows by a screenshot every time the agent looks at the screen, and a model call reserves less of a spending limit.
+
 ## 1.11.0
 
 - Give agents a checklist for work with several steps. The agent lists its steps and marks each one in progress and then done, and the list shows with the task in the conversation.
