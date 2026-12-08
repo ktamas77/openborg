@@ -1,4 +1,5 @@
 import { db } from './db.ts'
+import { questionText, type TaskQuestion } from './question.ts'
 import { auditSlack, grantedSlack } from './vault.ts'
 import { replyInSlackThread, SlackRateLimit, SlackRejected, slackNotify } from './slack.ts'
 
@@ -7,7 +8,7 @@ export async function deliverNotification(signal: AbortSignal) {
   const { rows: [notice] } = await db.query<{
     run_id: string; agent_id: string; credential_id: string; channel: string; attempts: number
     status: string; automation: string; agent: string
-    thread_ts: string | null; output: string; prompt: string; shared_conversation: string | null; mcp: boolean; starter_ts: string | null; binding_current: boolean
+    thread_ts: string | null; output: string; question: TaskQuestion | null; prompt: string; shared_conversation: string | null; mcp: boolean; starter_ts: string | null; binding_current: boolean
   }>(`
     WITH next AS (
       SELECT n.run_id FROM notification_outbox n JOIN runs r ON r.id = n.run_id JOIN agents g ON g.id = r.agent_id
@@ -20,7 +21,7 @@ export async function deliverNotification(signal: AbortSignal) {
       UPDATE notification_outbox n SET state = 'sending', attempts = n.attempts + 1
       FROM next WHERE n.run_id = next.run_id RETURNING n.*
     )
-    SELECT c.run_id,c.credential_id,c.channel,c.attempts,r.agent_id,r.status,r.output,r.prompt,r.mcp_key_id IS NOT NULL AS mcp,c.shared_conversation,c.starter_ts,
+    SELECT c.run_id,c.credential_id,c.channel,c.attempts,r.agent_id,r.status,r.output,r.question,r.prompt,r.mcp_key_id IS NOT NULL AS mcp,c.shared_conversation,c.starter_ts,
       a.name AS automation,g.name AS agent,e.thread_ts,(b.id IS NOT NULL) AS binding_current
     FROM claimed c JOIN runs r ON r.id=c.run_id JOIN agents g ON g.id=r.agent_id
     LEFT JOIN automations a ON a.id=r.automation_id
@@ -57,7 +58,8 @@ export async function deliverNotification(signal: AbortSignal) {
   try {
     const delivery = AbortSignal.any([signal, AbortSignal.timeout(15000)])
     if (conversation) {
-      const response = working ? 'Working…' : (notice.status === 'completed' && notice.output.trim() || notice.agent + ' ' + notice.status + '.')
+      const reply = [notice.output.trim(), notice.question ? questionText(notice.question) : ''].filter(Boolean).join('\n\n')
+      const response = working ? 'Working…' : (notice.status === 'completed' && reply || notice.agent + ' ' + notice.status + '.')
       const thread = notice.thread_ts ?? notice.starter_ts
       const message = thread ? response
         : (notice.mcp ? 'MCP' : 'OpenBorg') + '\n' + notice.prompt + '\n\n' + notice.agent + '\n' + response

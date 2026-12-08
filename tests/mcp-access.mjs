@@ -151,7 +151,12 @@ try {
   assert.ok((await continuing()).isError, 'A finished continuation leaves nothing to continue')
   assert.ok(!(await all.client.listTools()).tools.some(tool => tool.name === 'continue_task'), 'Continuing needs the chat permission')
   await owner.request(alphaPath + '/limits', { turns: null, minutes: null })
-
+  // A task that ends with a question carries it in the conversation, and the answer is the next message.
+  const ask = prompt => call(one.client, 'send_message', { agent_id: alpha, request_id: randomUUID(), prompt })
+  const asked = await ended(value(await ask('Run the question fixture.')).id)
+  assert.deepEqual([asked.status, asked.output, asked.question], ['completed', 'I checked both reports.',
+    { question: 'Which report should I send?', options: ['The March report', 'The April report'] }])
+  assert.equal((await ended(value(await ask('The April report')).id)).output, 'Sending the April report.')
 
   const deletion = await open('Delete fixture', [alpha, agent.id], ['delete'])
   const confirmed = { agent_id: alpha, confirm_name: 'Renamed through MCP' }

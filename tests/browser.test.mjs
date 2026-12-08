@@ -1055,6 +1055,49 @@ test('each agent has its own task limits, and a task stopped at a limit shows it
   assert.deepEqual(runs.map(run => [run.status, run.limit_reached]), [['failed', 'turns'], ['completed', null]])
 })
 
+test('a task that ends with a question offers its answers, and choosing one sends it', { timeout: 120000 }, async t => {
+  const { login, request } = ownerClient(origin)
+  await login()
+  const agent = await request('/api/agents', { name: 'Question ' + Date.now() }, 201)
+  const base = '/api/agents/' + agent.id
+  t.after(() => request(base + '/halt', {}))
+  await request(base + '/computer', { action: 'start' })
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'question desktop')
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await visit(page, origin + '/?agent=' + agent.id)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+
+  const composer = page.getByRole('textbox', { name: 'Message ' + agent.name })
+  await composer.fill('Run the question fixture.')
+  const sendTask = page.getByRole('button', { name: 'Send task', exact: true })
+  await waitFor(async () => await sendTask.count() && await sendTask.isEnabled(), 'composer ready for the question task')
+  await composer.press('Enter')
+  const question = page.getByRole('group', { name: 'Question' })
+  await question.getByText('Which report should I send?').waitFor()
+  const task = page.getByRole('article').filter({ hasText: 'Run the question fixture.' })
+  await task.getByText('Needs answer', { exact: true }).waitFor()
+  await task.getByText('I checked both reports.').waitFor()
+  const answers = question.getByRole('button')
+  assert.deepEqual(await answers.allTextContents(), ['The March report', 'The April report'])
+  // Choosing an answer from the keyboard sends it as the next request and leaves a half-typed message alone.
+  await composer.fill('Half-typed')
+  await waitFor(() => answers.last().isEnabled(), 'answers ready to choose')
+  await answers.last().focus()
+  await page.keyboard.press('Enter')
+  // The fixture replies only when the task that gets the answer is shown the question.
+  await page.getByText('Sending the April report.').waitFor()
+  assert.equal(await composer.inputValue(), 'Half-typed')
+  // An answered question stays as a record of what was asked, without its buttons.
+  await answers.first().waitFor({ state: 'detached' })
+  assert.deepEqual(await question.getByRole('listitem').allTextContents(), ['The March report', 'The April report'])
+  assert.equal(await page.getByText('Needs answer', { exact: true }).count(), 0)
+  assert.deepEqual((await request(base + '/runs')).map(run => [run.prompt, run.status, run.question?.options.length ?? null]),
+    [['Run the question fixture.', 'completed', 2], ['The April report', 'completed', null]])
+})
+
 test('delete an agent by confirming its name in workspace settings', { timeout: 60000 }, async t => {
   const owner = ownerClient(origin)
   await owner.login()

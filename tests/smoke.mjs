@@ -164,6 +164,13 @@ assert.deepEqual(listed.checklist, [
 assert.equal((await runTask(base, { continues: listed.id })).output, 'Continued from the checklist.')
 assert.equal(stopped.checklist, null, 'A task without a checklist has none')
 assert.deepEqual(await call(base + '/limits', { turns: null, minutes: null }), { turns: null, minutes: null, defaults: serverLimits })
+// A task can end with a question and the answers the agent offers. The answer is the next request, and the fixture
+// replies to it only when that task is shown the question.
+const asked = await runPrompt(base, 'Run the question fixture.')
+assert.deepEqual([asked.output, asked.activity, asked.question], ['I checked both reports.', ['ask_question', 'ask_question'],
+  { question: 'Which report should I send?', options: ['The March report', 'The April report'] }], JSON.stringify(asked))
+const answered = await runPrompt(base, 'The April report')
+assert.deepEqual([answered.output, answered.question], ['Sending the April report.', null])
 // A run lease lasts for as long as the dispatcher keeps renewing it.
 compose('exec', '-T', '-e', 'OPENBORG_TEST_AGENT=' + agent.id, 'dispatcher', 'node', '--input-type=module', '-e', `
   import assert from 'node:assert/strict'
@@ -429,6 +436,15 @@ const duplicate = await (await trigger('Bearer ' + hook.webhookToken)).json()
 assert.equal(duplicate.duplicate, true)
 assert.equal(duplicate.run, accepted.run)
 await until(async () => (await call(base + '/runs')).find(item => item.id === accepted.run && item.status === 'completed'), 'webhook run completion')
+// A routine runs with nobody there to answer, so it is not offered the question tool. The fixture refuses one that is.
+const unattended = await call('/api/automations', {
+  name: 'Question routine smoke', agent: agent.id, prompt: 'Run the routine question fixture.', kind: 'webhook',
+}, { status: 201 })
+const unattendedRun = await (await fetch(origin + '/api/hooks/' + unattended.id, {
+  method: 'POST', headers: { authorization: 'Bearer ' + unattended.webhookToken, 'idempotency-key': 'question-routine' },
+})).json()
+await until(async () => (await call(base + '/runs')).find(item =>
+  item.id === unattendedRun.run && item.output === 'A routine has nobody to ask.'), 'a routine without the question tool')
 
 const notificationName = 'Notification revocation smoke'
 const slack = await call('/api/vault', {
@@ -718,6 +734,12 @@ const reacted = await until(async () => (await call(base + '/runs')).find(run =>
 assert.deepEqual(reacted.activity, ['slack_react','slack_react'])
 assert.ok((await call('/api/vault')).audit.some(entry => entry.detail === 'reaction C0123456789' && entry.action === 'used'))
 assert.equal(reacted.output, 'Slack confirmed the reaction.')
+// A Slack task that ends with a question posts the question and its answers in the thread. The fixture accepts no
+// other reply there.
+assert.equal((await slackCallback(slackEvent('Ev000000020', 'Run the question fixture.', '1795950000.000007'))).status, 200)
+const askedInSlack = await until(async () => (await call(base + '/runs')).find(run =>
+  run.slack_user && run.question && run.slack_reply === 'sent'), 'a question posted in the Slack thread')
+assert.deepEqual(askedInSlack.question.options, ['The March report', 'The April report'])
 
 const sharePath = base + '/runs/' + reacted.id + '/slack-file'
 const fileForShare = Buffer.from(upload.data, 'base64')

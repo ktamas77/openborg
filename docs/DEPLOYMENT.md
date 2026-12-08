@@ -59,6 +59,16 @@ The file is an ordinary workspace file and persists with the rest of the workspa
 
 The agent is told to keep passwords, keys, and tokens out of its notes and to treat what the file says as reminders to check. Both are instructions and not enforced rules. [Security](SECURITY.md#operations)
 
+## Questions from the agent
+
+When an agent cannot go on without a decision that is yours to make, it ends the task with one question and two to four answers. The conversation shows the question under the agent’s reply and marks the task **Needs answer**. Choose an answer, or type your own in the message box. Either way the answer is sent as your next request, and the task that receives it is shown the question it answers.
+
+Nothing waits in the meantime. The task that asked has finished, the computer is free for other work, and task limits and spending limits apply to the next task as usual. Only the latest task can be answered from its buttons. An earlier question stays in the conversation as a record.
+
+In Slack, the agent’s reply ends with the question and its numbered answers. Answer in the thread the way you send any Slack task. Through MCP, `read_conversation` and `read_history` return the task’s `question`, and `send_message` answers it. Routines and tasks delegated by another agent are not offered the question tool, because nobody is there to answer.
+
+A question holds up to 300 characters and each answer up to 80.
+
 ## Desktop app
 
 In the web workspace, open **Settings → Desktop app** to find the latest complete stable installers from GitHub and their `SHA256SUMS`. Choose the `.dmg` for Apple Silicon or Intel Macs, the amd64 `.deb` for Debian or Ubuntu, or the x64 Windows `.exe`. Stable releases ship notarized Apple Silicon and Intel DMGs, a Linux package with a detached OpenPGP signature, and an unsigned Windows installer. Windows may prompt for approval at installation. [GitHub Releases](https://github.com/ktamas77/openborg/releases)

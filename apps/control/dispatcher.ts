@@ -5,9 +5,10 @@ import { ApiError as GeminiAPIError } from '@google/genai'
 import { runGemini } from './gemini.ts'
 import { runClaude } from './claude.ts'
 import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
-import { TaskTurnLimit, type ToolResult } from './model-tools.ts'
+import { TaskAsked, TaskTurnLimit, type ToolResult } from './model-tools.ts'
 import { limitMessage, stoppedNote, taskLimitDefaults, type TaskLimit } from './task-limits.ts'
 import { checklistItems, checklistText, type ChecklistItem } from './checklist.ts'
+import { questionText, taskQuestion, type TaskQuestion } from './question.ts'
 import { reserveCall } from './spending.ts'
 import { estimateCallMicros, summarizeUsage } from './usage.ts'
 import { providerNames, providerSettings, type Provider } from './providers.ts'
@@ -52,6 +53,7 @@ async function execute(run: Run) {
   const limits = { turns: run.max_task_turns ?? limitDefaults.turns, minutes: run.max_task_minutes ?? limitDefaults.minutes }
   const signal = AbortSignal.any([abort.signal, shutdown.signal, ...(limits.minutes ? [AbortSignal.timeout(limits.minutes * 60_000)] : [])])
   let limitReached: TaskLimit | undefined
+  let question: TaskQuestion | undefined
   const providerKey = run.provider === 'compatible' ? 'OPENBORG_COMPATIBLE_API_KEY' : providerSettings[run.provider].requiredEnv
   const filter = providerOutputFilter(process.env[providerKey])
   let output = ''
@@ -115,8 +117,8 @@ async function execute(run: Run) {
     preparing = false
     // A task that stopped at a limit stays in the conversation, so a follow-up can pick it up.
     // A continuation also reads the task it continues when that one belongs to another conversation.
-    const history = await db.query<{ prompt: string; output: string; limit_reached: TaskLimit | null; checklist: ChecklistItem[] | null }>(`
-      SELECT r.prompt, r.output, r.limit_reached, r.checklist FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id
+    const history = await db.query<{ prompt: string; output: string; limit_reached: TaskLimit | null; checklist: ChecklistItem[] | null; question: TaskQuestion | null }>(`
+      SELECT r.prompt, r.output, r.limit_reached, r.checklist, r.question FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id
       WHERE r.agent_id=$1 AND (r.id=$6::uuid OR (r.status='completed' OR r.limit_reached IS NOT NULL) AND COALESCE(r.browser_profile,'default')=$2
         AND (CASE WHEN $5::uuid IS NOT NULL THEN r.shared_conversation=$5
           ELSE r.shared_conversation IS NULL AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END) END))
@@ -129,10 +131,12 @@ async function execute(run: Run) {
     // with a channel therefore keeps no notes: what its private tasks would write down stays out of those people's
     // reach, and nothing they have it write is read back by a private task.
     const keepsNotes = !(await db.query('SELECT 1 FROM slack_bindings WHERE agent_id=$1', [run.agent_id])).rows.length
+    // A routine runs with nobody there, and another agent's delegated task is not the owner's to answer.
+    const canAsk = !run.automation_id && !run.team_path.length
     const recipients = ownerTask ? await teamRecipients(run.agent_id) : []
     await runModel[run.provider]({
       cloud, model: run.model, maxTurns: limits.turns || Infinity, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
-      slackThread: !!run.slack_thread,
+      slackThread: !!run.slack_thread, canAsk,
       teamwork: ownerTask, teamCoordinator: ownerTask && run.team_coordinator, teamRecipients: recipients,
       slackConnections: await slackConnections(run.agent_id),
       serviceConnections: await serviceConnections(run.agent_id),
@@ -140,8 +144,12 @@ async function execute(run: Run) {
       keepsNotes,
       history: [...history.rows.reverse().flatMap(record => [
         { role: 'user' as const, content: record.prompt },
-        { role: 'assistant' as const, content: (record.output || '(No response)') + (record.limit_reached ? '\n\n' + stoppedNote
-          + (record.checklist?.length ? '\nIts checklist when it stopped:\n' + checklistText(record.checklist) : '') : '') },
+        { role: 'assistant' as const, content: [
+          record.output || (record.question ? '' : '(No response)'),
+          record.limit_reached ? stoppedNote + (record.checklist?.length ? '\nIts checklist when it stopped:\n' + checklistText(record.checklist) : '') : '',
+          // The request after a question is usually its answer, so the task that reads it needs the question too.
+          record.question ? '(You ended this task by asking:)\n' + questionText(record.question) : '',
+        ].filter(Boolean).join('\n\n') },
       ]), { role: 'user', content: (run.sender_name ? 'Delegated by ' + JSON.stringify(run.sender_name) + ':\n' : '') + run.prompt + attachments + (reactions ? '\n\nRecent emoji reactions from the Slack thread: ' + reactions : '') }],
       output: delta => {
         const text = filter.write(delta)
@@ -180,6 +188,11 @@ async function execute(run: Run) {
           return transferToAgent(run.id, run.agent_id, name === 'message_agent' ? 'message' : 'delegate', {
             recipient: input.recipient, content: typeof input.content === 'string' ? filter.redact(input.content) : input.content,
           })
+        }
+        if (name === 'ask_question' && canAsk) {
+          const asked = taskQuestion.safeParse(input)
+          if (!asked.success) return { text: 'Send one question of up to 300 characters and two to four options of up to 80 characters each.' }
+          throw new TaskAsked({ question: filter.redact(asked.data.question), options: asked.data.options.map(option => filter.redact(option)) })
         }
         if (name === 'checklist') {
           const items = checklistItems.safeParse(input.items)
@@ -220,6 +233,8 @@ async function execute(run: Run) {
       error = 'The dispatcher stopped during this task. Review the workspace before retrying.'
     } else if (abort.signal.aborted) {
       status = 'cancelled'
+    } else if (failure instanceof TaskAsked) {
+      question = failure.question
     } else if (preparing && !signal.aborted && run.ready_attempts < 3 &&
         failure instanceof RuntimeError && [409, 503].includes(failure.status)) {
       status = 'queued'
@@ -257,6 +272,7 @@ async function execute(run: Run) {
         WHEN cancel_requested AND $3::text <> 'interrupted' THEN 'cancelled' ELSE $3 END,
         error = CASE WHEN cancel_requested THEN NULL ELSE $4 END,
         limit_reached = CASE WHEN cancel_requested THEN NULL ELSE $6::text END,
+        question = CASE WHEN cancel_requested THEN NULL ELSE $7::jsonb END,
         finished_at = CASE WHEN $3 = 'queued' AND NOT cancel_requested THEN NULL ELSE now() END,
         available_at = CASE WHEN $3 = 'queued' THEN now() + ($5::int * interval '5 seconds') ELSE available_at END
       WHERE id = $1 RETURNING id, agent_id, status, automation_id, shared_conversation)
@@ -273,7 +289,7 @@ async function execute(run: Run) {
         AND NOT EXISTS (SELECT 1 FROM sheets_approvals w WHERE w.run_id=f.id AND w.status='uncertain')
         AND ((a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL) OR b.id IS NOT NULL)
       ON CONFLICT DO NOTHING
-    `, [run.id, output, status, error ? filter.redact(error) : null, run.ready_attempts, limitReached ?? null])
+    `, [run.id, output, status, error ? filter.redact(error) : null, run.ready_attempts, limitReached ?? null, question ? JSON.stringify(question) : null])
   }
 }
 

@@ -117,6 +117,11 @@ createServer(async (request, response) => {
         text === 'Conversation reply mcp' && payload.thread_ts === '1795960000.000001') {
       return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, ts: '1795960000.000001' }))
     }
+    // A Slack task that ends with a question replies with what it did, the question, and its numbered answers.
+    if (payload.thread_ts === '1795950000.000007') {
+      if (text !== 'I checked both reports.\n\nWhich report should I send?\n1. The March report\n2. The April report') return response.writeHead(400).end()
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+    }
     if ((payload.thread_ts === '1795950000.000005' && text.endsWith(' cancelled.')) ||
         (payload.thread_ts === '1795950000.000004' && text.endsWith(' interrupted.'))) {
       const state = slackSessions.get(payload.thread_ts)
@@ -256,7 +261,28 @@ createServer(async (request, response) => {
       block = call('toolu_team_delegate', 'delegate_task', { recipient: teamwork[1], content: 'Finish the teamwork fixture.' })
     } else block = { type: 'text', text: last[0].content[0].text }
   } else if (/^Delegated by .*:\nFinish the teamwork fixture\.$/.test(slackPrompt)) {
+    // Another agent gave this task, so there is no person to put a question to.
+    if (tools.some(tool => tool.name === 'ask_question')) return response.writeHead(422).end()
     block = { type: 'text', text: 'Delegated work is complete.' }
+  } else if (slackPrompt === 'Run the question fixture.') {
+    // Asks with too few answers once, then says what it did and asks properly. The task ends at the question.
+    const refusal = 'Send one question of up to 300 characters and two to four options of up to 80 characters each.'
+    if (!tools.some(tool => tool.name === 'ask_question') || !payload.system.includes('ask with the ask_question tool') ||
+        (priorAssistantTurns && last[0].content[0].text !== refusal)) return response.writeHead(422).end()
+    if (priorAssistantTurns) progress = 'I checked both reports.'
+    block = call('toolu_question_' + priorAssistantTurns, 'ask_question', {
+      question: 'Which report should I send?', options: ['The March report', 'The April report'].slice(priorAssistantTurns ? 0 : 1),
+    })
+  } else if (slackPrompt === 'The April report') {
+    // The answer to the question fixture. The task that gets it is shown the question it answers.
+    if (messages[promptIndex - 1]?.content !== 'I checked both reports.\n\n(You ended this task by asking:)\nWhich report should I send?\n1. The March report\n2. The April report') {
+      return response.writeHead(422).end()
+    }
+    block = { type: 'text', text: 'Sending the April report.' }
+  } else if (slackPrompt === 'Run the routine question fixture.') {
+    // A routine runs with nobody there to answer.
+    if (tools.some(tool => tool.name === 'ask_question') || payload.system.includes('ask_question')) return response.writeHead(422).end()
+    block = { type: 'text', text: 'A routine has nobody to ask.' }
   } else if (keyEcho) {
     if (echoedKey !== 'test-only') return response.writeHead(401).end()
     block = { type: 'text', text: '' }

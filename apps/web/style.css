@@ -698,6 +698,13 @@ h3 {
 .approval .actions {
   margin-top: 0.65rem;
 }
+/* The answers of a question that can no longer be answered, in the conversation's own text size. */
+.approval ul {
+  margin: 0.3rem 0 0;
+  padding-inline-start: 1.1rem;
+  font-size: 0.88rem;
+  color: #eff5f4;
+}
 .error,
 .message p.error {
   color: #ffbbad;

@@ -23,6 +23,7 @@ import type { ModelCatalog } from '../control/model-catalog.ts'
 import { providerIds, providerNames, type Provider } from '../control/providers.ts'
 import { taskLimits, type TaskLimit, type TaskLimits as LimitValues } from '../control/task-limits.ts'
 import type { ChecklistItem } from '../control/checklist.ts'
+import type { TaskQuestion } from '../control/question.ts'
 
 const macKeyboard = navigator.platform.startsWith('Mac')
 
@@ -56,7 +57,7 @@ type Run = {
   slack_user?: string | null; slack_reply?: string | null
   review_reason: 'slack_message' | 'slack_notification' | 'sheet_write' | 'interrupted' | null; reviewed_at: string | null
   approval: SlackApproval | null; sheet_approval: SheetApproval | null; id: string; prompt: string; output: string; activity: string[]; status: string; error: string | null; cancel_requested: boolean; profile: string
-  limit_reached: TaskLimit | null; checklist: ChecklistItem[] | null }
+  limit_reached: TaskLimit | null; checklist: ChecklistItem[] | null; question: TaskQuestion | null }
 type Computer = {
   workPaused?: boolean
   status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted' | 'deleting'
@@ -829,11 +830,12 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
   const online = !halted && computer.status === 'running'
   const canRun = online && !computer.workPaused && !pending && !running && !lease && !computer.ownerControl
   const canSend = canRun && !!prompt.trim()
-  // A task is a typed prompt, or the continuation of a task that stopped at its limit.
+  // A task is a typed prompt, an answer chosen from the agent's question, or the continuation of a task that stopped at its limit.
   const send = (task: { prompt: string } | { continues: string }) => action('prompt', async () => {
     await api(base + '/runs', task)
     historyScroll.current.follow = true
-    if ('prompt' in task) setPrompt('')
+    // Choosing an answer leaves a half-typed message where it is.
+    if ('prompt' in task && task.prompt === prompt) setPrompt('')
     setRuns(await api<Run[]>(base + '/runs'))
   })
   async function submit(event: FormEvent) {
@@ -925,7 +927,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
           {[...olderRuns.filter(run => !runs.some(current => current.id === run.id)), ...runs].map(run => <article
             className={run.id === shownRun ? 'run linked' : 'run'} id={'run-' + run.id} aria-current={run.id === shownRun ? 'location' : undefined} key={run.id}>
             <div className="message user"><span>{run.slack_user ? 'Slack · ' + run.slack_user : run.mcp_source ? 'MCP · ' + run.mcp_source : run.agent_source ?? 'You'}</span><p>{run.prompt}</p></div>
-            <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.limit_reached ? 'stopped' : run.status}</small></span>
+            <div className="message response"><span>{agent.name} <small>{run.profile !== 'Default' ? run.profile + ' · ' : ''}{run.review_reason ? 'Needs review' : run.limit_reached ? 'stopped' : run.question && run.id === runs.at(-1)?.id ? 'Needs answer' : run.status}</small></span>
               {run.activity.length > 0 && <details><summary>{run.activity.length} tool {run.activity.length === 1 ? 'call' : 'calls'}</summary><p>{run.activity.join(' → ')}</p></details>}
               {!!run.checklist?.length && <ul className="checklist" aria-label="Checklist">{run.checklist.map((item, index) => <li key={index}>
                 <label className="checkbox-label"><input type="checkbox" disabled checked={item.status === 'done'} /><span>{item.text}{item.status === 'in_progress' && <small> · in progress</small>}</span></label>
@@ -935,6 +937,14 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
                 : activeRun(run) && <p>Working…</p>}
               {run.error && <p className="error">{run.error}</p>}
               {run.limit_reached && run.id === runs.at(-1)?.id && <button disabled={!canRun} onClick={() => void send({ continues: run.id })}>Continue</button>}
+              {run.question && <div className="approval" role="group" aria-label="Question">
+                <p className="approval-message">{run.question.question}</p>
+                {/* Only the latest task can be answered. An earlier question stays as a record of what was asked. */}
+                {run.id === runs.at(-1)?.id
+                  ? <div className="actions">{run.question.options.map((option, index) => <button key={index} disabled={!canRun}
+                    onClick={() => void send({ prompt: option })}>{option}</button>)}</div>
+                  : <ul>{run.question.options.map((option, index) => <li key={index}>{option}</li>)}</ul>}
+              </div>}
               {run.slack_user && online && <button onClick={() => setSharingFile(run.id)}>Share file in Slack</button>}
               {run.rename_proposal && <ApprovalCard label="Proposed agent name" destination={run.rename_proposal.name}
                 status={run.rename_proposal.status === 'pending' ? 'expired' : run.rename_proposal.status}

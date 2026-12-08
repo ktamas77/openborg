@@ -100,6 +100,7 @@ export async function migrate() {
       -- The stopped task a continuation picks up. Not a foreign key, so runs import and delete in any order.
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS continues uuid;
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS checklist jsonb;
+      ALTER TABLE runs ADD COLUMN IF NOT EXISTS question jsonb;
       CREATE TABLE IF NOT EXISTS teamwork_coordinator (
         singleton boolean PRIMARY KEY CHECK (singleton), agent_id uuid REFERENCES agents(id)
       );

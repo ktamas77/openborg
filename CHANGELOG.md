@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.0
+
+- Let an agent end a task with a question. When it cannot go on without a decision that is yours, it asks one question and offers two to four answers. The conversation shows the answers as buttons and marks the task **Needs answer**. Choose one or type your own, and the next task picks it up.
+- Post the question and its numbered answers in the Slack thread, and include each task’s `question` in MCP `read_conversation` and `read_history` results.
+- Routines and tasks delegated by another agent are not offered the question tool, because nobody is there to answer.
+
 ## 1.13.0
 
 - Give each agent a notes file. The agent is told to keep what a later task should know in `/workspace/NOTES.md`: how a site or tool works, where things are, what you prefer, and what did not work. It reads the file when a task starts. An agent connected to a Slack channel keeps no notes, because tasks from the channel share its workspace. A later task used to get only the conversation’s requests and replies, so the agent worked the same things out again.
