@@ -6,6 +6,8 @@ OpenBorg runs the same Compose stack on local Docker and Ubuntu 24.04 VMs. Base,
 
 Run `bin/openborg install` from a checkout with Docker and Compose. It creates a private `.env` on first run and waits for the stack to become healthy. Running it again uses your existing configuration. For a plain Docker installation, open `http://localhost:4080` and read the owner password from `.env`. If you write `.env` yourself, use an owner password of at least 16 characters and an HTTPS `OPENBORG_ORIGIN` unless it is `localhost` or `127.0.0.1`.
 
+`GET /health` answers `{"ready":true,"version":"X.Y.Z"}` once the API reaches its database. Uptime checks and hosts such as OpenBorg Cloud read the running release from `version`.
+
 ## Install from Docker Hub
 
 Each release publishes two images for `linux/amd64` and `linux/arm64`: `ktamas77/openborg` runs the API, dispatcher, runtime manager, and egress proxy, and `ktamas77/openborg-agent` is the Linux desktop each agent gets. The release also carries `compose.yaml`, the Compose file from this repository with that release’s images in place of local builds.

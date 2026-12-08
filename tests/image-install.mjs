@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { ownerClient, waitFor } from './owner-client.mjs'
 
 const origin = 'http://localhost:4080'
-assert.equal((await fetch(origin + '/health')).status, 200)
+const health = await fetch(origin + '/health')
+assert.equal(health.status, 200)
+assert.match((await health.json()).version, /^\d+\.\d+\.\d+$/)
 const { login, request } = ownerClient(origin)
 await login()
 const agent = await request('/api/agents', { name: 'Image install check' }, 201)

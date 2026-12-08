@@ -8,6 +8,7 @@ import staticFiles from '@fastify/static'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
 import { db, migrate, transaction } from './db.ts'
+import { openborgVersion } from './version.ts'
 import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
 import { changeComputer } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
@@ -176,7 +177,7 @@ app.post('/api/logout', async (request, reply) => {
 })
 app.get('/health', async () => {
   await db.query('SELECT 1')
-  return { ready: true }
+  return { ready: true, version: openborgVersion }
 })
 
 teamworkRoutes(app)
