@@ -1,0 +1,10 @@
+{
+  "ktamas77/openborg": {
+    "description": "Self-hosted server that gives AI agents their own Linux desktops. Open source.",
+    "overview": "openborg.md"
+  },
+  "ktamas77/openborg-agent": {
+    "description": "The Linux desktop each OpenBorg agent runs in. Started by ktamas77/openborg.",
+    "overview": "openborg-agent.md"
+  }
+}
