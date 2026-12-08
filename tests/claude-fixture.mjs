@@ -152,7 +152,16 @@ createServer(async (request, response) => {
     }
     return openaiFixture(payload, response)
   }
-  const { messages, model, tools } = payload
+  const { model, tools } = payload
+  // OpenBorg marks the instructions and the end of the conversation for prompt caching. Refuse a request whose marks are
+  // anywhere else, then read it as plain text the way the rest of this fixture expects.
+  const blocks = payload.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
+  const marked = blocks.filter(block => block.cache_control)
+  if (!Array.isArray(payload.system) || payload.system.length !== 1 || payload.system[0].cache_control?.type !== 'ephemeral' ||
+      marked.length !== 1 || marked[0] !== blocks.at(-1) || marked[0].cache_control.type !== 'ephemeral') return response.writeHead(422).end()
+  payload.system = payload.system[0].text
+  const messages = payload.messages.map(message => message.role === 'user' && Array.isArray(message.content) &&
+    message.content.length === 1 && message.content[0].type === 'text' ? { ...message, content: message.content[0].text } : message)
   const last = messages.at(-1).content
   const promptIndex = messages.findLastIndex(message => message.role === 'user' && typeof message.content === 'string')
   const priorAssistantTurns = messages.slice(promptIndex + 1).filter(message => message.role === 'assistant').length

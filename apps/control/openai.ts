@@ -1,6 +1,6 @@
 import OpenAI from 'openai'
 import type { Response, ResponseCreateParamsStreaming, ResponseInput } from 'openai/resources/responses/responses'
-import { availableTools, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
+import { availableTools, dropOldScreenshots, droppedScreenshot, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
 
 // On OpenBorg Cloud the relay token authenticates the machine and the relay adds the provider key.
 function relayed(turn: ModelTurn, apiKey?: string, baseURL?: string) {
@@ -53,6 +53,7 @@ export function runCompatible(turn: ModelTurn) {
 async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | 'xAI' | 'OpenRouter' | 'OpenAI-compatible') {
   const input: ResponseInput = [...turn.history]
   const instructions = systemPrompt(turn)
+  const screenshots: (() => void)[] = []
   for (let round = 0; round < turn.maxTurns; round++) {
     turn.signal.throwIfAborted()
     const request: ResponseCreateParamsStreaming = {
@@ -110,12 +111,19 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
       const image = result.image ? { type: 'input_image' as const, detail: 'auto' as const,
         image_url: 'data:image/jpeg;base64,' + result.image } : undefined
       if (image && provider !== 'OpenAI') images.push(image)
-      input.push({
+      const output: ResponseInput[number] & { type: 'function_call_output' } = {
         type: 'function_call_output', call_id: call.call_id,
         output: image && provider === 'OpenAI' ? [image] : result.text || (image ? 'Desktop screenshot attached below.' : 'No output'),
-      })
+      }
+      if (image && provider === 'OpenAI') screenshots.push(() => { output.output = droppedScreenshot })
+      input.push(output)
     }
-    if (images.length) input.push({ role: 'user', content: images })
+    if (images.length) {
+      const attached: ResponseInput[number] & { role: 'user' } = { role: 'user', content: images }
+      screenshots.push(() => { attached.content = droppedScreenshot })
+      input.push(attached)
+    }
+    dropOldScreenshots(screenshots)
   }
   throw new TaskTurnLimit(turn.maxTurns)
 }

@@ -1,15 +1,21 @@
 import Anthropic from '@anthropic-ai/sdk'
 
-import { availableTools, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
+import { availableTools, dropOldScreenshots, droppedScreenshot, systemPrompt, TaskTurnLimit, type ModelTurn } from './model-tools.ts'
+
+// Claude bills a marked prefix it has already read at a fraction of the input price. One mark covers the tools and
+// instructions, which never change in a task, and one moves to the end of the conversation on every turn.
+const cached = { type: 'ephemeral' } as const
 
 export async function runClaude(turn: ModelTurn, client?: Anthropic) {
   const api = client ?? new Anthropic({
     ...turn.cloud ? { apiKey: null, authToken: turn.cloud.key, baseURL: turn.cloud.base } : { apiKey: process.env.ANTHROPIC_API_KEY },
     timeout: 60000, maxRetries: 0,
   })
-  const messages: Anthropic.MessageParam[] = [...turn.history]
-  const system = systemPrompt(turn)
+  let last: Anthropic.TextBlockParam | Anthropic.ToolResultBlockParam = { type: 'text', text: turn.history.at(-1)!.content, cache_control: cached }
+  const messages: Anthropic.MessageParam[] = [...turn.history.slice(0, -1), { role: 'user', content: [last] }]
+  const system: Anthropic.TextBlockParam[] = [{ type: 'text', text: systemPrompt(turn), cache_control: cached }]
   const tools = availableTools(turn)
+  const screenshots: (() => void)[] = []
   for (let round = 0; round < turn.maxTurns; round++) {
     turn.signal.throwIfAborted()
     const request = { model: turn.model, system, max_tokens: 1800, tools, messages }
@@ -37,14 +43,26 @@ export async function runClaude(turn: ModelTurn, client?: Anthropic) {
     for (const request of requests) {
       turn.signal.throwIfAborted()
       const result = await turn.tool(request.name, request.input as Record<string, unknown>)
-      results.push({
+      const block: Anthropic.ToolResultBlockParam = {
         type: 'tool_result', tool_use_id: request.id,
         content: result.image
           ? [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: result.image } }]
           : [{ type: 'text', text: result.text || 'No output' }],
-      })
+      }
+      if (result.image) screenshots.push(() => { block.content = [{ type: 'text', text: droppedScreenshot }] })
+      results.push(block)
     }
     messages.push({ role: 'assistant', content: response.content }, { role: 'user', content: results })
+    delete last.cache_control
+    last = results.at(-1)!
+    last.cache_control = cached
+    // A model that thinks ties each thinking block to the messages before it and can refuse a request whose earlier
+    // messages changed. Sending none of the thinking blocks is the accepted way to change them.
+    if (dropOldScreenshots(screenshots)) for (const message of messages) {
+      if (message.role === 'assistant' && Array.isArray(message.content)) {
+        message.content = message.content.filter(part => part.type !== 'thinking' && part.type !== 'redacted_thinking')
+      }
+    }
   }
   throw new TaskTurnLimit(turn.maxTurns)
 }
