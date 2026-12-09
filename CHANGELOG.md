@@ -1,6 +1,10 @@
 # Changelog
 
+Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
+
 ## 1.20.0
+
+2026-12-09 · [Release v1.20.0](https://github.com/ktamas77/openborg/releases/tag/v1.20.0)
 
 - See what each agent’s computer uses. Below the desktop, the workspace shows a running computer’s processor use and its memory against its limit, and says when the memory is almost full.
 - **Settings → System load** lists every running computer and each of OpenBorg’s own services with its processor and memory use, and adds them up against the processors and memory Docker has.
@@ -11,6 +15,8 @@
 - Known limits: the figures are read while a workspace or **System load** is open and after each step of a task, and are not kept over time. Swap is not shown. A computer’s use is not broken down by program.
 
 ## 1.19.0
+
+2026-12-09
 
 - Share one folder between agent computers. Every agent has it on its computer as `/shared` and can read it. A file you put there once is on every agent, so you no longer upload it to each of them.
 - Choose under **Agent settings → Shared folder** which agents may also change the folder, and which have no access. No agent changes the folder until you say so, and you upload through one that may.
@@ -27,6 +33,8 @@
 
 ## 1.18.0
 
+2026-12-09
+
 - Keep a system log of the installation. The API, the dispatcher, and the runtime manager record when they start, stop, and crash, every sign-in and failed sign-in, each request of the signed-in owner that changes something or exports data, what an MCP key changed or was refused, when a computer is started, stopped, or restarted, each task’s start and end with its outcome, and errors with the message that was until now discarded.
 - Read it under **Settings → System log**: the newest entries first, a search, a filter for one agent, **Problems only** for warnings and errors, and **Show older**.
 - The log says why a computer stays at **Starting desktop**. A computer that keeps exiting is recorded with its exit code, how often Docker restarted it, whether it ran out of memory, and the reason the computer itself gave. One that runs for more than 45 seconds without its browser is recorded too. So is a computer whose browser closed and that Docker brought back within seconds with an empty desktop, which is what happens when a large site fills the computer’s memory: the entry says the browser closed and that memory ran out. A request that failed in the runtime manager is recorded with what Docker answered, where the page only says that it failed.
@@ -38,23 +46,33 @@
 
 ## 1.17.2
 
+2026-12-09
+
 - Fix an agent’s computer that stayed at **Starting desktop** and never came up. When a computer is killed instead of stopped, as when Docker or the host goes down, Chromium leaves a lock in the agent’s browser profile. A computer that is then created anew has another host name, and Chromium refused the profile as “in use by another Chromium process on another computer”. OpenBorg creates a computer anew when it starts one after an upgrade or after a switch of browser profile, and when its container was removed. The computer exited and Docker started it again, without end. The computer now removes a leftover lock before it starts the browser. The profile’s sign-ins and data are kept.
 - A computer that is already stuck this way recovers by itself after the upgrade: the next time it is started, by a task, by taking over, or with **Start**, it is replaced with the new image. A running computer that works still keeps its image through an upgrade until you restart it.
 
 ## 1.17.1
 
+2026-12-09
+
 - Fix chat failing with **Request failed** after an upgrade from 1.6.0 through 1.9.0 to 1.10.0 or later. Task limits, checklists, and questions added database columns without raising the schema version, so a database that 1.6.0 through 1.9.0 had marked as version 15 never got them and every task and conversation request failed. The schema version now follows the schema itself, and starting 1.17.1 adds the missing columns. A new installation was not affected.
 
 ## 1.17.0
+
+2026-12-09
 
 - Start a stopped local OpenBorg from the desktop app. When nothing answers at a local address such as `http://localhost:4080`, the app looks for the Docker Compose installation published on that port, starts its services, waits until it answers, and opens the workspace. You no longer run `docker compose start` first. Agent computers stay as you left them, and OpenBorg starts one when its agent has work.
 - Docker has to be running, and the installation’s containers have to exist. After `docker compose down`, run `docker compose up -d` in the OpenBorg folder once. The launcher says which of these is missing instead of only “Could not open”.
 
 ## 1.16.1
 
+2026-12-09
+
 - Open links from the desktop app in your browser. The installers, checksums, and release notes under **Settings → Desktop app**, pull request links in an agent’s Activity, and links in replies did nothing there, because the app lets nothing open another window. A link to another site now opens in the system browser, and the workspace window stays on your server.
 
 ## 1.16.0
+
+2026-12-09 · [Release v1.16.0](https://github.com/ktamas77/openborg/releases/tag/v1.16.0)
 
 - Give each agent one conversation. A task reads the agent’s recent tasks whether they were asked in the workspace, over MCP, or in any thread of its Slack channel. A Slack thread used to read only its own thread, and sharing a conversation with the channel started a separate history. **Share new conversations in this channel** now only decides whether workspace and MCP turns are posted in the channel.
 - Let tasks from Slack and MCP use the agent’s team: message a granted agent, delegate a task, and read the team inbox. Only workspace tasks could. Routines still work alone.
@@ -62,13 +80,19 @@
 
 ## 1.15.0
 
+2026-12-09
+
 - Let an agent connected to a Slack channel keep notes too. Tasks from the channel and your own tasks read and update the same `/workspace/NOTES.md`, so the agent remembers what it learned wherever the task came from. Through 1.14 such an agent kept no notes. The members you allow in the channel can have the agent read or change the notes, as they can any other file in its workspace.
 
 ## 1.14.1
 
+2026-12-09 · [Release v1.14.1](https://github.com/ktamas77/openborg/releases/tag/v1.14.1)
+
 - Let OpenAI, xAI, OpenRouter, and OpenAI-compatible models call several tools in one turn, as Claude and Gemini models already do. With these providers every tool call took a turn of its own, so keeping the checklist used up the task’s turn limit. With OpenAI’s `gpt-6.2-sol`, a five-step task limited to four turns now finishes three steps before it stops, where it finished one.
 
 ## 1.14.0
+
+2026-12-09
 
 - Let an agent end a task with a question. When it cannot go on without a decision that is yours, it asks one question and offers two to four answers. The conversation shows the answers as buttons and marks the task **Needs answer**. Choose one or type your own, and the next task picks it up.
 - Post the question and its numbered answers in the Slack thread, and include each task’s `question` in MCP `read_conversation` and `read_history` results.
@@ -76,14 +100,20 @@
 
 ## 1.13.0
 
+2026-12-09
+
 - Give each agent a notes file. The agent is told to keep what a later task should know in `/workspace/NOTES.md`: how a site or tool works, where things are, what you prefer, and what did not work. It reads the file when a task starts. An agent connected to a Slack channel keeps no notes, because tasks from the channel share its workspace. A later task used to get only the conversation’s requests and replies, so the agent worked the same things out again.
 
 ## 1.12.0
+
+2026-12-09
 
 - Cut what a long task costs with Claude. OpenBorg marks each task’s conversation for Anthropic’s prompt caching, so the part Claude has already read is billed at the cached rate. A measured task of 24 model calls and 12 screenshots cost $0.18 with Claude Sonnet 4.6, down from $0.82.
 - Keep only a task’s newest screenshots in what is sent to the model, for every provider. Once ten are held, the oldest five are replaced with a note. A long task no longer grows by a screenshot every time the agent looks at the screen, and a model call reserves less of a spending limit.
 
 ## 1.11.0
+
+2026-12-08
 
 - Give agents a checklist for work with several steps. The agent lists its steps and marks each one in progress and then done, and the list shows with the task in the conversation.
 - Hand the checklist to a continued task. When a task stops at a limit, **Continue** and follow-ups tell the agent which steps were done and which were left.
@@ -91,6 +121,8 @@
 - Label a task that reached its limit **Stopped** in the conversation. It was shown as failed.
 
 ## 1.10.0
+
+2026-12-08
 
 - Set task limits for each agent. **Agent settings → Task limits** chooses the server default, a custom value, or no limit for the turns and for the minutes one task may take.
 - Add `OPENBORG_MAX_TASK_MINUTES` for the server’s default time limit, which was fixed at five minutes. `OPENBORG_MAX_TASK_TURNS` now accepts up to 1,000. Set either to `0` to remove that limit.
@@ -100,11 +132,15 @@
 
 ## 1.9.0
 
+2026-12-08 · [Release v1.9.0](https://github.com/ktamas77/openborg/releases/tag/v1.9.0)
+
 - Pass text in and out of an agent’s desktop through its clipboard. During takeover, **Clipboard** shows what the desktop clipboard holds and sends your text to it, ready to paste with Ctrl+V. On phones, a **Paste** key sits next to the other remote keys. Releasing control clears the desktop clipboard. Restart a computer that was running during the upgrade before using its clipboard.
 - Let MCP keys with **Read and write desktop clipboards** call `read_clipboard` and `set_clipboard`. OpenBorg refuses both while the owner has taken over the desktop.
 - Stop the VNC streams from carrying clipboard data. The clipboard is reachable only through the signed-in workspace during takeover and through MCP keys that were granted it.
 
 ## 1.8.0
+
+2026-12-08 · [Release v1.8.0](https://github.com/ktamas77/openborg/releases/tag/v1.8.0)
 
 - Support OpenBorg Cloud machines without patching the source. When `OPENBORG_CLOUD_RELAY` and `OPENBORG_RELAY_TOKEN` are set, model calls go through the cloud relay instead of local provider keys. When `OPENBORG_CLOUD_SETTINGS` and `OPENBORG_SETTINGS_TOKEN` are set, Agent model settings let the owner pick a shared provider key and type a model ID. Installations without these settings are unchanged.
 - Report the running release in `GET /health` as `version`, so a host can show which OpenBorg release each machine runs.
@@ -112,30 +148,42 @@
 
 ## 1.7.0
 
+2026-12-08 · [Release v1.7.0](https://github.com/ktamas77/openborg/releases/tag/v1.7.0)
+
 - Publish OpenBorg on Docker Hub as `ktamas77/openborg` and `ktamas77/openborg-agent` for Intel and ARM machines. Each release carries a `compose.yaml` that starts those images without a checkout or a local build.
 - Build the agent desktop image in two stages, which keeps the installer’s cache out of it.
 
 ## 1.6.0
 
+2026-12-06 · [Release v1.6.0](https://github.com/ktamas77/openborg/releases/tag/v1.6.0)
+
 - Delete an agent from Agent settings, the owner API, or an MCP key explicitly granted deletion. Confirm its current name to remove its computer, files, conversations, and routines. Installation billing and Vault audit history are retained.
 
 ## 1.5.0
+
+2026-12-02 · [Release v1.5.0](https://github.com/ktamas77/openborg/releases/tag/v1.5.0)
 
 - Show replies as the model writes them. Reply text streams to open workspaces, and the saved conversation fills in whenever the stream is unavailable.
 - Load conversations faster. PostgreSQL compiled the conversation query on every read, which took about 700 ms. OpenBorg’s database connections now turn that compilation off.
 
 ## 1.4.0
 
+2026-12-02
+
 - Link MCP results to the web workspace. Agents, conversation turns, and sent messages include a URL that opens that agent or turn after owner sign-in.
 - Let MCP keys with **Start and stop computers** restart an agent’s computer.
 
 ## 1.3.1
+
+2026-12-01
 
 - Tell agents what browser, desktop, and shell access they have, where they can write, and how to check for tools and run workspace-local alternatives.
 - Add platform icons and clearer download rows to the desktop app dialog. Automatically prefer the latest complete stable GitHub release.
 - Say in the MCP keys dialog that an agent template also saves the provider.
 
 ## 1.3.0
+
+2026-12-01
 
 - Match dropdown fields to the other form controls and enlarge their touch targets.
 - Wait for in-flight tools when releasing agent control and retry a failed lease release. Explain what is blocking takeover.
@@ -147,9 +195,13 @@
 
 ## 1.2.0
 
+2026-12-01
+
 - Render agent replies with Markdown headings, lists, links, code, and tables in the conversation. Separate updates from successive model turns.
 
 ## 1.1.0
+
+2026-12-01
 
 - Refreshed the README screenshots for the workspace, live desktop takeover, and remote terminal.
 - Organized the sidebar into primary navigation, collapsible agent groups, Settings, and Account. Added short descriptions for setup actions and a compact mobile menu. Simplified the agent header with inline rename and model controls, grouped settings, and computer status at the right.
@@ -162,6 +214,8 @@
 - Added agent messages, task delegation, a coordinator designation, and ordered sidebar sections. Owners approve each direction of agent-to-agent access.
 
 ## 1.0.0
+
+2026-11-30 · [Release v1.0.0](https://github.com/ktamas77/openborg/releases/tag/v1.0.0)
 
 - Verified desktop and terminal reconnect, remote input, and worker shutdown from the installed Windows app against a Linux worker.
 - Restore computer controls as soon as the server confirms desktop control was released.
@@ -216,9 +270,13 @@
 
 ## 0.25.0
 
+2026-11-29
+
 - Added a signed desktop release workflow for macOS, Windows, and Linux. Publication verifies the platform signatures and requires green core CI on the same commit.
 
 ## 0.24.0
+
+2026-11-29
 
 - Kept conversation autoscroll inside the conversation panel so phone workspaces stay on the desktop when history loads.
 - Added a one-command local Docker install with a private configuration file created on first run.
@@ -226,16 +284,22 @@
 
 ## 0.23.0
 
+2026-11-29
+
 - Added scoped Google Sheets updates with an exact range and cell preview and a single-use owner approval.
 - Added a scheduled task test that reads Sheets, updates the approved cells, and sends a separately approved Slack message.
 - Unconfirmed spreadsheet updates use the same review hold as unconfirmed Slack writes.
 
 ## 0.22.0
 
+2026-11-29
+
 - Added browser-based Google OAuth for the existing read connectors using the operator’s OAuth client.
 - Added a Chromium test for the consent callback, PKCE, encrypted token custody, and prevention of callback replay.
 
 ## 0.21.0
+
+2026-11-29
 
 - Added an exact hostname allowlist for worker HTTP and HTTPS egress.
 - Added an XFS project quota command for the two persistent volumes of an agent.
@@ -243,11 +307,15 @@
 
 ## 0.20.0
 
+2026-11-29
+
 - Added dispatcher crash recovery that fences orphaned desktop work before accepting new runs.
 - Added **Needs review** for interrupted model runs and unconfirmed Slack deliveries. The affected automation waits for owner acknowledgment, and OpenBorg never resends an unconfirmed write automatically.
 - Added fault-injection checks for a schedule due during a Compose service restart and a Slack send whose receipt is lost during a dispatcher crash.
 
 ## 0.19.0
+
+2026-11-29
 
 - Added **Emergency stop** and explicit resume per agent. The stop revokes desktop and terminal access, stops the computer, cancels its active run, and suspends new work until resumed.
 - Added in-conversation approval for a scoped Slack message. A run can propose one message, and the owner sees its exact text and destination before choosing to send it.
@@ -255,71 +323,103 @@
 
 ## 0.18.0
 
+2026-11-29
+
 - Added OpenRouter as a provider with a dedicated API key, a refreshable model catalog, and Auto Router as the default.
 - Added provider-reported OpenRouter token and cost accounting. CI exercises the model picker, streamed tool calls with screenshots, and per-agent billing.
 
 ## 0.17.0
+
+2026-11-29
 
 - Added self-hosted OpenBao KV v2 as a secret source for GitHub, Slack, and monitoring connectors alongside Doppler and the built-in vault.
 - Added a standing requirement to test regressions and verify the applicable GitHub Actions checks on the pushed commit.
 
 ## 0.16.2
 
+2026-11-29
+
 - Added web workspace links to the latest published desktop installers and verification checksums.
 
 ## 0.16.1
+
+2026-11-29
 
 - Added the official ChatGPT and Claude in Chrome store links to the agent browser’s **OpenBorg add-ons** bookmarks.
 
 ## 0.16.0
 
+2026-11-29
+
 - Replaced free-text model entry with provider-backed dropdowns in agent creation and model settings. Catalogs refresh automatically and can be refreshed from the picker.
 
 ## 0.15.1
 
+2026-11-29
+
 - Load the desktop and terminal viewers on demand so sign-in and workspace navigation download less JavaScript.
 
 ## 0.15.0
+
+2026-11-29
 
 - Added workspace file uploads and downloads for running agents in the web and desktop clients.
 - Bound runtime authorization to exact route roles and added CI checks for file persistence, agent isolation, and symlink rejection.
 
 ## 0.14.0
 
+2026-11-29
+
 - Added custom Streamable HTTP MCP tool discovery, contract review, per-agent grants, input and output validation, and execution audit events.
 
 ## 0.13.0
 
+2026-11-29
+
 - Added OAuth-backed, read-only connectors for Gmail, Sheets, Drive, Calendar, Google Analytics, AdSense, and Search Console, with per-agent grants and bounded resource reads.
 
 ## 0.12.0
+
+2026-11-29
 
 - Added scoped DigitalOcean Droplet, Cloudflare zone, and New Relic transaction monitoring connectors in the vault, with Doppler references and audit events.
 - Stabilized the native CI takeover test by waiting for the remote browser to finish navigating before checking its result.
 
 ## 0.11.0
 
+2026-11-29
+
 - Added operator-configured OpenAI-compatible Responses endpoints with per-agent model selection, including slash-separated model IDs and private local inference endpoints.
 
 ## 0.10.0
+
+2026-11-29
 
 - Added Google Gemini with streaming, multimodal desktop tool results, and estimated token costs for Gemini 3.8 Flash.
 
 ## 0.9.0
 
+2026-11-29
+
 - Added Grok through the xAI Responses API, with desktop image input, tool calls, and provider-reported request costs in Profile → Billing.
 
 ## 0.8.0
+
+2026-11-29 · [Pre-release v0.8.0](https://github.com/ktamas77/openborg/releases/tag/v0.8.0)
 
 - Added a desktop preview for macOS, Linux, and Windows with the same Linux desktop viewing, takeover, and terminal as the browser workspace.
 - Added desktop installer builds, tagged preview releases with SHA-256 checksums, and a CI exercise for desktop takeover against Compose.
 
 ## 0.7.0
 
+2026-11-29
+
 - Added commit-pinned DigitalOcean Droplet and AWS EC2 provisioning commands with a dry-run option.
 - Added checksum-verified backup and restore for PostgreSQL and agent volumes, with a disposable Linux CI restore test.
 
 ## 0.6.0
+
+2026-11-29
 
 - Added Doppler-backed GitHub and Slack credentials with resolution at use time.
 - Added channel-scoped Slack history and automation status notifications through a durable outbox.
@@ -327,10 +427,14 @@
 
 ## 0.5.0
 
+2026-11-29
+
 - Added durable background automations with one-time, recurring, manual, and authenticated webhook triggers.
 - Added profile binding, execution history, pause and resume, cancellation, a prior-success condition, and retry for desktop setup failures.
 
 ## 0.4.0
+
+2026-11-29
 
 - Added the shared encrypted vault with per-agent grants, revocation, and an audit trail.
 - Added the read-only GitHub App connector for repository metadata, open issues, and open pull requests.
@@ -338,11 +442,15 @@
 
 ## 0.3.0
 
+2026-11-29
+
 - Added named Chromium profiles per agent with isolated sessions, restart-safe switching, and profile-scoped model history.
 - Added a phone layout with an expanded desktop view and touch keyboard controls.
 - Added end-to-end coverage for profile switching and phone takeover input.
 
 ## 0.2.0
+
+2026-11-29
 
 - Added per-agent Anthropic and OpenAI model selection, including eligible GPT and Codex API models.
 - Added Profile → Billing with token totals, per-agent and per-run usage, filters, and standard-rate cost estimates.
@@ -353,6 +461,8 @@
 - Added Chromium end-to-end coverage for passkey sign-in and replay rejection, live desktop takeover, terminal commands, and workspace isolation in CI. The Compose smoke test now verifies Chromium session persistence and isolation.
 
 ## 0.1.0
+
+2026-11-29
 
 - Added the first Docker Compose slice with single-owner password and WebAuthn passkey sign-in, persistent agent computers, live desktop viewing and takeover, and a web terminal.
 - Added Anthropic Messages API conversations and bundled Playwright browser controls, desktop input, and bounded guest shell execution.
