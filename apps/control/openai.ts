@@ -58,7 +58,8 @@ async function runResponses(turn: ModelTurn, api: OpenAI, provider: 'OpenAI' | '
     turn.signal.throwIfAborted()
     const request: ResponseCreateParamsStreaming = {
       model: turn.model, instructions, stream: true, store: false,
-      max_output_tokens: 4096, parallel_tool_calls: false,
+      // The model may ask for several tools in one turn, as Claude and Gemini do. They run in the order it gave them.
+      max_output_tokens: 4096, parallel_tool_calls: true,
       include: provider === 'OpenAI' || provider === 'xAI' ? ['reasoning.encrypted_content'] : undefined,
       input,
       tools: availableTools(turn).map(tool => ({

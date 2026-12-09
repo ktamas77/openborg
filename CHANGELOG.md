@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.1
+
+- Let OpenAI, xAI, OpenRouter, and OpenAI-compatible models call several tools in one turn, as Claude and Gemini models already do. With these providers every tool call took a turn of its own, so keeping the checklist used up the task’s turn limit. With OpenAI’s `gpt-6.2-sol`, a five-step task limited to four turns now finishes three steps before it stops, where it finished one.
+
 ## 1.14.0
 
 - Let an agent end a task with a question. When it cannot go on without a decision that is yours, it asks one question and offers two to four answers. The conversation shows the answers as buttons and marks the task **Needs answer**. Choose one or type your own, and the next task picks it up.

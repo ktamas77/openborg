@@ -63,26 +63,21 @@ test('Claude reads the unchanged part of a task from its cache and drops old scr
   assert.deepEqual([before, before + 1, before + 2].map(index => thinking(sent[index])), [before, 0, 1])
 })
 
-test('OpenAI, OpenAI-compatible, and Gemini tasks drop old screenshots in batches', async () => {
+type Body = { model: string; input: { type?: string; call_id?: string; output?: unknown }[]; contents: { parts: { functionResponse?: unknown }[] }[] }
+const completed = (body: Body, output: unknown[]) => 'event: response.completed\ndata: ' + JSON.stringify({
+  type: 'response.completed', sequence_number: 0,
+  response: { id: 'resp_fixture', object: 'response', status: 'completed', model: body.model, output },
+}) + '\n\n'
+const functionCall = (index: number, name: string) => ({ type: 'function_call', id: 'fc_' + index, call_id: 'call_' + index, name, arguments: '{}', status: 'completed' })
+const done = { type: 'message', id: 'msg_done', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Done', annotations: [] }] }
+
+// Points the OpenAI, OpenAI-compatible, and Gemini adapters at a local server that streams back what `reply` returns.
+async function withLocalProviders(reply: (body: Body, url: string) => string, run: () => Promise<void>) {
   const server = createServer((request, response) => {
     const chunks: Buffer[] = []
     request.on('data', chunk => chunks.push(chunk)).on('end', () => {
-      const body = JSON.parse(Buffer.concat(chunks).toString())
       response.writeHead(200, { 'content-type': 'text/event-stream' })
-      if (request.url?.includes('streamGenerateContent')) {
-        const calls = body.contents.flatMap((content: { parts: { functionResponse?: unknown }[] }) => content.parts).filter((part: { functionResponse?: unknown }) => part.functionResponse).length
-        const part = calls < taken ? { functionCall: { id: 'call_' + calls, name: 'screenshot', args: {} } } : { text: 'Done' }
-        response.end('data: ' + JSON.stringify({ candidates: [{ content: { role: 'model', parts: [part] }, finishReason: 'STOP', index: 0 }] }) + '\n\n')
-        return
-      }
-      const calls = body.input.filter((item: { type?: string }) => item.type === 'function_call_output').length
-      const item = calls < taken
-        ? { type: 'function_call', id: 'fc_' + calls, call_id: 'call_' + calls, name: 'screenshot', arguments: '{}', status: 'completed' }
-        : { type: 'message', id: 'msg_done', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: 'Done', annotations: [] }] }
-      response.end('event: response.completed\ndata: ' + JSON.stringify({
-        type: 'response.completed', sequence_number: 0,
-        response: { id: 'resp_' + calls, object: 'response', status: 'completed', model: body.model, output: [item] },
-      }) + '\n\n')
+      response.end(reply(JSON.parse(Buffer.concat(chunks).toString()), request.url ?? ''))
     })
   })
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -93,16 +88,48 @@ test('OpenAI, OpenAI-compatible, and Gemini tasks drop old screenshots in batche
   })
   delete process.env.OPENBORG_COMPATIBLE_API_KEY
   try {
+    await run()
+  } finally {
+    process.env = saved
+    await new Promise(resolve => server.close(resolve))
+  }
+}
+
+test('OpenAI, OpenAI-compatible, and Gemini tasks drop old screenshots in batches', async () => {
+  await withLocalProviders((body, url) => {
+    if (url.includes('streamGenerateContent')) {
+      const calls = body.contents.flatMap(content => content.parts).filter(part => part.functionResponse).length
+      const part = calls < taken ? { functionCall: { id: 'call_' + calls, name: 'screenshot', args: {} } } : { text: 'Done' }
+      return 'data: ' + JSON.stringify({ candidates: [{ content: { role: 'model', parts: [part] }, finishReason: 'STOP', index: 0 }] }) + '\n\n'
+    }
+    const calls = body.input.filter(item => item.type === 'function_call_output').length
+    return completed(body, [calls < taken ? functionCall(calls, 'screenshot') : done])
+  }, async () => {
     // OpenAI takes a screenshot inside the tool result. The others get it in a message of its own. Gemini has its own format.
     for (const run of [runOpenAI, runCompatible, runGemini]) {
       const sent: unknown[] = []
       await run(task(sent))
       assertOldScreenshotsDropped(sent)
     }
-  } finally {
-    process.env = saved
-    await new Promise(resolve => server.close(resolve))
-  }
+  })
+})
+
+test('OpenAI and OpenAI-compatible tasks run every tool the model asks for in one turn', async () => {
+  // The checklist costs no turns only when it travels with the next action, so the request has to allow several calls.
+  const reply = (body: Body) => completed(body, body.input.some(item => item.type === 'function_call_output')
+    ? [done] : [functionCall(0, 'checklist'), functionCall(1, 'shell')])
+  await withLocalProviders(reply, async () => {
+    for (const run of [runOpenAI, runCompatible]) {
+      const sent: (Body & { parallel_tool_calls?: boolean })[] = []
+      const ran: string[] = []
+      await run({ ...task(sent), tool: async name => { ran.push(name); return { text: name + ' ran' } } })
+      assert.equal(sent.length, 2)
+      assert.equal(sent[0].parallel_tool_calls, true)
+      assert.deepEqual(ran, ['checklist', 'shell'])
+      assert.deepEqual(sent[1].input.filter(item => item.type === 'function_call_output').map(item => [item.call_id, item.output]),
+        [['call_0', 'checklist ran'], ['call_1', 'shell ran']])
+    }
+  })
 })
 
 test('only a task in the private conversation is told to keep and read a notes file', () => {
