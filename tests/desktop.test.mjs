@@ -118,16 +118,13 @@ test('the desktop client offers a newer version and updates only when the owner 
   await offers('Downloading 99.0.0… 50%')
   assert.deepEqual((await seen()).calls, ['download'])
 
-  await answer('Later')
-  await release('update-downloaded', { version: '99.0.0' })
-  await offers('Restart to Update to 99.0.0')
-  assert.deepEqual((await seen()).asked, ['OpenBorg 99.0.0 is available', 'OpenBorg 99.0.0 is ready to install'])
-  // Downloaded and declined: the app keeps running until the owner restarts it.
+  // A download that does not carry OpenBorg's signature is never installed, and the owner hears why. A signed update
+  // installing is rehearsed in desktop-update.test.mjs with a key of its own.
+  await answer('Close')
+  await release('update-downloaded', { version: '99.0.0', downloadedFile: join(tmpdir(), 'OpenBorg-99.0.0-not-an-installer.exe') })
+  await offers('Update to 99.0.0…')
+  assert.deepEqual((await seen()).asked, ['OpenBorg 99.0.0 is available', 'Could not update OpenBorg'])
   assert.deepEqual((await seen()).calls, ['download'])
-
-  await answer('Restart Now')
-  await update.click()
-  await waitFor(async () => (await seen()).calls.includes('install'), 'the app to restart into the update', 15_000)
 })
 
 // Needs Docker and the Compose deployment on the computer that runs the test, so the run has to ask for it.
