@@ -161,6 +161,17 @@ Add agent email sends through SepiaSend and Resend. Verify their shared send con
 
 Owners can create and reorder sidebar sections, assign agents to sections, and designate one coordinator. Explicit sender-to-recipient grants gate informational messages and task delegation. Team inboxes show the sender, recipient, message, task status, and result. Delegation uses the existing run queue, with at most two handoffs and two sub-tasks per task. The coordinator uses the same grants and audit trail as other agents. The owner can share new conversation turns across the web workspace, Slack, and MCP.
 
+## System log
+
+Shipped in 1.18.0: the three services record starts, stops, crashes, sign-ins, the owner’s requests, changes through MCP keys, computer and task activity, and errors to rotated files, and **Settings → System log** reads and searches them. Compose CI checks the entries of a sign-in, a task, and a computer that keeps exiting.
+
+Still open:
+
+- Record where a sign-in came from. This needs a setting that names the trusted proxy, because behind one OpenBorg sees only the proxy’s address.
+- Let the operator set the days kept and the size limit.
+- Show the reason from the log in the workspace when a computer does not start, instead of **Starting desktop** without an end.
+- Tell the owner in the workspace when a computer restarted and why, and show each computer’s processor and memory use against its limit. A computer has 1.5 GiB and 2 processors, fixed. Make both a setting.
+
 ## Architecture follow-ups
 
 The [architecture](ARCHITECTURE.md) describes four behaviors that the current release handles more simply.

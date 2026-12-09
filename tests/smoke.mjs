@@ -268,7 +268,39 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   assert.equal((await call(secondPath + '/computer')).status, 'starting')
   await call(secondPath + '/computer', { action: 'start' })
   await until(secondRunning, 'a stuck computer replaced by the current image', 75000)
+
+  // A computer that keeps exiting stays at starting too. The system log says so, with the exit code and the reason
+  // the computer gave on its way out, and says when a later start brought it back.
+  docker('rm', '-f', secondGuest)
+  docker('run', '-d', '--restart', 'unless-stopped', '--name', secondGuest, '--label', 'org.openborg.agent=' + second.id, '--network', 'none',
+    '--entrypoint', 'sh', olderImage, '-c', 'echo "openborg-reason: The test browser did not start." >&2; exit 3')
+  const restarting = await until(async () => {
+    // Asking for the status is what makes the runtime manager look. The answer can fail while the computer is mid-exit.
+    await fetch(origin + secondPath + '/computer', { headers: { cookie } })
+    return (await call('/api/system-log?problems=1&agent=' + second.id)).entries.find(entry => entry.event === 'computer.restarting')
+  }, 'the restart loop in the system log', 60000)
+  assert.partialDeepStrictEqual(restarting, { service: 'runtime', level: 'warn', agent: second.id, exitCode: 3, message: 'The test browser did not start.' })
+  assert.ok(restarting.restarts >= 1)
+  await call(secondPath + '/computer', { action: 'start' })
+  await until(secondRunning, 'a computer that kept exiting replaced by the current image', 75000)
+  assert.equal((await call('/api/system-log?agent=' + second.id)).entries.find(entry => entry.event.startsWith('computer.')).event, 'computer.ready')
   docker('rmi', olderImage)
+
+  // One exit is over within seconds: the browser closes, as it does when memory runs out, and Docker brings the
+  // computer back with an empty desktop. Nobody sees it restarting, so the log keeps the reason.
+  docker('exec', '-u', 'borgdesk', secondGuest, 'pkill', '-o', 'chromium')
+  const restarted = await until(async () => {
+    await fetch(origin + secondPath + '/computer', { headers: { cookie } })
+    return (await call('/api/system-log?problems=1&agent=' + second.id)).entries
+      .find(entry => entry.event === 'computer.restarting' && entry.message === 'The browser closed.')
+  }, 'a restart that was over in seconds in the system log', 60000)
+  assert.partialDeepStrictEqual(restarted, { service: 'runtime', level: 'warn', agent: second.id, restarts: 1 })
+  await until(secondRunning, 'the computer back after its browser closed', 75000)
+
+  // A service that cannot start says why in the log before it ends.
+  assert.throws(() => compose('run', '--rm', '--no-deps', '-T', '-e', 'OPENBORG_PASSWORD=too-short', 'api'))
+  const crashed = (await call('/api/system-log?problems=1&query=service.crashed')).entries[0]
+  assert.partialDeepStrictEqual(crashed, { service: 'api', level: 'error', event: 'service.crashed', message: 'Set OPENBORG_PASSWORD to at least 16 characters' })
 }
 
 const upload = { name: 'lease-check.bin', data: Buffer.from([0, 65, 0xff, 10]).toString('base64') }

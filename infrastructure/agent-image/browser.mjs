@@ -1,7 +1,19 @@
 import { chromium } from 'playwright-core'
 import { createServer } from 'node:net'
-import { chmod, rm, writeFile } from 'node:fs/promises'
+import { chmod, readFile, rm, writeFile } from 'node:fs/promises'
 
+// When this program gives up, it says why on one line that starts with "openborg-reason: ". The runtime manager
+// copies that line into the system log, so the owner can see why a computer keeps starting again.
+const giveUp = reason => {
+  console.error('openborg-reason: ' + reason.replace(/\s+/g, ' ').slice(0, 500))
+  process.exit(1)
+}
+process.on('uncaughtException', failure => {
+  console.error(failure)
+  // Playwright's message quotes what Chromium printed before it failed, which is where the cause usually is.
+  const [first, ...rest] = String(failure?.message ?? failure).split('\n')
+  giveUp([first, ...rest.filter(line => line.includes('[err]')).map(line => line.replace(/^.*?\[err\]\s*/, ''))].join(' '))
+})
 const profile = process.env.OPENBORG_PROFILE ?? 'default'
 if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(profile)) throw new Error('Invalid profile')
 const profileFolder = '/home/borgdesk/.config/openborg/profiles/' + profile
@@ -41,7 +53,11 @@ const watchPage = page => page.on('crash', () => { void page.close().catch(() =>
 browser.on('page', watchPage)
 for (const page of browser.pages()) watchPage(page)
 await (browser.pages()[0] ?? await browser.newPage()).evaluate(() => document.readyState)
-browser.on('close', () => process.exit(1))
+// When the computer runs out of memory the kernel ends Chromium or one of its pages, and its count is the only trace.
+browser.on('close', async () => {
+  const ended = Number(/^oom_kill (\d+)/m.exec(await readFile('/sys/fs/cgroup/memory.events', 'utf8').catch(() => ''))?.[1] ?? 0)
+  giveUp('The browser closed.' + (ended ? ' The computer ran out of memory, and ' + ended + ' of its programs were ended.' : ''))
+})
 const socketPath = process.env.XDG_RUNTIME_DIR + '/browser.sock'
 const server = createServer({ allowHalfOpen: true }, socket => {
   socket.setTimeout(24000, () => socket.destroy())

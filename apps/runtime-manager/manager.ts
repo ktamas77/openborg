@@ -9,7 +9,11 @@ import { databaseArchive, volumeArchive } from './archive.ts'
 import { WebSocket, WebSocketServer } from 'ws'
 import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from '../control/workspace-files.ts'
 import { clipboardLimit, clipboardRequest, clipboardText } from '../control/clipboard.ts'
+import { failureText, logChanged, logCleared, logService, systemLog } from '../control/system-log.ts'
+import { openborgVersion } from '../control/version.ts'
 
+// Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
+logService('runtime', () => process.exit(0))
 const app = Fastify({ bodyLimit: 128 * 1024 })
 const docker = new Docker({ socketPath: '/var/run/docker.sock' })
 const ws = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 })
@@ -151,13 +155,61 @@ const clipboardCleared = async (id: string) => !uncleared.has(id) || await uncle
 // A restart gives the computer a new desktop. One that kept running through an upgrade also gets the image that has xsel.
 const needsRestart = (reply: FastifyReply) => reply.code(409).send({ error: 'Restart the computer to use its clipboard' })
 
+// A computer that gives up says why on a line of its output that starts this way. It is the computer's own
+// account, so it is kept as untrusted text: one line, cleaned and cut short like every other message.
+async function lastWords(id: string) {
+  const marker = 'openborg-reason: '
+  try {
+    const output = String(await computer(id).logs({ stdout: true, stderr: true, tail: 80 }))
+    return output.split('\n').findLast(line => line.includes(marker))?.split(marker)[1]
+  } catch {
+    return undefined
+  }
+}
+
+// The number of restarts each computer was last seen with. Docker starts a computer again a moment after it exits,
+// so the count is often the only sign left of an exit.
+const restartsSeen = new Map<string, number>()
+
 async function checkComputer(id: string) {
   try {
     const details = await computer(id).inspect()
-    if (details.State.Restarting) return 'starting'
-    if (!details.State.Running) return 'stopped'
-    return (await capture(id, ['test', '-f', '/tmp/openborg-xdg/ready'])).exitCode === 0
-      ? 'running' : 'starting'
+    const trouble = 'computer:' + id
+    // Docker starts a computer again when it exits, so one that keeps exiting stays at starting. Say why, once for each exit.
+    if (details.State.Restarting) {
+      restartsSeen.set(id, details.RestartCount)
+      if (logChanged(trouble, 'exit ' + details.RestartCount)) {
+        systemLog('warn', 'computer.restarting', {
+          agent: id, exitCode: details.State.ExitCode, restarts: details.RestartCount,
+          outOfMemory: details.State.OOMKilled || undefined, message: details.State.Error || await lastWords(id),
+        })
+      }
+      return 'starting'
+    }
+    if (!details.State.Running) {
+      logCleared(trouble)
+      restartsSeen.delete(id)
+      return 'stopped'
+    }
+    // One exit is over before anyone looks: the browser closes, as when memory runs out, and seconds later the
+    // computer is up again with an empty desktop. Docker no longer has the exit code by then.
+    const seen = restartsSeen.get(id)
+    restartsSeen.set(id, details.RestartCount)
+    if (seen !== undefined && details.RestartCount > seen) {
+      systemLog('warn', 'computer.restarting', {
+        agent: id, restarts: details.RestartCount, since: details.State.StartedAt, message: await lastWords(id),
+      })
+    }
+    if ((await capture(id, ['test', '-f', '/tmp/openborg-xdg/ready'])).exitCode === 0) {
+      if (logCleared(trouble)) systemLog('info', 'computer.ready', { agent: id })
+      return 'running'
+    }
+    // A desktop is ready within seconds. One that runs this long without its browser is stuck.
+    const seconds = Math.round((Date.now() - Date.parse(details.State.StartedAt)) / 1000)
+    if (seconds > 45 && logChanged(trouble, 'waiting ' + details.State.StartedAt)) {
+      systemLog('warn', 'computer.not-ready', { agent: id, seconds, restarts: details.RestartCount })
+    }
+    return 'starting'
   } catch (error) {
     if (missing(error)) return 'stopped'
     throw error
@@ -257,7 +309,10 @@ app.addHook('onRequest', async (request, reply) => {
 })
 app.setErrorHandler((error, request, reply) => {
   if (error instanceof z.ZodError) return reply.code(400).send({ error: 'Invalid runtime request' })
-  request.log.error({ code: (error as { statusCode?: number }).statusCode }, 'Runtime operation failed')
+  // What Docker said is the reason a computer did not start or stop. The owner's page only learns that it failed.
+  systemLog('error', 'request.failed', {
+    method: request.method, route: request.routeOptions.url, agent: (request.params as { id?: string }).id, message: failureText(error),
+  })
   return reply.code(503).send({ error: 'Runtime operation failed' })
 })
 app.get('/health', async () => {
@@ -359,7 +414,9 @@ app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   try {
     if (action !== 'start') await stop(id)
     if (action !== 'stop') await start(id, resolution, profile)
-    return { status: await checkComputer(id), ownerControl: false }
+    const status = await checkComputer(id)
+    systemLog('info', 'computer.' + action, { agent: id, status })
+    return { status, ownerControl: false }
   } finally {
     lifecycle.delete(id)
   }
@@ -673,3 +730,4 @@ for (const network of networks) {
   if (id && network.Name === agentNetwork(id) && idSchema.safeParse(id).success) await ensureNetwork(id)
 }
 await app.listen({ host: '0.0.0.0', port: 3091 })
+systemLog('info', 'service.started', { version: openborgVersion })

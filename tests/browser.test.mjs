@@ -1121,6 +1121,99 @@ test('a task that ends with a question offers its answers, and choosing one send
     [['Run the question fixture.', 'completed', 2], ['The April report', 'completed', null]])
 })
 
+test('the system log records sign-ins, requests, computers and tasks, and the owner can read and search it', { timeout: 150000 }, async t => {
+  assert.equal((await fetch(origin + '/api/system-log')).status, 401, 'Only the owner reads the log')
+  const signIn = password => fetch(origin + '/api/login', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ password }),
+  })
+  const wrong = 'not the password ' + randomUUID()
+  // Anyone can fail to sign in, so a burst of failures must not take the log over.
+  assert.deepEqual([...new Set((await Promise.all(Array.from({ length: 20 }, () => signIn(wrong)))).map(response => response.status))], [401])
+  assert.equal((await fetch(origin + '/api/agents', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Not signed in' }),
+  })).status, 401)
+
+  const { login, request, response } = ownerClient(origin)
+  const started = new Date(Date.now() - 1000).toISOString()
+  await login()
+  const agent = await request('/api/agents', { name: 'System log ' + Date.now() }, 201)
+  const base = '/api/agents/' + agent.id
+  t.after(() => request(base + '/halt', {}))
+  await request(base + '/computer', { action: 'start' })
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'system log desktop')
+  const run = await request(base + '/runs', { prompt: 'Stream a reply in two parts.' }, 201)
+  await (await response('/api/settings/export')).body.cancel()
+  // Entries from before this test belong to the other tests, so everything below looks at this test's own.
+  const mine = async (query = '') => (await request('/api/system-log?' + query)).entries.filter(entry => entry.time >= started)
+  await waitFor(async () => (await mine('agent=' + agent.id)).some(entry => entry.event === 'task.ended'), 'the task in the system log')
+
+  const entries = await mine()
+  const find = (event, match = {}) => entries.find(entry => entry.event === event && Object.entries(match).every(([key, value]) => entry[key] === value))
+  assert.ok(find('owner.signed-in', { service: 'api', level: 'info', method: 'password' }))
+  assert.ok(find('api.request', { method: 'POST', route: '/api/agents', status: 201 }))
+  assert.ok(find('api.request', { method: 'POST', route: '/api/agents/:id/computer', agent: agent.id, status: 200 }))
+  assert.ok(find('api.request', { method: 'GET', route: '/api/settings/export', status: 200 }), 'Taking the settings out is recorded')
+  assert.ok(find('computer.start', { service: 'runtime', agent: agent.id }))
+  assert.ok(find('task.started', { service: 'dispatcher', agent: agent.id, run: run.id, source: 'owner' }))
+  assert.ok(find('task.ended', { agent: agent.id, run: run.id, status: 'completed', level: 'info' }))
+  assert.ok(!entries.some(entry => entry.event === 'api.request' && entry.method === 'GET' && !String(entry.route).endsWith('/export')), 'Reading is not recorded')
+  assert.ok(!entries.some(entry => entry.event === 'api.request' && entry.status === 401), 'Nor is a request from someone who is not signed in')
+  const failed = entries.filter(entry => entry.event === 'owner.sign-in-failed')
+  assert.ok(failed.length >= 6 && failed.length <= 12, failed.length + ' of 20 failed sign-ins were written')
+  assert.ok(failed.some(entry => /not written one by one/.test(entry.message)))
+  const text = JSON.stringify(entries)
+  for (const secret of [ownerPassword, wrong, 'Stream a reply', 'System log ']) assert.ok(!text.includes(secret), 'The log must not hold ' + secret.slice(0, 12))
+
+  assert.deepEqual((await mine('problems=1')).filter(entry => entry.level === 'info'), [])
+  assert.ok((await mine('agent=' + agent.id)).every(entry => entry.agent === agent.id))
+  assert.deepEqual([...new Set((await mine('query=COMPUTER.START')).map(entry => entry.event))], ['computer.start'])
+  const older = await request('/api/system-log?before=' + encodeURIComponent(entries.at(2).time))
+  assert.ok(older.entries.length && older.entries.every(entry => entry.time < entries.at(2).time), 'Older entries follow from a time')
+  await response('/api/system-log?agent=not-an-id', undefined, 400)
+  await response('/api/system-log?before=yesterday', undefined, 400)
+
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await visit(page, origin)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await openSetting(page, 'System log')
+  const dialog = page.getByRole('dialog', { name: 'System log' })
+  const list = dialog.getByRole('list', { name: 'Log entries, newest first' })
+  await list.getByText('owner.signed-in').first().waitFor()
+  assert.match(await list.getByRole('listitem').first().innerText(), /owner\.signed-in/, 'The newest entry is this sign-in')
+
+  await dialog.getByLabel('Agent').selectOption({ label: agent.name })
+  await dialog.getByRole('button', { name: 'Search', exact: true }).click()
+  // The entries shown before stay until the answer arrives, and other tests have tasks of their own in them.
+  const rows = await waitFor(async () => {
+    const shown = await list.getByRole('listitem').allInnerTexts()
+    return shown.length >= 4 && shown.every(row => row.includes('agent ' + agent.name)) && shown
+  }, 'this agent’s entries, with the agent shown by name')
+  assert.ok(rows.some(row => row.includes('task.ended')))
+  assert.ok(!rows.some(row => row.includes('owner.signed-in')))
+
+  await dialog.getByLabel('Agent').selectOption('')
+  await dialog.getByLabel('Problems only').check()
+  await dialog.getByRole('searchbox', { name: 'Search', exact: true }).fill('sign-in')
+  await dialog.getByRole('searchbox', { name: 'Search', exact: true }).press('Enter')
+  await list.getByText('Warning · owner.sign-in-failed').first().waitFor()
+  assert.ok((await list.getByRole('listitem').allInnerTexts()).every(row => row.includes('owner.sign-in-failed')))
+
+  await dialog.getByRole('searchbox', { name: 'Search', exact: true }).fill('nothing says ' + randomUUID())
+  await dialog.getByRole('button', { name: 'Search', exact: true }).click()
+  await dialog.getByText('No entries match.').waitFor()
+  await page.setViewportSize({ width: 380, height: 720 })
+  await dialog.getByRole('searchbox', { name: 'Search', exact: true }).fill('')
+  await dialog.getByLabel('Problems only').uncheck()
+  await dialog.getByRole('button', { name: 'Search', exact: true }).click()
+  await list.getByRole('listitem').first().waitFor()
+  assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), 'The log fits a narrow screen')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+})
+
 test('delete an agent by confirming its name in workspace settings', { timeout: 60000 }, async t => {
   const owner = ownerClient(origin)
   await owner.login()

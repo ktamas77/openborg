@@ -155,6 +155,32 @@ When rotating the OpenBao service token, update `.env` and recreate the API and 
 
 Set `OPENBORG_VAULT_AUDIT_RETENTION_DAYS` in `.env` to a whole number from 1 to 36500 and run `docker compose up -d dispatcher`. The dispatcher permanently removes older Vault audit records from the live database in batches. It checks at startup and daily, with more frequent checks while it clears a backlog. Leaving the setting empty keeps the audit history. Apply your backup retention policy separately.
 
+## System log
+
+OpenBorg keeps a log of the installation itself. Open **Settings → System log** to read it: the newest entries first, with a search, a filter for one agent, and **Problems only** for warnings and errors.
+
+| Entry | Written when |
+| --- | --- |
+| `service.started`, `service.stopping`, `service.crashed` | The API, the dispatcher, or the runtime manager starts with its version, is told to stop, or ends on an error nothing handled. |
+| `owner.signed-in`, `owner.sign-in-failed`, `owner.signed-out` | Someone signs in with the password or a passkey, fails to, or signs out. |
+| `api.request` | The signed-in owner makes a request that changes something, or exports an agent or the settings. It holds the method, the route, the agent ID, and the status. |
+| `mcp.request`, `mcp.failed` | An MCP key changed something, with the key’s ID, the permission it used, and the agent. A request with a key failed or was refused, with the reason. At most five of those a minute are written for each key, followed by one note. Reading leaves no entry. |
+| `computer.start`, `computer.stop`, `computer.restart` | The runtime manager carried out that action, with the status afterwards. |
+| `computer.restarting`, `computer.not-ready`, `computer.ready` | A computer exited and Docker started it again, with its exit code, the number of restarts, and the reason the computer gave. A restart that was over before anyone looked is recorded when it is noticed, without the exit code and with `since`, the time the computer came back. A computer has run for more than 45 seconds without its browser. A computer with either problem became ready. |
+| `task.started`, `task.ended` | The dispatcher starts a task and finishes it, with the provider, the model, where the task came from, the status, the seconds it took, and the limit or the reason it stopped at. |
+| `request.failed` and other `.failed` entries | A request or a background job failed. The entry holds the error’s message, for example what Docker answered when a computer did not start. A dispatcher job that keeps failing is written once, and once more as `.recovered` when it works again. |
+
+When a computer stays at **Starting desktop**, choose that agent and **Problems only**. `computer.restarting` means the computer exits and its `message` says why. `computer.not-ready` means it runs without its browser. `request.failed` from the runtime manager holds Docker’s answer. `docker logs openborg-agent-AGENT_ID` prints everything that computer wrote.
+
+When a computer’s browser closes while you use it and the desktop comes back empty, the computer restarted. Its `computer.restarting` entry says **The browser closed**, and adds that the computer ran out of memory when the kernel had ended some of its programs. A computer has 1.5 GiB, which one large site can fill.
+
+The entries are JSON lines in the `logs` volume, mounted at `/var/log/openborg` in the three services. Each service writes one file for each day, such as `api-2026-12-09.log`. It removes its files after 14 days and stops a day’s file at 8 MiB. `docker compose logs api dispatcher runtime` prints the same lines.
+
+- **Copy the files out.** `docker compose cp api:/var/log/openborg ./openborg-logs`. On a Linux host, `docker volume inspect -f '{{.Mountpoint}}' openborg_logs` shows the folder itself. Replace `openborg` with your Compose project name.
+- **Send them to New Relic, Loki, Datadog, or another collector.** OpenBorg has no vendor agent built in. Run the vendor’s own log agent as one more Compose service, mount the volume into it read-only with `logs:/var/log/openborg:ro`, and point it at `/var/log/openborg/*.log` as JSON lines. A collector that reads container output gets the same entries from the three services without the volume.
+
+The log is not part of an export or a backup. [Security](SECURITY.md#operations) lists what an entry never holds.
+
 ## Network and storage limits
 
 Set `OPENBORG_EGRESS_HOSTS` to comma-separated hostnames such as `example.com,assets.example.com` and recreate the egress service with `docker compose up -d egress`. The policy applies to all agent browsers and shell tools that use the proxy. List each required host, including login redirects and asset hosts. The default allows public HTTP and HTTPS. Private addresses remain blocked in either mode. The proxy checks the requested CONNECT hostname and its resolved IP without inspecting the TLS traffic inside the tunnel.

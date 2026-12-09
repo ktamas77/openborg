@@ -12,6 +12,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify'
 import { z } from 'zod'
 import { db } from './db.ts'
 import { runtimeArchive, RuntimeError } from './runtime.ts'
+import { failureText, systemLog } from './system-log.ts'
 
 let exporting = false
 
@@ -39,7 +40,7 @@ async function sendArchive(reply: FastifyReply, label: string, collect: (directo
       archive.once('close', code => code === 0 && !failure ? resolve() : reject(failure ?? new Error('Archive assembly failed')))
     })
     const cleanupArchive = () => done.catch(() => {}).then(release)
-      .catch(() => console.error('Could not remove export staging files'))
+      .catch(failure => systemLog('warn', 'export.staging-kept', { message: failureText(failure) }))
     const stream = Readable.from((async function* () {
       try {
         yield* archive.stdout

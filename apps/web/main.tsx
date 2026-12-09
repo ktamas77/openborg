@@ -11,6 +11,7 @@ import { Billing } from './billing.tsx'
 import { McpKeys } from './mcp-keys.tsx'
 import { SlackFileShare } from './slack-file-share.tsx'
 import { StateExport } from './state-export.tsx'
+import { SystemLog } from './system-log.tsx'
 import { SlackWorkspaces } from './slack-workspaces.tsx'
 import { Vault } from './vault.tsx'
 import { AgentActivity, Automations } from './automations.tsx'
@@ -1085,6 +1086,7 @@ function App() {
   const settingsDialog = useRef<HTMLDialogElement>(null)
   const accountMenu = useRef<HTMLDetailsElement>(null)
   const [mcpKeys, setMcpKeys] = useState(false)
+  const [systemLog, setSystemLog] = useState(false)
   const [exportSettings, setExportSettings] = useState(false)
   const [slackWorkspaces, setSlackWorkspaces] = useState(false)
   const [manageKeys, setManageKeys] = useState(false)
@@ -1221,6 +1223,7 @@ function App() {
         <h3>Security and data</h3>
         {passkeysAvailable && <button aria-labelledby="settings-passkeys" aria-describedby="help-passkeys" onClick={() => { settingsDialog.current?.close(); setManageKeys(true) }}><strong id="settings-passkeys">Passkeys</strong><small id="help-passkeys">Set up passwordless sign-in to this instance.</small></button>}
         <button aria-labelledby="settings-export-settings" aria-describedby="help-export-settings" onClick={() => { settingsDialog.current?.close(); setExportSettings(true) }}><strong id="settings-export-settings">Export settings</strong><small id="help-export-settings">Download the installation database.</small></button>
+        <button aria-labelledby="settings-system-log" aria-describedby="help-system-log" onClick={() => { settingsDialog.current?.close(); setSystemLog(true) }}><strong id="settings-system-log">System log</strong><small id="help-system-log">See what OpenBorg did and what went wrong.</small></button>
       </section>
       <section aria-label="Apps">
         <h3>Apps</h3>
@@ -1243,6 +1246,7 @@ function App() {
     {automations && <Automations agents={agents} close={() => setAutomations(false)} request={api} />}
     {mcpKeys && <McpKeys agents={agents} close={() => setMcpKeys(false)} request={api} />}
     {exportSettings && <StateExport close={() => setExportSettings(false)} />}
+    {systemLog && <SystemLog agents={agents} close={() => setSystemLog(false)} request={api} />}
     {slackWorkspaces && <SlackWorkspaces close={() => setSlackWorkspaces(false)} request={api} />}
     {vault && <Vault close={() => { setVault(false); setGoogleResult(undefined) }} agents={agents} request={api} googleResult={googleResult} />}
     {billing && <Billing close={() => setBilling(false)} />}

@@ -45,6 +45,21 @@ try {
   assert.deepEqual(value(await call(one.client, 'rename_agent', { agent_id: alpha, name: 'Renamed through MCP' })),
     { id: alpha, name: 'Renamed through MCP' })
   assert.equal((await owner.request('/api/agents')).find(agent => agent.id === alpha).name, 'Renamed through MCP')
+  // The system log holds what a key changed and what it was refused, by key ID. Reading leaves no entry.
+  const logged = async (event, agent) => (await owner.request('/api/system-log?query=' + event + (agent ? '&agent=' + agent : ''))).entries
+  assert.partialDeepStrictEqual((await logged('mcp.request', alpha))[0], { service: 'api', level: 'info', event: 'mcp.request', key: one.id, permission: 'rename', agent: alpha })
+  assert.partialDeepStrictEqual((await logged('mcp.failed', beta))[0],
+    { level: 'warn', event: 'mcp.failed', key: one.id, permission: 'rename', agent: beta, message: 'MCP key does not permit this operation' })
+  assert.deepEqual(await logged('mcp.', gamma), [])
+  assert.ok(!JSON.stringify(await logged('mcp.', alpha)).includes(one.token))
+  // Requests that fail are written a few times a minute for each key. A burst of them leaves the room in which
+  // what the key changes afterwards is recorded.
+  for (let n = 0; n < 15; n++) assert.ok((await call(one.client, 'rename_agent', { agent_id: beta, name: 'Forbidden' })).isError)
+  const failed = (await logged('mcp.failed')).filter(entry => entry.key === one.id)
+  assert.ok(failed.length <= 12, 'A burst of failed requests was written ' + failed.length + ' times')
+  assert.ok(failed.some(entry => entry.message.startsWith('More requests with this key failed')))
+  await call(one.client, 'rename_agent', { agent_id: alpha, name: 'Renamed through MCP' })
+  assert.equal((await logged('mcp.request', alpha)).length, 2)
 
   const template = await owner.request(keys + '/templates', { name: 'Approved fixture', agent: alpha }, 201)
   await owner.response(keys, { name: 'Forbidden creation grant', agents: [alpha], scopes: [], templates: [template.id] }, 400)

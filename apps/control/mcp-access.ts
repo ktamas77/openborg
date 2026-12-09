@@ -11,6 +11,7 @@ import { continuePrompt, notStopped, stoppedTask } from './task-limits.ts'
 import { changeComputer } from './computer.ts'
 import { db, transaction } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
+import { failureText, sparing, systemLog } from './system-log.ts'
 
 const scope = z.enum(['chat', 'rename', 'cancel', 'computer', 'work', 'history', 'delete', 'clipboard'])
 type Access = { id: string; agents: string[] | null; scopes: string[]; templates: string[] }
@@ -26,19 +27,35 @@ async function readAccess(hash: string, client?: PoolClient) {
 
 async function useKey(hash: string, permission: string, agent: string | undefined, action: (key: Access, client: PoolClient) => Promise<unknown>) {
   const client = await db.connect()
+  // What a key changed goes into the system log as part of the audit trail. Reading does not. A request that failed
+  // goes in under another name and only a few times a minute for each key: anyone who has the address can send
+  // requests that are refused, and they must not use up the room a key's real changes are recorded in.
+  const record = (level: 'info' | 'warn', key?: string, message?: string) => {
+    if (permission === 'read' || permission === 'history') return
+    if (level === 'info') return systemLog('info', 'mcp.request', { key, permission, agent })
+    const written = sparing('mcp:' + (key ?? ''))
+    if (written) {
+      systemLog('warn', 'mcp.failed', written === true ? { key, permission, agent, message }
+        : { key, message: 'More requests with this key failed in this minute. They are not written one by one.' })
+    }
+  }
+  let id: string | undefined
   try {
     await client.query('BEGIN')
     const key = await readAccess(hash, client)
+    id = key?.id
     if (!key || (permission !== 'read' && !key.scopes.includes(permission)) || (agent && key.agents && !key.agents.includes(agent))) {
       throw new Error('MCP key does not permit this operation')
     }
     const result = await action(key, client)
     await client.query('COMMIT')
+    record('info', id)
     return content(result)
   } catch (failure) {
     await client.query('ROLLBACK')
     const message = (failure as { code?: string }).code === '23505' ? 'This agent already has an active run or this request ID is already in use'
       : failure instanceof RuntimeError ? failure.message : 'MCP operation unavailable'
+    record('warn', id, failure instanceof RuntimeError || (failure as { code?: string }).code === '23505' ? message : failureText(failure))
     return { ...content({ error: message }), isError: true }
   } finally { client.release() }
 }

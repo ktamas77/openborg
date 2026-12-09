@@ -27,6 +27,8 @@ import { runtime, RuntimeError } from './runtime.ts'
 import { managedRelay, relayRoute } from './managed-cloud.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
 import { maintainVaultAudit, vaultAuditRetentionDays } from './audit-retention.ts'
+import { failureText, logChanged, logCleared, logService, systemLog } from './system-log.ts'
+import { openborgVersion } from './version.ts'
 import { importSlackAttachments, queueSlackRun, reactToSlackTask, slackTaskAllowed, slackThreadReactions, updateSlackRunSession } from './slack-events.ts'
 
 type Run = {
@@ -43,8 +45,12 @@ const auditRetentionDays = vaultAuditRetentionDays(process.env.OPENBORG_VAULT_AU
 const relay = managedRelay()
 const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, openrouter: runOpenRouter, compatible: runCompatible }
 const terminate = () => shutdown.abort()
-process.on('SIGTERM', terminate)
-process.on('SIGINT', terminate)
+logService('dispatcher', terminate)
+// A part of the loop that fails is written down once, and once more when it works again. A stop ends them all and is no failure.
+const watched = <T>(part: string, work: Promise<T>) => work.then(result => {
+  if (logCleared(part)) systemLog('info', part + '.recovered')
+  return result
+}, failure => { if (!shutdown.signal.aborted && logChanged(part, 'failed')) systemLog('error', part + '.failed', { message: failureText(failure) }) })
 
 async function execute(run: Run) {
   const base = '/agents/' + run.agent_id
@@ -75,6 +81,11 @@ async function execute(run: Run) {
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
+  const began = Date.now()
+  systemLog('info', 'task.started', {
+    run: run.id, agent: run.agent_id, provider: run.provider, model: run.model, attempt: run.ready_attempts,
+    source: run.automation_id ? 'automation' : run.mcp_key_id ? 'mcp' : run.slack_binding ? 'slack' : run.team_path.length ? 'agent' : 'owner',
+  })
   let preparing = !!(run.automation_id || run.mcp_key_id || run.slack_binding || run.team_path.length)
   // The runtime frees a run lease that stops being renewed, so a task of any length keeps renewing its own.
   const renewal = setInterval(() => {
@@ -257,7 +268,7 @@ async function execute(run: Run) {
         await runtime(leasePath, 'DELETE')
       } catch {
         await sleep(250)
-        await runtime(leasePath, 'DELETE').catch(() => console.error('Could not release agent computer lease'))
+        await runtime(leasePath, 'DELETE').catch(failure => systemLog('warn', 'computer.lease-kept', { agent: run.agent_id, message: failureText(failure) }))
       }
     }
     await recoverApprovals(run.id)
@@ -285,6 +296,11 @@ async function execute(run: Run) {
         AND ((a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL) OR b.id IS NOT NULL)
       ON CONFLICT DO NOTHING
     `, [run.id, output, status, error ? filter.redact(error) : null, run.ready_attempts, limitReached ?? null, question ? JSON.stringify(question) : null])
+    // The reason is one of the fixed sentences above, never what a provider or a tool sent back.
+    systemLog(status === 'completed' || status === 'cancelled' ? 'info' : 'warn', 'task.ended', {
+      run: run.id, agent: run.agent_id, status, seconds: Math.round((Date.now() - began) / 1000), limit: limitReached,
+      reason: error && filter.redact(error), asked: !!question || undefined,
+    })
   }
 }
 
@@ -294,6 +310,7 @@ try {
   const hold = await lock.query('SELECT pg_try_advisory_lock(4107201) AS held')
   if (!hold.rows[0].held) throw new Error('Another dispatcher is active')
   lock.on('error', terminate)
+  systemLog('info', 'service.started', { version: openborgVersion })
   await recoverApprovals()
   await db.query("UPDATE notification_outbox SET state='uncertain',error='Dispatcher stopped before delivery was confirmed' WHERE state='sending'")
   const orphans = await db.query<{ agent_id: string }>("SELECT DISTINCT agent_id FROM runs WHERE status='running'")
@@ -349,16 +366,14 @@ try {
       if (Date.now() >= nextScheduleCheck) {
         nextScheduleCheck = Date.now() + 1000
         if (!catalogRefresh) {
-          catalogRefresh = refreshDueCatalogs(shutdown.signal, catalogStartup)
-            .catch(() => console.error('Model catalog refresh unavailable'))
+          catalogRefresh = watched('model-catalog', refreshDueCatalogs(shutdown.signal, catalogStartup))
             .finally(() => { catalogRefresh = undefined })
           catalogStartup = false
         }
-        if (!notification) notification = deliverNotification(shutdown.signal)
-          .catch(() => console.error('Notification delivery unavailable'))
+        if (!notification) notification = watched('notifications', deliverNotification(shutdown.signal))
           .finally(() => { notification = undefined })
-        await scheduleDue().catch(() => console.error('Automation schedule unavailable'))
-        await queueSlackRun().catch(() => console.error('Slack queue unavailable'))
+        await watched('schedules', scheduleDue())
+        await watched('slack-queue', queueSlackRun())
       }
       while (active.size < concurrency && !shutdown.signal.aborted) {
         const next = await db.query<Run>(`
@@ -391,14 +406,15 @@ try {
         `)
         const run = next.rows[0]
         if (!run) break
-        active.set(run.id, execute(run).catch(() => {
-          console.error('Run state could not be saved')
+        active.set(run.id, execute(run).catch(failure => {
+          systemLog('error', 'task.not-saved', { run: run.id, agent: run.agent_id, message: failureText(failure) })
           terminate()
           process.exitCode = 1
         }).finally(() => active.delete(run.id)))
       }
-    } catch {
-      console.error('Run queue unavailable')
+      if (logCleared('task-queue')) systemLog('info', 'task-queue.recovered')
+    } catch (failure) {
+      if (!shutdown.signal.aborted && logChanged('task-queue', 'failed')) systemLog('error', 'task-queue.failed', { message: failureText(failure) })
     }
     await sleep(400, undefined, { signal: shutdown.signal }).catch(() => {})
   }

@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import pg, { type PoolClient } from 'pg'
 import { providerIds } from './providers.ts'
+import { failureText, systemLog } from './system-log.ts'
 
 // PostgreSQL's JIT compiled the conversation query on every call. That took about 700 ms for a query that runs in under 1 ms.
 export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: '-c jit=off' })
-db.on('error', () => console.error('Database connection lost'))
+db.on('error', failure => systemLog('error', 'database.connection-lost', { message: failureText(failure) }))
 
 export async function transaction<T>(action: (client: PoolClient) => Promise<T>) {
   const client = await db.connect()

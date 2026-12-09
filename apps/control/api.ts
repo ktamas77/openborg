@@ -33,7 +33,10 @@ import { desktopDownloads } from './desktop-downloads.ts'
 import { slackRoutes } from './slack-events.ts'
 import { slackWorkspaceRoutes } from './slack-workspaces.ts'
 import { managedSettings, sharedKeys, SharedKeysError } from './managed-cloud.ts'
+import { failureText, logChanged, logCleared, logFolder, logService, readSystemLog, sparing, systemLog } from './system-log.ts'
 
+// Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
+logService('api', () => process.exit(0))
 const app = Fastify({ bodyLimit: 32 * 1024 })
 const publicOrigin = new URL(process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080').origin
 const ownerPassword = process.env.OPENBORG_PASSWORD
@@ -106,10 +109,17 @@ async function recoverLifecycleChanges() {
         try {
           if (halt_state === 'deleting') await finishAgentDeletion(id)
           else await finishStop(id)
-        } catch { console.error('Will retry agent lifecycle operation', id, halt_state) }
+          logCleared('lifecycle:' + id)
+        } catch (failure) {
+          // The workspace shows this agent's computer as starting until the operation goes through.
+          if (logChanged('lifecycle:' + id, halt_state)) {
+            systemLog('warn', halt_state === 'deleting' ? 'agent.delete-delayed' : 'agent.stop-delayed', { agent: id, message: failureText(failure) })
+          }
+        }
       }))
-    } catch {
-      console.error('Could not check pending agent lifecycle operations')
+      logCleared('lifecycle')
+    } catch (failure) {
+      if (logChanged('lifecycle', 'failed')) systemLog('error', 'agent.lifecycle-check-failed', { message: failureText(failure) })
     }
   }
 }
@@ -119,8 +129,33 @@ app.setErrorHandler((err, request, reply) => {
   if (err instanceof RuntimeError) return reply.code(err.status).send({ error: err.message })
   const error = err as { code?: string; statusCode?: number }
   if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: 'Invalid request' })
-  request.log.error({ code: error.code }, 'Request failed')
+  systemLog('error', 'request.failed', { method: request.method, route: request.routeOptions.url, code: error.code, message: failureText(err) })
   return reply.code(500).send({ error: 'Request failed' })
+})
+// The owner's sign-ins and requests, by route. What a request carried is never written down.
+const signIns: Record<string, string> = { '/api/login': 'password', '/api/passkeys/auth/finish': 'passkey' }
+const signedIn = new WeakSet<object>()
+// Anyone who can reach the sign-in page can fail to sign in. A few failures a minute are written one by one and
+// the rest are not, so that they cannot use up the day's file and hide the owner's own sign-ins and requests.
+function signInFailed(method: string, status: number) {
+  const written = sparing('sign-in')
+  if (written) {
+    systemLog('warn', 'owner.sign-in-failed', written === true ? { method, status }
+      : { message: 'More sign-ins failed in this minute. They are not written one by one.' })
+  }
+}
+app.addHook('onResponse', async (request, reply) => {
+  const route = request.routeOptions.url
+  const status = reply.statusCode
+  if (route && signIns[route]) return status < 400 ? systemLog('info', 'owner.signed-in', { method: signIns[route] }) : signInFailed(signIns[route], status)
+  // Requests from someone who is not signed in change nothing and are not the owner's, so they are not written.
+  if (!route || !signedIn.has(request)) return
+  if (route === '/api/logout') return systemLog('info', 'owner.signed-out')
+  // Reading is not recorded, except taking a copy of an agent or of the settings out of the installation.
+  if ((request.method === 'GET' || request.method === 'HEAD') && !route.endsWith('/export')) return
+  systemLog(status < 400 ? 'info' : 'warn', 'api.request', {
+    method: request.method, route, status, agent: route.startsWith('/api/agents/:id') ? (request.params as { id?: string }).id : undefined,
+  })
 })
 app.addHook('onRequest', async (request, reply) => {
   reply.header('X-Content-Type-Options', 'nosniff').header('X-Frame-Options', 'DENY')
@@ -139,9 +174,9 @@ app.addHook('onRequest', async (request, reply) => {
   if (request.method !== 'GET' && request.headers.origin !== publicOrigin) {
     return reply.code(403).send({ error: 'Request origin rejected' })
   }
-  if (!publicPaths.has(path) && !await sessionExpiry(hashSession(request.headers.cookie))) {
-    return reply.code(401).send({ error: 'Sign in required' })
-  }
+  if (publicPaths.has(path)) return
+  if (!await sessionExpiry(hashSession(request.headers.cookie))) return reply.code(401).send({ error: 'Sign in required' })
+  signedIn.add(request)
 })
 
 const publicPaths = new Set(['/api/login', '/api/passkeys/auth/start', '/api/passkeys/auth/finish', googleCallback])
@@ -181,6 +216,12 @@ app.get('/health', async () => {
   await db.query('SELECT 1')
   return { ready: true, version: openborgVersion }
 })
+app.get('/api/system-log', async request => readSystemLog(logFolder, z.object({
+  query: z.string().max(200).default(''),
+  agent: z.union([z.literal(''), z.uuid()]).default(''),
+  problems: z.enum(['', '1']).default('').transform(Boolean),
+  before: z.union([z.literal(''), z.iso.datetime()]).default(''),
+}).parse(request.query)))
 
 teamworkRoutes(app)
 
@@ -579,4 +620,5 @@ app.server.on('upgrade', async (req, socket, head) => {
 await migrate()
 await app.register(staticFiles, { root: fileURLToPath(new URL('../web/dist', import.meta.url)) })
 await app.listen({ host: '0.0.0.0', port: 4080 })
+systemLog('info', 'service.started', { version: openborgVersion })
 void recoverLifecycleChanges()

@@ -67,6 +67,15 @@ Custom MCP requires an owner-configured endpoint allowlist and HTTPS. The broker
 
 Vault audit records are retained by default. Operators can set a retention period for the live audit history and apply separate retention to exported archives and backups. [Vault audit retention](DEPLOYMENT.md#vault-audit-retention)
 
+The [system log](DEPLOYMENT.md#system-log) records what the installation did, for the signed-in owner to read. Its rules:
+
+- An entry holds no prompt, reply, request body, query string, file, or screen content. A request appears as its method, its route pattern, and its status. An agent, a task, and an MCP key appear by ID.
+- An error’s message is kept, because it is the reason something failed. Before it is written, the values of the service’s own secret settings, the password inside an address, bearer tokens, and provider, Slack, and GitHub tokens of a known shape are replaced, line breaks are removed, and the text is cut at 600 characters. A task’s reason is one of OpenBorg’s own fixed sentences with the provider key filtered out, never what a provider or a tool returned.
+- The reason a computer gives when it exits comes from inside the agent’s computer. It is treated as untrusted text: one line, cleaned and cut the same way, and shown as plain text.
+- Requests from someone who is not signed in are not written. Failed sign-ins are written at most five times a minute, followed by one note, and so are the failed requests of each MCP key. The last quarter of a day’s file takes only sign-ins, the owner’s requests, what an MCP key changed, and service starts and stops. A repeating fault, a stranger’s requests, or a key’s refused requests therefore cannot use up the space for those entries, and no day’s file grows past its limit. The owner, or a key that is allowed to change things, can still fill a day’s file with real changes. The file then ends with `log.full` and takes nothing more that day.
+- A sign-in is recorded without a source address. Use the reverse proxy’s access log when you need one.
+- The files sit in a Docker volume that only the three services mount. Anyone with Docker access on the host can read them, as they can read the database. A log collector you add receives the same entries, so give it the trust you give the host.
+
 The browser image provides bookmarks to official extension listings. Extensions installed by the owner run in the selected profile with the permissions approved during installation. An extension can access site data according to those permissions.
 
 Workspace transfers use owner-authenticated routes and are scoped to one running agent. Downloads are regular top-level files served as attachments. The guest helper refuses symbolic links and overwrites and bounds transfer size. Uploaded files are untrusted agent inputs.
