@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
+import { connect } from 'node:net'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, devices, webkit } from 'playwright-core'
@@ -1146,6 +1147,28 @@ test('the system log records sign-ins, requests, computers and tasks, and the ow
   // Entries from before this test belong to the other tests, so everything below looks at this test's own.
   const mine = async (query = '') => (await request('/api/system-log?' + query)).entries.filter(entry => entry.time >= started)
   await waitFor(async () => (await mine('agent=' + agent.id)).some(entry => entry.event === 'task.ended'), 'the task in the system log')
+
+  // A change is recorded when it is carried out, not when its reply has been read. A client that hangs up as soon
+  // as it has sent the request must not get a change past the log.
+  const session = (await signIn(ownerPassword)).headers.get('set-cookie').split(';')[0]
+  const hangUp = name => new Promise((resolve, reject) => {
+    const { hostname, port } = new URL(origin)
+    const body = JSON.stringify({ name })
+    const socket = connect(Number(port), hostname, () => socket.write(
+      `POST ${base}/name HTTP/1.1\r\nHost: ${hostname}:${port}\r\nOrigin: ${origin}\r\nCookie: ${session}\r\n` +
+      `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,
+      () => setImmediate(() => { socket.destroy(); resolve() })))
+    socket.on('error', reject)
+  })
+  const unheard = 'Renamed and hung up ' + Date.now()
+  await waitFor(async () => {
+    await hangUp(unheard)
+    await sleep(300)
+    return (await request('/api/agents')).find(item => item.id === agent.id).name === unheard
+  }, 'a rename sent on a connection that hangs up')
+  await waitFor(async () => (await mine('agent=' + agent.id)).some(entry => entry.route === '/api/agents/:id/name'),
+    'the rename nobody waited for in the system log', 10000)
+  await request(base + '/name', { name: agent.name })
 
   const entries = await mine()
   const find = (event, match = {}) => entries.find(entry => entry.event === event && Object.entries(match).every(([key, value]) => entry[key] === value))

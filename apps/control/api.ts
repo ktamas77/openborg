@@ -3,7 +3,7 @@ import type { Duplex } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { PoolClient } from 'pg'
-import Fastify, { type FastifyReply } from 'fastify'
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import staticFiles from '@fastify/static'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
@@ -144,7 +144,13 @@ function signInFailed(method: string, status: number) {
       : { message: 'More sign-ins failed in this minute. They are not written one by one.' })
   }
 }
-app.addHook('onResponse', async (request, reply) => {
+// Recorded when the answer is decided, not when it has been read. Fastify reports a finished response only after
+// the whole reply was written, so a client that hung up as soon as it had sent a change left no entry for it.
+app.addHook('onSend', async (request, reply, payload) => {
+  recordRequest(request, reply)
+  return payload
+})
+function recordRequest(request: FastifyRequest, reply: FastifyReply) {
   const route = request.routeOptions.url
   const status = reply.statusCode
   if (route && signIns[route]) return status < 400 ? systemLog('info', 'owner.signed-in', { method: signIns[route] }) : signInFailed(signIns[route], status)
@@ -156,7 +162,7 @@ app.addHook('onResponse', async (request, reply) => {
   systemLog(status < 400 ? 'info' : 'warn', 'api.request', {
     method: request.method, route, status, agent: route.startsWith('/api/agents/:id') ? (request.params as { id?: string }).id : undefined,
   })
-})
+}
 app.addHook('onRequest', async (request, reply) => {
   reply.header('X-Content-Type-Options', 'nosniff').header('X-Frame-Options', 'DENY')
     .header('X-Robots-Tag', 'noindex, nofollow')
