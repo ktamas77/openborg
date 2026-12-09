@@ -65,11 +65,12 @@ async function drivePhone(phone, computer, useClipboard = false) {
   await mobileTerminal.locator('.xterm-helper-textarea').focus()
   // The remote Chromium navigation can finish after the terminal tab opens.
   const browserState = "state=$(printf '{}' | socat -T 1 - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down)"
-  await phone.keyboard.type(`for attempt in {1..40}; do ${browserState}; if [[ "$state" == *"OpenBorg Fixture"* ]]; then printf '%s\\n' "$state"; break; fi; sleep 0.5; done`)
+  // When the page never shows up, the last thing the browser reported goes to the terminal, where the failure below reads it.
+  await phone.keyboard.type(`for attempt in {1..40}; do ${browserState}; if [[ "$state" == *"OpenBorg Fixture"* ]]; then printf '%s\\n' "$state"; break; fi; sleep 0.5; done; [[ "$state" == *"OpenBorg Fixture"* ]] || printf 'Not loaded: %s\\n' "$state"`)
   await phone.keyboard.press('Enter')
   await mobileTerminal.getByText(/"title":"OpenBorg Fixture"/).waitFor().catch(async failure => {
-    failure.message += '\nTerminal: ' + (await mobileTerminal.innerText().catch(() => 'unreadable')).replace(/\s+/g, ' ').slice(-500)
-    throw failure
+    // A Playwright error prints the stack it was made with, so what the terminal showed goes into a new error.
+    throw new Error(failure.message + '\nTerminal: ' + (await mobileTerminal.innerText().catch(() => 'unreadable')).replace(/\s+/g, ' ').slice(-700), { cause: failure })
   })
   await computer.getByRole('button', { name: 'Release control' }).tap()
   await computer.getByRole('button', { name: 'Exit expanded view' }).tap()
