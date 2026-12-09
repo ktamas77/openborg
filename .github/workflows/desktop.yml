@@ -19,7 +19,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-    paths: ['apps/desktop/**', 'bin/verify-desktop-release', 'tests/desktop-package.test.mjs', 'tests/desktop-macos-package.sh', 'tests/linux-package-signing.sh', 'tests/windows-package-signing.ps1', '.github/workflows/desktop.yml']
+    paths: ['apps/desktop/**', 'bin/verify-desktop-release', 'tests/desktop-package.test.mjs', 'tests/desktop-update.test.mjs', 'tests/desktop-macos-package.sh', 'tests/linux-package-signing.sh', 'tests/windows-package-signing.ps1', '.github/workflows/desktop.yml']
     tags: ['v*']
 
 permissions:
@@ -150,6 +150,14 @@ jobs:
             rmdir "$mount_dir"
             trap 'rm -f "$key_path"' EXIT
           done
+          # An installed app updates from the archive, and macOS installs it only when it carries the same signature.
+          for archive in dist/*.zip; do
+            unpacked=$(mktemp -d)
+            ditto -x -k "$archive" "$unpacked"
+            codesign --verify --deep --strict "$unpacked/OpenBorg.app"
+            xcrun stapler validate "$unpacked/OpenBorg.app"
+            rm -rf "$unpacked"
+          done
       - name: Sign and verify Windows installer
         shell: pwsh
         if: env.BUILD_DESKTOP == 'true' && env.SIGNED == 'true' && env.SIGN_WINDOWS == 'true' && runner.os == 'Windows'
@@ -179,6 +187,13 @@ jobs:
       - name: Rehearse detached signing of the Linux installer
         if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true' && runner.os == 'Linux'
         run: bash ../../tests/linux-package-signing.sh dist/*.deb
+      - name: Rehearse a desktop update on Linux
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true' && runner.os == 'Linux'
+        working-directory: .
+        timeout-minutes: 20
+        run: |
+          npm ci
+          xvfb-run -a node --test tests/desktop-update.test.mjs
       - name: Install and launch macOS desktop package
         if: env.BUILD_DESKTOP == 'true' && runner.os == 'macOS'
         working-directory: .
@@ -189,6 +204,10 @@ jobs:
           npm ci
           npm run build
           bash tests/desktop-macos-package.sh "${installers[0]}"
+      - name: Rehearse a desktop update on macOS
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true' && runner.os == 'macOS'
+        working-directory: .
+        run: node --test tests/desktop-update.test.mjs
       - name: Rehearse Authenticode signing of the Windows installer
         timeout-minutes: 3
         if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true' && runner.os == 'Windows' && runner.environment == 'github-hosted'
@@ -218,6 +237,12 @@ jobs:
           npm run build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test tests/desktop-package.test.mjs
+      - name: Rehearse a desktop update on Windows
+        if: env.BUILD_DESKTOP == 'true' && env.SIGNED != 'true' && runner.os == 'Windows' && runner.environment == 'github-hosted'
+        shell: pwsh
+        working-directory: .
+        timeout-minutes: 20
+        run: node --test tests/desktop-update.test.mjs
       - name: Test Windows desktop reconnect against a Linux worker
         if: env.BUILD_DESKTOP == 'true' && runner.os == 'Windows' && runner.environment == 'github-hosted'
         shell: pwsh
@@ -267,6 +292,7 @@ jobs:
           name: desktop-${{ matrix.runner }}
           path: |
             apps/desktop/dist/*.dmg
+            apps/desktop/dist/*.zip
             apps/desktop/dist/*.deb
             apps/desktop/dist/*.exe
             apps/desktop/dist/*.asc
@@ -289,12 +315,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          OPENBORG_UPDATE_SIGNING_KEY: ${{ secrets.OPENBORG_UPDATE_SIGNING_KEY }}
         run: |
           test "$TAG" = "v$(node -p "require('./apps/desktop/package.json').version")"
           flags=(--prerelease)
           title="OpenBorg $TAG desktop preview"
           notes="The Windows installer is unsigned."
-          assets=(packages/*.dmg packages/*.deb packages/*.exe)
+          # What an installed app reads to find this release's installer for its platform.
+          node apps/desktop/release-metadata.cjs packages "${TAG#v}"
+          # OpenBorg's signature over each installer an app updates from. The app installs nothing without it, and
+          # the command checks every signature with the public key the app is built with before anything is published.
+          node apps/desktop/update-signature.cjs packages "${TAG#v}"
+          assets=(packages/*.dmg packages/*.zip packages/*.deb packages/*.exe packages/latest*.yml packages/*.zip.sig packages/*.exe.sig packages/*.deb.sig)
           if [[ "$SIGNED" == true ]]; then
             test -f packages/OpenBorg-Linux-key.asc
             compgen -G 'packages/*.deb.asc'

@@ -12,6 +12,16 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 - Each computer carries the installation it belongs to, so a second installation on the same Docker leaves it alone. Its home and workspace volumes carry the agent they belong to.
 - The OpenBorg images carry a label, and `bin/openborg install` removes the OpenBorg images a rebuild replaced. After an upgrade with `docker compose pull`, run `docker image prune --force --filter label=org.openborg.image` to do the same.
 - The system log records `computers.stopped-with-openborg`.
+## 1.22.0
+
+2026-12-09
+
+- Update the desktop app from inside the app. An installed app asks the OpenBorg releases for a newer version when it starts and every six hours. When one is out, it shows a system notification, and the launcher and the menu offer **Update to …** (the **OpenBorg** menu on macOS, **Help** on Windows and Linux). **Update** downloads it and **Restart Now** installs it. **Later** leaves it ready under **Restart to Update** in the menu and the launcher. Nothing is downloaded or installed until you choose **Update**. **Check for Updates…** in the same places asks at once.
+- The launcher shows the installed version.
+- An update installs only with OpenBorg’s own signature. The release workflow signs each installer an app updates from with an Ed25519 key that only it holds, and publishes the signature beside it. The app checks the downloaded installer against that signature with the public key it was built with, on macOS, Windows and Linux, before anything is installed. A changed installer, a changed `latest*.yml`, or a signed installer of an older version offered as a newer one is refused. Each download is also checked against the SHA-512 digest the release publishes, and macOS installs an update only when it carries the same Developer ID signature as the installed app. If a download is damaged or cut off, the app says so and keeps running on its version. Saved server addresses and sign-ins stay, and agents keep running on the server.
+- Releases now also carry a `.zip` of the macOS app for each CPU type and the `latest-mac.yml`, `latest.yml` and `latest-linux.yml` files that installed apps read.
+- Apps older than 1.22.0 cannot update themselves. Install 1.22.0 or newer once from the release page.
+- Known limits: the Windows installer is still unsigned, so Windows shows its unknown-publisher warning on a first install. A Linux update installs through the system’s administrator prompt. Someone who can change the release workflow or read its secrets can sign an update. CI rehearses a whole update on Apple Silicon and Intel Macs, Ubuntu and Windows against a local release. No update has run against a published release yet.
 
 ## 1.21.0
 

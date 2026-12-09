@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -32,6 +32,10 @@ test('the installed desktop client opens the OpenBorg workspace', { timeout: 600
 
   electron = await _electron.launch({ executablePath, args: ['--user-data-dir=' + profile], chromiumSandbox: true })
   const launcher = await electron.firstWindow()
+  // The installed app updates itself from the OpenBorg releases.
+  const resources = await electron.evaluate(() => process.resourcesPath)
+  assert.match(await readFile(join(resources, 'app-update.yml'), 'utf8'), /^provider: github$/m)
+  await launcher.getByText(/^Version \d+\.\d+\.\d+$/).waitFor()
   await launcher.getByLabel('Server address').fill(origin)
   const opening = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
