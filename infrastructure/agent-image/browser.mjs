@@ -54,10 +54,11 @@ browser.on('page', watchPage)
 for (const page of browser.pages()) watchPage(page)
 await (browser.pages()[0] ?? await browser.newPage()).evaluate(() => document.readyState)
 // When the computer runs out of memory the kernel ends Chromium or one of its pages, and its count is the only trace.
-browser.on('close', async () => {
+const closedByItself = async () => {
   const ended = Number(/^oom_kill (\d+)/m.exec(await readFile('/sys/fs/cgroup/memory.events', 'utf8').catch(() => ''))?.[1] ?? 0)
   giveUp('The browser closed.' + (ended ? ' The computer ran out of memory, and ' + ended + ' of its programs were ended.' : ''))
-})
+}
+browser.on('close', closedByItself)
 const socketPath = process.env.XDG_RUNTIME_DIR + '/browser.sock'
 const server = createServer({ allowHalfOpen: true }, socket => {
   socket.setTimeout(24000, () => socket.destroy())
@@ -104,9 +105,11 @@ server.listen(socketPath, async () => {
   await chmod(socketPath, 0o600)
   await writeFile(process.env.XDG_RUNTIME_DIR + '/ready', '')
 })
-// Close Chromium through Playwright so profile data is flushed before the container stops.
+// Close Chromium through Playwright so profile data is flushed before the container stops. Only this program's own
+// listener comes off. Playwright waits on one of its own for the close to finish, and with every listener removed
+// the close never returned: Chromium was gone in a moment, and Docker killed the computer ten seconds later.
 process.once('SIGTERM', async () => {
-  browser.removeAllListeners('close')
+  browser.off('close', closedByItself)
   await browser.close()
   process.exit()
 })
