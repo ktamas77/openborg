@@ -2,6 +2,17 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.24.0
+
+2026-12-09
+
+- Agent computers stop when OpenBorg stops. Until now `docker compose stop` left them running, and they kept using processors and memory with nothing to show them. Their homes, workspaces and browser profiles stay, and each one starts again when a task needs it or the owner chooses **Start**.
+- Computers no longer come back by themselves when Docker or the host restarts. A computer still restarts by itself when its desktop fails, such as when its browser runs out of memory, and the workspace still says so. Existing computers switch on their next start.
+- Restarting the runtime manager, as `docker compose up -d runtime` does after you change the computer limits, stops the running computers too, and their open pages are gone.
+- Each computer carries the installation it belongs to, so a second installation on the same Docker leaves it alone. Its home and workspace volumes carry the agent they belong to.
+- The OpenBorg images carry a label, and `bin/openborg install` removes the OpenBorg images a rebuild replaced. After an upgrade with `docker compose pull`, run `docker image prune --force --filter label=org.openborg.image` to do the same.
+- The system log records `computers.stopped-with-openborg`.
+
 ## 1.21.0
 
 2026-12-09

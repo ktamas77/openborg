@@ -41,6 +41,8 @@ services:
     <<: *application
     user: "0:0"
     command: ["node", "apps/runtime-manager/manager.ts"]
+    # Time to stop the agent computers, which get ten seconds each, before Docker ends the runtime manager.
+    stop_grace_period: 40s
     environment:
       OPENBORG_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-openborg}
       OPENBORG_COMPUTER_MEMORY_MB: ${OPENBORG_COMPUTER_MEMORY_MB:-}

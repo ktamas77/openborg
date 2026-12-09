@@ -30,7 +30,7 @@ The third command creates `.env` readable only by you and refuses to replace an 
   ```
 
   `compose.cloudflare.yml` and `compose.tailscale.yml` in the same folder work the same way. The README’s [ingress table](../README.md#deploy-on-your-server) lists what each needs.
-- **Upgrades.** Take a backup, download the new release’s `compose.yaml` over the old one, then run `docker compose pull` and `docker compose up -d`. `.env`, the database, and every agent’s home and workspace stay in place. Restart an agent’s computer to move it to the new desktop image. Features that need the new image, such as the desktop clipboard in 1.9.0, ask for that restart. A computer that never finished starting is moved to the new image by its next start, without a restart.
+- **Upgrades.** Take a backup, download the new release’s `compose.yaml` over the old one, then run `docker compose pull` and `docker compose up -d`. Then `docker image prune --force --filter label=org.openborg.image` removes the OpenBorg images the upgrade replaced; Docker keeps any image a container still uses. `bin/openborg install` does this by itself. Images from before 1.24.0 carry no such label; remove those with `docker image prune` once nothing else on the host needs its untagged images. `.env`, the database, and every agent’s home and workspace stay in place. Restart an agent’s computer to move it to the new desktop image. Features that need the new image, such as the desktop clipboard in 1.9.0, ask for that restart. A computer that never finished starting is moved to the new image by its next start, without a restart.
 - **What needs a checkout.** `bin/openborg` provides backup, restore, off-site backup, file sync, storage quotas, and cloud provisioning. Clone the repository at the same release tag to use it against this installation.
 
 The images are built by the **Docker images** workflow from the tagged commit. On each architecture it builds both images, installs from them with the release’s `compose.yaml`, and has an agent complete a task before anything is pushed. After pushing, a clean runner on each architecture repeats the commands above against Docker Hub. The release notes list each image’s digest, and `SHA256SUMS` covers `compose.yaml`. The workflow needs a Docker Hub access token with read and write access in the `DOCKERHUB_TOKEN` repository secret.
@@ -51,6 +51,8 @@ The workspace shows a running computer’s processor use and its memory against 
 
 To give one agent’s computer more, as for an agent that works on a large site, open **Agent settings → Computer memory** and choose an amount. A computer that is almost full also shows **More memory** below the desktop. More memory reaches a running computer at once, without a restart, so its open pages stay. Less memory applies when the computer next starts. **Server default** goes back to what every computer gets. The amounts offered go up to what Docker has, and an MCP key with **Start and stop computers and choose their memory** can set any amount from 1,024 MB up to that with `set_computer_memory`. The system log records each change as `computer.memory-set`. The choice is part of the agent’s export and of a backup.
 
+Computers belong to OpenBorg. When OpenBorg stops, for example with `docker compose stop` or when the runtime manager restarts, it stops every running computer of the installation, so none keeps using the host unseen. A computer restarts by itself only when its desktop fails, as when its browser runs out of memory. It does not come back when Docker or the host restarts; it starts when a task needs it or when you choose **Start**. Each computer is labelled with its installation, so a second installation on the same Docker keeps its own. The system log records the stop as `computers.stopped-with-openborg`.
+
 To give every computer more, set these in `.env` and run `docker compose up -d runtime`:
 
 | Setting | Meaning |
@@ -58,7 +60,7 @@ To give every computer more, set these in `.env` and run `docker compose up -d r
 | `OPENBORG_COMPUTER_MEMORY_MB` | Memory for one computer in megabytes, a whole number from 1024 to 262144. The default is 1536. |
 | `OPENBORG_COMPUTER_CPUS` | Processors for one computer, from 1 to 256, such as `2` or `1.5`. The default is 2. |
 
-A computer that exists gets the new limits the next time it is started or given a task. It is not rebuilt, so its home, browser profile, workspace, and open pages stay. Less memory is the exception: a running computer keeps what it has until it is stopped, because taking memory from it can end its browser.
+Applying them restarts the runtime manager, which stops the running computers. Each one gets the new limits when it starts again for a task or when you choose **Start**. It is not rebuilt, so its home, browser profile, and workspace stay; open pages do not.
 
 Count the memory for all computers that run at once against what Docker has, with about 400 MB for OpenBorg’s own services. On macOS and Windows, Docker runs containers in a Linux virtual machine with its own memory and processors. Docker Desktop sets them under **Settings → Resources** on macOS and through the WSL 2 settings on Windows. The host shows that machine as one process, such as `com.apple.Virtualization.VirtualMachine` on a Mac, a name every program that uses Apple’s virtual machines shares, or `vmmem` on Windows. Its use is that of everything running in Docker. **System load** shows OpenBorg’s part of it.
 
@@ -248,6 +250,7 @@ OpenBorg keeps a log of the installation itself. Open **Settings → System log*
 | `api.request` | The signed-in owner makes a request that changes something, or exports an agent or the settings. It holds the method, the route, the agent ID, and the status. |
 | `mcp.request`, `mcp.failed` | An MCP key changed something, with the key’s ID, the permission it used, and the agent. A request with a key failed or was refused, with the reason. At most five of those a minute are written for each key, followed by one note. Reading leaves no entry. |
 | `computer.start`, `computer.stop`, `computer.restart` | The runtime manager carried out that action, with the status afterwards. |
+| `computers.stopped-with-openborg` | The runtime manager stopped, and stopped the installation's running computers with it. `computers` is how many. |
 | `computer.shared-folder-removed` | The runtime manager restarted a computer before a task, because it still had the shared folder after the owner turned the folder off. |
 | `shared-folder.turned-off`, `shared-folder.turned-on` | The shared folder was turned off or on for all agents, by the owner or through an MCP key. The `mcp.request` entry beside it names the key. |
 | `computer.memory` | A computer’s memory reached nine tenths of its limit, with the megabytes used and the limit. It is written again only after the computer had dropped below eight tenths. |

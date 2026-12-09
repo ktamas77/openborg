@@ -4,6 +4,8 @@ WORKDIR /opt/openborg
 RUN npm install --no-save --omit=dev playwright-core@1.65.1
 
 FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c5cc2e384abcbb9d4
+# Lets an upgrade remove the OpenBorg images it replaced, and no others.
+LABEL org.openborg.image=agent
 RUN apt-get update && apt-get install -y --no-install-recommends \
     chromium ca-certificates curl dbus-x11 git imagemagick procps socat tini \
     x11vnc xauth xdotool xfce4 xfce4-terminal xsel xvfb \

@@ -14,7 +14,8 @@ import { openborgVersion } from '../control/version.ts'
 import { computerLimits, memoryRange, stillFull, usageFrom, withMemory, type Sample, type Usage } from '../control/computer-usage.ts'
 
 // Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
-logService('runtime', () => process.exit(0))
+// When OpenBorg stops, its computers stop with it, so none keeps using the host's processors and memory unseen.
+logService('runtime', () => void stopComputers().finally(() => process.exit(0)))
 const app = Fastify({ bodyLimit: 128 * 1024 })
 const docker = new Docker({ socketPath: '/var/run/docker.sock' })
 const ws = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 })
@@ -324,6 +325,21 @@ async function applyLimits(id: string, current: { State: { Running: boolean }; H
   return false
 }
 
+// Stops every running computer of this installation. Their homes, workspaces and browser profiles stay, and each one
+// starts again when a task or the owner needs it.
+async function stopComputers() {
+  const running = (await docker.listContainers({ filters: { label: ['org.openborg.agent'] } }))
+    .filter(item => (item.Labels['org.openborg.installation'] ?? item.Labels['com.docker.compose.project']) === project)
+  systemLog('info', 'computers.stopped-with-openborg', { computers: running.length })
+  await Promise.allSettled(running.map(item => docker.getContainer(item.Id).stop({ t: 10 })))
+}
+
+const project = process.env.OPENBORG_COMPOSE_PROJECT ?? 'openborg'
+
+// A computer restarts by itself when its desktop fails, such as when its browser runs out of memory. It does not
+// come back when Docker or the host restarts, so only OpenBorg starts it.
+const restartPolicy = { Name: 'on-failure' }
+
 async function start(id: string, resolution: string, profile: string, shared: SharedAccess, memory?: number | null) {
   await ensureNetwork(id)
   let current
@@ -334,6 +350,8 @@ async function start(id: string, resolution: string, profile: string, shared: Sh
   }
   const wanted = withMemory(limits, memory)
   if (current) await applyLimits(id, current, wanted)
+  // A computer made before 1.24.0 came back whenever Docker restarted.
+  if (current && current.HostConfig.RestartPolicy?.Name !== restartPolicy.Name) await computer(id).update({ RestartPolicy: restartPolicy })
   const desired = await docker.getImage(image).inspect()
   // A running computer keeps its image through an upgrade, so open pages survive. One that never became ready
   // has nothing to keep and is replaced, so that a fix in the newer image reaches a computer that is stuck.
@@ -343,9 +361,13 @@ async function start(id: string, resolution: string, profile: string, shared: Sh
     current = undefined
   }
   if (!current) {
+    // Labeled, so that what belongs to an agent can be found after its computer is gone. Docker keeps an existing
+    // volume as it is.
+    for (const kind of ['home', 'workspace']) await docker.createVolume({ Name: 'openborg-' + kind + '-' + id, Labels: { 'org.openborg.agent': id } })
     await docker.createContainer({
       name: 'openborg-agent-' + id, Image: desired.Id, User: desk,
-      Labels: { 'org.openborg.agent': id },
+      // The installation, so that another one on the same Docker leaves this computer alone.
+      Labels: { 'org.openborg.agent': id, 'org.openborg.installation': project },
       Env: ['OPENBORG_RESOLUTION=' + resolution, 'OPENBORG_PROFILE=' + profile, 'HTTP_PROXY=http://egress:3128', 'HTTPS_PROXY=http://egress:3128',
         'http_proxy=http://egress:3128', 'https_proxy=http://egress:3128'],
       HostConfig: {
@@ -358,7 +380,7 @@ async function start(id: string, resolution: string, profile: string, shared: Sh
           { Type: 'volume', Source: 'openborg-workspace-' + id, Target: workspace },
           ...(shared === 'off' ? [] : [{ Type: 'volume' as const, Source: sharedVolume, Target: sharedFolder, ReadOnly: shared === 'read' }]),
         ],
-        RestartPolicy: { Name: 'unless-stopped' },
+        RestartPolicy: restartPolicy,
         LogConfig: { Type: 'local', Config: { 'max-size': '2m', 'max-file': '2' } },
       },
     })
@@ -409,7 +431,6 @@ app.get<{ Params: { id: string } }>('/agents/:id', async request => {
 // plane names the agents, because computers of another installation on the same host carry the same label.
 app.post('/usage', async request => {
   const { agents } = z.object({ agents: z.array(idSchema).max(1000) }).parse(request.body)
-  const project = process.env.OPENBORG_COMPOSE_PROJECT ?? 'openborg'
   const [info, computers, services] = await Promise.all([
     docker.info(),
     docker.listContainers({ filters: { label: ['org.openborg.agent'] } }),

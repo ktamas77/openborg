@@ -32,6 +32,8 @@ install_local() {
     initialize_local_env
   fi
   docker compose up --build -d --wait
+  # The images this build replaced. Docker keeps any image a container still uses.
+  docker image prune --force --filter label=org.openborg.image >/dev/null || true
   printf '%s\n' 'Open http://localhost:4080 on a default installation.' 'The owner password and provider settings are in .env.'
 }
 
