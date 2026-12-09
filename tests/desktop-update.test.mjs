@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
-import { createReadStream } from 'node:fs'
+import { createReadStream, realpathSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
@@ -136,10 +136,11 @@ test('the packaged desktop app updates itself from a release and keeps working w
   } else {
     const folder = join(work, 'program')
     execFileSync(join(output, `OpenBorg-${installed}-${system.installer}`), ['/S', '/D=' + folder])
-    const executable = join(folder, 'OpenBorg.exe')
+    // Windows reports a running program by its long path, and the temporary folder may be named in the short 8.3 form.
+    const executable = join(realpathSync.native(folder), 'OpenBorg.exe')
     const powershell = command => execFileSync('powershell', ['-NoProfile', '-Command', command], { encoding: 'utf8' }).trim()
     app = {
-      executable, stop: ['powershell', ['-NoProfile', '-Command', `Get-Process | Where-Object { $_.Path -like '${folder}\\*' } | Stop-Process -Force`]],
+      executable, stop: ['powershell', ['-NoProfile', '-Command', `Get-Process | Where-Object { $_.Path -like '${dirname(executable)}\\*' } | Stop-Process -Force`]],
       // Windows numbers a version with four parts.
       version: async () => powershell(`(Get-Item -LiteralPath '${executable}').VersionInfo.ProductVersion`).split('.').slice(0, 3).join('.'),
       running: () => powershell(`Get-Process | Where-Object { $_.Path -eq '${executable}' } | Select-Object -ExpandProperty Id`),
