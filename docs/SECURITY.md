@@ -71,7 +71,7 @@ The browser image provides bookmarks to official extension listings. Extensions 
 
 Workspace transfers use owner-authenticated routes and are scoped to one running agent. Downloads are regular top-level files served as attachments. The guest helper refuses symbolic links and overwrites and bounds transfer size. Uploaded files are untrusted agent inputs.
 
-The desktop preview accepts HTTPS servers and loopback HTTP for local Docker. The workspace gets a sandboxed Chromium renderer with no Node.js access or launcher bridge. Navigation is restricted to the configured origin, pop-ups and device permissions are denied, and TLS certificate errors use Chromium defaults. Accessing an OpenBorg server through the desktop app still requires trusting that server.
+The desktop preview accepts HTTPS servers and loopback HTTP for local Docker. The workspace gets a sandboxed Chromium renderer with no Node.js access or launcher bridge. Navigation is restricted to the configured origin, and device permissions are denied. The workspace cannot open another window. A link to another site opens in the system browser, and only when it is an HTTP or HTTPS address without credentials. TLS certificate errors use Chromium defaults. Accessing an OpenBorg server through the desktop app still requires trusting that server.
 
 On OpenBorg Cloud machines the dispatcher holds a relay token instead of provider keys, and the API holds a separate token that can only list and assign the keys shared with that machine. Neither token reaches agent computers. The cloud relay receives the same prompts, tool results, and screenshots a provider would. Self-hosted installations leave these settings empty.
 

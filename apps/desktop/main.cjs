@@ -1,9 +1,9 @@
 'use strict'
 
-const { app, BrowserWindow, dialog, ipcMain, session } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { parseServer, sameOrigin } = require('./server.cjs')
+const { externalLink, parseServer, sameOrigin } = require('./server.cjs')
 
 app.enableSandbox()
 const securePreferences = { contextIsolation: true, nodeIntegration: false, sandbox: true }
@@ -11,8 +11,13 @@ const launcherURL = pathToFileURL(join(__dirname, 'launcher.html')).href
 let launcher
 let workspace
 
-function restrictNavigation(contents, allowed = () => false) {
-  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+function restrictNavigation(contents, allowed = () => false, origin) {
+  // Nothing opens another window here. A workspace link to another site opens in the system browser instead.
+  contents.setWindowOpenHandler(({ url }) => {
+    const link = origin && externalLink(url, origin)
+    if (link) shell.openExternal(link).catch(() => {})
+    return { action: 'deny' }
+  })
   for (const event of ['will-navigate', 'will-redirect', 'will-frame-navigate']) {
     contents.on(event, details => {
       if (!allowed(details.url)) details.preventDefault()
@@ -51,7 +56,7 @@ ipcMain.handle('openborg:connect', async (event, input) => {
   })
   workspace = window
   window.on('page-title-updated', event => event.preventDefault())
-  restrictNavigation(window.webContents, destination => sameOrigin(destination, url.origin))
+  restrictNavigation(window.webContents, destination => sameOrigin(destination, url.origin), url.origin)
   async function selectPasskey(_event, { frame, relyingPartyId, accounts }, select) {
     let credentialId
     try {

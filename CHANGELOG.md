@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.16.1
+
+- Open links from the desktop app in your browser. The installers, checksums, and release notes under **Settings → Desktop app**, pull request links in an agent’s Activity, and links in replies did nothing there, because the app lets nothing open another window. A link to another site now opens in the system browser, and the workspace window stays on your server.
+
 ## 1.16.0
 
 - Give each agent one conversation. A task reads the agent’s recent tasks whether they were asked in the workspace, over MCP, or in any thread of its Slack channel. A Slack thread used to read only its own thread, and sharing a conversation with the channel started a separate history. **Share new conversations in this channel** now only decides whether workspace and MCP turns are posted in the channel.

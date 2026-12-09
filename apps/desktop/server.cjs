@@ -22,4 +22,15 @@ function sameOrigin(input, origin) {
   }
 }
 
-module.exports = { parseServer, sameOrigin }
+// A workspace link the system browser may open: a web address on another site, with nothing a local program would handle.
+function externalLink(input, origin) {
+  try {
+    const url = new URL(input)
+    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && url.origin !== origin) return url.href
+  } catch {
+    // Not an address.
+  }
+  return undefined
+}
+
+module.exports = { externalLink, parseServer, sameOrigin }

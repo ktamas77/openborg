@@ -6,12 +6,14 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { _electron } from 'playwright-core'
+import { waitFor } from './owner-client.mjs'
 
 const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url))
 const desktop = new URL('../apps/desktop', import.meta.url)
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 
-test('the desktop client can watch and take over a Linux computer', { timeout: 120_000 }, async t => {
+// Starts the desktop app with its own profile, connects to the server, and signs in.
+async function openWorkspace(t) {
   const profile = await mkdtemp(join(tmpdir(), 'openborg-desktop-'))
   let electron
   t.after(async () => {
@@ -34,6 +36,37 @@ test('the desktop client can watch and take over a Linux computer', { timeout: 1
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   assert.equal((await signingIn).status(), 200, 'Owner sign-in')
   await page.getByLabel('Owner password').waitFor({ state: 'hidden' })
+  return { electron, page }
+}
+
+test('the desktop client opens links to other sites in the system browser', { timeout: 60_000 }, async t => {
+  const { electron, page } = await openWorkspace(t)
+  // Record what would reach the system browser instead of opening it.
+  await electron.evaluate(({ shell }) => {
+    globalThis.openedLinks = []
+    shell.openExternal = async link => { globalThis.openedLinks.push(link) }
+  })
+  const windows = electron.windows().length
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name: 'Desktop app', exact: true }).click()
+  const downloads = page.getByRole('dialog', { name: 'Desktop app', exact: true })
+  const opened = []
+  for (const name of ['Linux · Debian / Ubuntu', 'Release notes']) {
+    const link = downloads.getByRole('link', { name })
+    opened.push(await link.getAttribute('href'))
+    await link.click()
+  }
+  assert.ok(opened.every(link => link.startsWith('https://github.com/ktamas77/openborg/releases/')), opened.join(' '))
+  await waitFor(async () => (await electron.evaluate(() => globalThis.openedLinks)).length >= opened.length,
+    'the links to reach the system browser', 10_000)
+  assert.deepEqual(await electron.evaluate(() => globalThis.openedLinks), opened)
+  // The workspace stays where it was, and no extra window opened.
+  assert.equal(electron.windows().length, windows)
+  assert.equal(new URL(page.url()).origin, new URL(origin).origin)
+})
+
+test('the desktop client can watch and take over a Linux computer', { timeout: 120_000 }, async t => {
+  const { page } = await openWorkspace(t)
   assert.equal(await page.evaluate(() => typeof window.openborgLauncher), 'undefined')
 
   // Observe native sockets without proxying away the browser's session and Origin headers.
