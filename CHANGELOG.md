@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.15.0
+
+- Let an agent connected to a Slack channel keep notes too. Tasks from the channel and your own tasks read and update the same `/workspace/NOTES.md`, so the agent remembers what it learned wherever the task came from. Through 1.14 such an agent kept no notes. The members you allow in the channel can have the agent read or change the notes, as they can any other file in its workspace.
+
 ## 1.14.1
 
 - Let OpenAI, xAI, OpenRouter, and OpenAI-compatible models call several tools in one turn, as Claude and Gemini models already do. With these providers every tool call took a turn of its own, so keeping the checklist used up the task’s turn limit. With OpenAI’s `gpt-6.2-sol`, a five-step task limited to four turns now finishes three steps before it stops, where it finished one.

@@ -158,8 +158,9 @@ createServer(async (request, response) => {
     return openaiFixture(payload, response)
   }
   const { model, tools } = payload
-  // A task from a Slack thread belongs to an agent with a channel, which keeps no notes file.
-  if (tools.some(tool => tool.name === 'slack_react') && JSON.stringify(payload.system).includes('NOTES.md')) return response.writeHead(422).end()
+  // A task from a Slack thread works on the same computer as the owner's tasks and is told to keep the same notes file.
+  if (tools.some(tool => tool.name === 'slack_react') &&
+      !JSON.stringify(payload.system).includes('Keep what it should know in /workspace/NOTES.md')) return response.writeHead(422).end()
   // OpenBorg marks the instructions and the end of the conversation for prompt caching. Refuse a request whose marks are
   // anywhere else, then read it as plain text the way the rest of this fixture expects.
   const blocks = payload.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
@@ -346,9 +347,9 @@ createServer(async (request, response) => {
     const expected = { private: [], web: [], slack: ['web'], mcp: ['web', 'slack'], after: ['private'] }[from]
     if (!expected || JSON.stringify(earlier) !== JSON.stringify(expected.flatMap(source =>
       ['Conversation fixture ' + source, 'Conversation reply ' + source]))) return response.writeHead(422).end()
-    // This agent has a Slack channel, whose tasks share its workspace. None of its tasks is told to keep notes, the
-    // private ones included.
-    if (payload.system.includes('NOTES.md')) return response.writeHead(422).end()
+    // This agent has a Slack channel. Its tasks are told to keep notes wherever they came from: the workspace, the
+    // channel, or an MCP client.
+    if (!payload.system.includes('Keep what it should know in /workspace/NOTES.md')) return response.writeHead(422).end()
     if (from === 'web') await new Promise(resolve => setTimeout(resolve, 3300))
     block = { type: 'text', text: 'Conversation reply ' + from }
   } else if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {

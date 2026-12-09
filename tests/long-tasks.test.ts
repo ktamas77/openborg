@@ -132,7 +132,8 @@ test('OpenAI and OpenAI-compatible tasks run every tool the model asks for in on
   })
 })
 
-test('only a task in the private conversation is told to keep and read a notes file', () => {
-  assert.ok(systemPrompt({ ...task([]), keepsNotes: true }).includes('Keep what it should know in /workspace/NOTES.md'))
-  assert.ok(!systemPrompt(task([])).includes('NOTES.md'))
+test('every task is told to keep and read a notes file, a task from a Slack thread included', () => {
+  for (const turn of [task([]), { ...task([]), slackThread: true }]) {
+    assert.ok(systemPrompt(turn).includes('Keep what it should know in /workspace/NOTES.md'))
+  }
 })
