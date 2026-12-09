@@ -1252,18 +1252,21 @@ test('every agent reads the shared folder, the owner lets one change it or turns
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
-  // A new agent reads the folder. Its settings say where the folder is, and the owner lets this agent change it.
-  assert.deepEqual(await request('/api/agents/' + other.id + '/shared-folder'), { access: 'read', enabled: true })
-  await openAgentSetting(page, 'Shared folder')
+  // A new agent may read and change the folder. Its settings say where the folder is, and the owner makes this agent
+  // read-only and then lets it change the folder again.
+  assert.deepEqual(await request('/api/agents/' + other.id + '/shared-folder'), { access: 'write', enabled: true })
   const dialog = page.getByRole('dialog', { name: 'Shared folder' })
   const access = dialog.getByLabel(agent.name)
-  assert.equal(await access.locator('option:checked').textContent(), 'Can read')
-  await dialog.getByText('/shared', { exact: true }).waitFor()
-  assert.equal(await dialog.getByText('turned off for all agents').count(), 0)
-  await access.selectOption({ label: 'Can read and change' })
-  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
-  await dialog.waitFor({ state: 'hidden' })
-  assert.deepEqual(await request(base + '/shared-folder'), { access: 'write', enabled: true })
+  for (const [from, to, saved] of [['Can read and change', 'Can read', 'read'], ['Can read', 'Can read and change', 'write']]) {
+    await openAgentSetting(page, 'Shared folder')
+    assert.equal(await access.locator('option:checked').textContent(), from)
+    await dialog.getByText('/shared', { exact: true }).waitFor()
+    assert.equal(await dialog.getByText('turned off for all agents').count(), 0)
+    await access.selectOption({ label: to })
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    assert.deepEqual(await request(base + '/shared-folder'), { access: saved, enabled: true })
+  }
 
   // While the computer runs, the setting cannot change, and the dialog says what to do.
   await request(base + '/computer', { action: 'start' })
@@ -1296,7 +1299,8 @@ test('every agent reads the shared folder, the owner lets one change it or turns
   await files.getByRole('button', { name: 'Close', exact: true }).click()
   await page.setViewportSize({ width: 1280, height: 720 })
 
-  // An agent that may only read sees the file and is offered no upload.
+  // An agent the owner made read-only sees the file and is offered no upload.
+  assert.deepEqual(await request('/api/agents/' + other.id + '/shared-folder', { access: 'read' }), { access: 'read' })
   await request('/api/agents/' + other.id + '/computer', { action: 'start' })
   await waitFor(async () => (await request('/api/agents/' + other.id + '/computer')).status === 'running', 'shared reader desktop')
   await visit(page, origin + '/?agent=' + other.id)

@@ -77,7 +77,7 @@ export function SharedFolder({ agent, canChange, close, request }: {
     }}>
       <h2 id="shared-folder-title">Shared folder</h2>
       <p>The shared folder is one folder for all agents. It is at <code>/shared</code> in the computer, and <strong>Files</strong> can upload to it. Put a file there once and every agent with access has it.</p>
-      <p>An agent that can change the folder can also change what the other agents read there. Give agents that read the web or untrusted files read access at most.</p>
+      <p>New agents can read and change it. An agent that can change the folder can also change what the other agents read there, so make an agent that reads the web or untrusted files read-only, or take the folder from it.</p>
       {access && <label>{agent.name}<select name="access" defaultValue={access} disabled={!canChange || pending} autoFocus>
         {choices.map(choice => <option key={choice.access} value={choice.access}>{choice.label}</option>)}
       </select></label>}

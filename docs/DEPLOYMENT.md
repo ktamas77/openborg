@@ -80,9 +80,9 @@ The agent is told to keep passwords, keys, and tokens out of its notes and to tr
 
 ## Shared folder
 
-Each agent keeps its own workspace, so a file that several agents need would have to be uploaded to each of them. The shared folder is one folder of the installation that all agents have on their computers as `/shared`. Every agent can read it. No agent can change it until you say so.
+Each agent keeps its own workspace, so a file that several agents need would have to be uploaded to each of them. The shared folder is one folder of the installation that all agents have on their computers as `/shared`. A new agent can read and change it. Agents created before 1.23.0 keep what they had, which is read-only unless you changed it.
 
-To put files there, let at least one agent change the folder: open **Agent settings → Shared folder** for it and choose **Can read and change**. Choose **No access** for an agent that should not see the folder. Stop the agent’s computer and let its tasks finish first. The next start rebuilds the computer with the new setting and keeps its home, browser profile, and workspace.
+To limit one agent, open **Agent settings → Shared folder** for it and choose **Can read** to make it read-only, or **No access** to take the folder from it. Make an agent that reads websites, mail or other outside content read-only, because a file it writes there reaches every agent that opens it. **Can read and change** gives the folder back. Stop the agent’s computer and let its tasks finish first. The next start rebuilds the computer with the new setting and keeps its home, browser profile, and workspace.
 
 To turn the folder off for all agents, open **Settings → Shared folder**, clear **Agents can use the shared folder**, and save. The files and each agent’s own setting stay for when you turn it on again. An MCP key for all agents with **Turn the shared folder on and off** does the same with `set_shared_folder`.
 
@@ -484,7 +484,7 @@ Record the current commit and take a backup before deploying. Fetch and check ou
 
 If you upgraded from 1.6.0 through 1.9.0 to a release from 1.10.0 through 1.17.0 and the workspace answers every message with **Request failed**, upgrade to 1.17.1. Those releases skipped the database columns added since 1.9.0, and 1.17.1 adds them when it starts. No data was lost.
 
-Upgrading to 1.19.0 or later creates the volume of the [shared folder](#shared-folder). Every agent can read it from then on, and none can change it until you choose so in its settings. A computer that runs through the upgrade gets the folder at its next start. To keep the folder from all agents, turn it off under **Settings → Shared folder** after the upgrade. No computer has it before that, because none was started with it.
+Upgrading to 1.19.0 or later creates the volume of the [shared folder](#shared-folder). Agents that exist before 1.19.0 can read and change it after an upgrade to 1.23.0 or later. An upgrade to 1.19.0 through 1.22.x made them read-only, and they keep that until you change it in their settings. A computer that runs through the upgrade gets the folder at its next start. To keep the folder from all agents, turn it off under **Settings → Shared folder** after the upgrade. No computer has it before that, because none was started with it.
 
 If you upgrade from a version without **Files**, restart each running agent to install the workspace transfer helper. The existing workspace and Chromium profile remain attached.
 

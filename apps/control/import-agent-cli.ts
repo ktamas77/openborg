@@ -28,7 +28,7 @@ async function restore() {
     // gets: it may read the folder. The memory chosen for its computer comes back with it too.
     await client.query(`
       INSERT INTO agents (id,name,instructions,model,resolution,created_at,provider,browser_profile,max_task_turns,max_task_minutes,shared_folder,computer_memory_mb,work_paused)
-      SELECT id,name,instructions,model,resolution,created_at,provider,browser_profile,max_task_turns,max_task_minutes,COALESCE(shared_folder,'read'),computer_memory_mb,true
+      SELECT id,name,instructions,model,resolution,created_at,provider,browser_profile,max_task_turns,max_task_minutes,COALESCE(shared_folder,'write'),computer_memory_mb,true
       FROM jsonb_populate_record(NULL::agents,$1)
     `, [JSON.stringify(data.agent)])
     await client.query(`
