@@ -599,7 +599,8 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   const guestRunning = id => execFileSync('docker', [
     'inspect', '--format', '{{.State.Running}}', 'openborg-agent-' + id,
   ], { encoding: 'utf8', timeout: 12000 }).trim() === 'true'
-  compose('stop', 'runtime')
+  // The runtime manager fails, rather than stopping, so it has no chance to stop the computers.
+  compose('kill', 'runtime')
   assert.ok(guestRunning(agent.id), 'The guest should outlive the runtime manager for this check')
   await call(base + '/halt', {}, { status: 503 })
   assert.equal((await call(base + '/computer')).haltState, 'stopping')
@@ -616,8 +617,8 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   await call(base + '/resume', {})
   console.log('Emergency stop recovered across API and runtime manager restarts')
 
-  // A new limit reaches a computer that exists when it is next started, without a new computer. More memory also
-  // reaches one that is running. Less waits until that computer is stopped, so that its browser is not ended for it.
+  // A new limit reaches a computer that exists when it is next started, without a new computer. Applying it restarts
+  // the runtime manager, which stops the running computers on its way out.
   const limits = id => execFileSync('docker', [
     'inspect', '--format', '{{.Id}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}', 'openborg-agent-' + id,
   ], { encoding: 'utf8', timeout: 12000 }).trim()
@@ -627,17 +628,19 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', 'up', '-d', '--wait', 'runtime'], {
     encoding: 'utf8', timeout: 90000, env: { ...process.env, OPENBORG_COMPUTER_MEMORY_MB: '2048', OPENBORG_COMPUTER_CPUS: '1.5' },
   })
+  assert.equal(guestRunning(second.id), false, 'The computers stop with the runtime manager')
   await call(base + '/computer', { action: 'start' })
   await call(secondPath + '/computer', { action: 'start' })
   assert.equal(limits(agent.id), firstComputer + larger)
-  assert.equal(limits(second.id), secondComputer + larger, 'A running computer gets more memory as it is')
+  assert.equal(limits(second.id), secondComputer + larger, 'The same computer starts with the new limits')
   assert.ok(guestRunning(second.id))
   await until(async () => (await call(base + '/computer')).status === 'running', 'the computer with its new limits', 75000)
   assert.equal((await call(base + '/computer')).usage.memoryLimit, 2048 * 2 ** 20)
   compose('up', '-d', '--wait', 'runtime')
+  assert.equal(guestRunning(second.id), false, 'The computers stop with the runtime manager again')
   await call(secondPath + '/computer', { action: 'start' })
-  assert.equal(limits(second.id), secondComputer + larger, 'A running computer keeps its memory until it is stopped')
-  await call(base + '/computer', { action: 'restart' })
+  assert.equal(limits(second.id), secondComputer + standard)
+  await call(base + '/computer', { action: 'start' })
   assert.equal(limits(agent.id), firstComputer + standard)
   await call(base + '/computer', { action: 'stop' })
   console.log('Computer memory and processor limits follow the setting')
