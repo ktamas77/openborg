@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -7,6 +8,25 @@ import { ownerClient, waitFor } from './owner-client.mjs'
 
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const ownerPassword = process.env.OPENBORG_PASSWORD
+
+// What an agent's computer and its browser look like from the host, for a failure that the phone's page cannot
+// explain: whether the computer was replaced, which window has the keyboard, and where the browser is.
+function guestState(id) {
+  const guest = 'openborg-agent-' + id
+  const docker = (...args) => {
+    try { return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 }).trim() }
+    catch (failure) { return 'unavailable: ' + String(failure.stderr || failure.message).trim().slice(0, 300) }
+  }
+  const desktop = (...command) => docker('exec', '-u', 'borgdesk', '-e', 'DISPLAY=:1', '-e', 'XAUTHORITY=/tmp/openborg-xauth', guest, ...command)
+  return '\nComputer: ' + docker('inspect', '-f',
+    '{{.State.Status}}, created {{.Created}}, started {{.State.StartedAt}}, restarts {{.RestartCount}}, image {{.Image}}, created from {{.Config.Image}}', guest)
+    + '\nWindow with the keyboard: ' + desktop('xdotool', 'getactivewindow', 'getwindowname')
+    + '\nBrowser: ' + desktop('sh', '-c', "printf '{}' | socat -T 2 - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down").slice(0, 1200)
+}
+const withGuestState = id => failure => {
+  failure.message += guestState(id)
+  throw failure
+}
 
 async function drivePhone(phone, computer, useClipboard = false) {
   await phone.getByRole('button', { name: 'Start computer' }).tap()
@@ -46,7 +66,10 @@ async function drivePhone(phone, computer, useClipboard = false) {
   const browserState = "state=$(printf '{}' | socat -T 1 - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down)"
   await phone.keyboard.type(`for attempt in {1..40}; do ${browserState}; if [[ "$state" == *"OpenBorg Fixture"* ]]; then printf '%s\\n' "$state"; break; fi; sleep 0.5; done`)
   await phone.keyboard.press('Enter')
-  await mobileTerminal.getByText(/"title":"OpenBorg Fixture"/).waitFor()
+  await mobileTerminal.getByText(/"title":"OpenBorg Fixture"/).waitFor().catch(async failure => {
+    failure.message += '\nTerminal: ' + (await mobileTerminal.innerText().catch(() => 'unreadable')).replace(/\s+/g, ' ').slice(-500)
+    throw failure
+  })
   await computer.getByRole('button', { name: 'Release control' }).tap()
   await computer.getByRole('button', { name: 'Exit expanded view' }).tap()
   await phone.getByRole('button', { name: 'Stop', exact: true }).tap()
@@ -581,7 +604,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   }))
   assert.ok(layout.desktop < layout.conversation, 'The computer should come first on phones')
   assert.equal(layout.scroll, 0, 'Loading conversation history should keep the phone workspace at the top')
-  await drivePhone(phone, computer, true)
+  await drivePhone(phone, computer, true).catch(withGuestState(firstId))
   await mobile.close()
 })
 
@@ -590,7 +613,7 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
   const { login, request } = ownerClient(origin)
   await login()
   const name = 'WebKit phone ' + Date.now()
-  await request('/api/agents', { name }, 201)
+  const agent = await request('/api/agents', { name }, 201)
   const browser = await webkit.launch()
   t.after(() => browser.close())
   const phone = await browser.newPage(devices['iPhone 13'])
@@ -609,7 +632,7 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
   await computer.getByRole('button', { name: 'Activity', exact: true }).tap()
   await computer.getByRole('region', { name: 'Agent activity' }).getByText('No routines for this agent.').waitFor()
   await computer.getByRole('button', { name: 'Live desktop', exact: true }).tap()
-  await drivePhone(phone, computer)
+  await drivePhone(phone, computer).catch(withGuestState(agent.id))
 })
 
 test('the owner can download agent state and global settings from the workspace', { timeout: 60000 }, async t => {

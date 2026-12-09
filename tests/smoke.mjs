@@ -246,6 +246,29 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   const connectionBlocked = error => [7, 28].includes(error.status)
   assert.throws(() => direct(firstGuest, 'http://' + ipOf(secondGuest) + ':18080'), connectionBlocked)
   assert.throws(() => direct(firstGuest, 'http://' + ipOf(apiContainer) + ':4080/health'), connectionBlocked)
+
+  // A computer that is killed and then created anew, as after an upgrade, finds the lock its old browser left in
+  // the profile. Chromium refuses a profile locked under another host name, and the computer stayed at starting.
+  const secondRunning = async () => (await call(secondPath + '/computer')).status === 'running'
+  docker('kill', secondGuest)
+  const olderImage = docker('commit', secondGuest)
+  docker('rm', secondGuest)
+  await call(secondPath + '/computer', { action: 'start' })
+  // Only a computer on an older image is replaced. A second request to start leaves one that is still coming up
+  // on the current image alone.
+  const created = docker('inspect', '--format', '{{.Id}}', secondGuest)
+  await call(secondPath + '/computer', { action: 'start' })
+  await until(secondRunning, 'a new computer over a locked browser profile', 75000)
+  assert.equal(docker('inspect', '--format', '{{.Id}}', secondGuest), created, 'A second start replaced a computer that was still starting')
+  // A computer stuck on an older image has nothing to keep, so the next start replaces it. That is how a fix in a
+  // newer image reaches a computer that is already stuck.
+  docker('rm', '-f', secondGuest)
+  docker('run', '-d', '--name', secondGuest, '--label', 'org.openborg.agent=' + second.id, '--network', 'none',
+    '--entrypoint', 'sleep', olderImage, 'infinity')
+  assert.equal((await call(secondPath + '/computer')).status, 'starting')
+  await call(secondPath + '/computer', { action: 'start' })
+  await until(secondRunning, 'a stuck computer replaced by the current image', 75000)
+  docker('rmi', olderImage)
 }
 
 const upload = { name: 'lease-check.bin', data: Buffer.from([0, 65, 0xff, 10]).toString('base64') }

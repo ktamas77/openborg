@@ -213,10 +213,12 @@ async function start(id: string, resolution: string, profile: string) {
   } catch (error) {
     if (!missing(error)) throw error
   }
-  if (current?.State.Running) return
   const desired = await docker.getImage(image).inspect()
+  // A running computer keeps its image through an upgrade, so open pages survive. One that never became ready
+  // has nothing to keep and is replaced, so that a fix in the newer image reaches a computer that is stuck.
+  if (current?.State.Running && (current.Image === desired.Id || await checkComputer(id) === 'running')) return
   if (current && (current.Image !== desired.Id || computerProfile(current.Config.Env) !== profile)) {
-    await computer(id).remove()
+    await computer(id).remove({ force: true })
     current = undefined
   }
   if (!current) {

@@ -30,7 +30,7 @@ The third command creates `.env` readable only by you and refuses to replace an 
   ```
 
   `compose.cloudflare.yml` and `compose.tailscale.yml` in the same folder work the same way. The README’s [ingress table](../README.md#deploy-on-your-server) lists what each needs.
-- **Upgrades.** Take a backup, download the new release’s `compose.yaml` over the old one, then run `docker compose pull` and `docker compose up -d`. `.env`, the database, and every agent’s home and workspace stay in place. Restart an agent’s computer to move it to the new desktop image. Features that need the new image, such as the desktop clipboard in 1.9.0, ask for that restart.
+- **Upgrades.** Take a backup, download the new release’s `compose.yaml` over the old one, then run `docker compose pull` and `docker compose up -d`. `.env`, the database, and every agent’s home and workspace stay in place. Restart an agent’s computer to move it to the new desktop image. Features that need the new image, such as the desktop clipboard in 1.9.0, ask for that restart. A computer that never finished starting is moved to the new image by its next start, without a restart.
 - **What needs a checkout.** `bin/openborg` provides backup, restore, off-site backup, file sync, storage quotas, and cloud provisioning. Clone the repository at the same release tag to use it against this installation.
 
 The images are built by the **Docker images** workflow from the tagged commit. On each architecture it builds both images, installs from them with the release’s `compose.yaml`, and has an agent complete a task before anything is pushed. After pushing, a clean runner on each architecture repeats the commands above against Docker Hub. The release notes list each image’s digest, and `SHA256SUMS` covers `compose.yaml`. The workflow needs a Docker Hub access token with read and write access in the `DOCKERHUB_TOKEN` repository secret.
@@ -352,7 +352,9 @@ Backup requires Docker to confirm that agents are stopped and list their volumes
 
 ## Upgrade a VM
 
-Record the current commit and take a backup before deploying. Fetch and check out the published commit you intend to run, then rebuild the same Compose services with the same ingress configuration. Existing `.env`, database, home, and workspace volumes remain in place. Agents pick up a new guest image when restarted.
+Record the current commit and take a backup before deploying. Fetch and check out the published commit you intend to run, then rebuild the same Compose services with the same ingress configuration. Existing `.env`, database, home, and workspace volumes remain in place. Agents pick up a new guest image when restarted. A computer that never finished starting picks it up at its next start.
+
+If you upgraded from 1.6.0 through 1.9.0 to a release from 1.10.0 through 1.17.0 and the workspace answers every message with **Request failed**, upgrade to 1.17.1. Those releases skipped the database columns added since 1.9.0, and 1.17.1 adds them when it starts. No data was lost.
 
 If you upgrade from a version without **Files**, restart each running agent to install the workspace transfer helper. The existing workspace and Chromium profile remain attached.
 
