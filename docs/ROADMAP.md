@@ -173,3 +173,9 @@ The [architecture](ARCHITECTURE.md) describes four behaviors that the current re
 ## Later — Voice conversations
 
 Add continuous full-duplex voice conversations in desktop web, mobile web, and the native desktop apps. Let users speak and listen concurrently, interrupt a spoken reply naturally, and switch back to typing. The owner can choose a voice for each agent from multiple masculine and feminine variations. Keep voice transcripts in the agent’s conversation and provide clear controls for microphone use and audio retention.
+
+## Stretch goal — Sites behind a human check
+
+Many sites, job boards among them, put a human check such as Cloudflare Turnstile in front of their pages, and it stops an agent’s browser. The owner can take over the agent’s desktop and complete the check by hand. Whether the site then lets the agent continue has not been verified.
+
+Stretch goal: let agents get work done on these sites. Start by having the agent recognize a human check, stop instead of retrying, and ask the owner to take over, then continue in the same browser profile once the check has passed. Record which sites and checks still block the agent after that.
