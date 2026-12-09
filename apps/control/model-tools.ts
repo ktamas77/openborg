@@ -36,7 +36,6 @@ export type ModelTurn = {
   githubConnections?: { id: string; name: string; repositories: string[] }[]
   serviceConnections?: { id: string; name: string; kind: ServiceKind; resources: string[]; allowWrites: boolean }[]
   mcpConnections?: { id: string; name: string; tool: string; inputSchema: Record<string, unknown> }[]
-  // The agent keeps and reads a notes file in its workspace. Off for an agent whose workspace other people's tasks share.
   history: { role: 'user' | 'assistant'; content: string }[]
   signal: AbortSignal
   output: (delta: string) => void
