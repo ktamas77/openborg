@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /opt/openborg
 COPY --from=tools /opt/openborg/node_modules ./node_modules
 RUN ln -s /opt/openborg/node_modules/.bin/playwright-core /usr/local/bin/playwright
-COPY infrastructure/agent-image/desktop.sh infrastructure/agent-image/browser.mjs infrastructure/agent-image/workspace-files.mjs ./
+COPY infrastructure/agent-image/desktop.sh infrastructure/agent-image/browser.mjs infrastructure/agent-image/exit-reason.mjs infrastructure/agent-image/workspace-files.mjs ./
 COPY infrastructure/agent-image/browser-addons.json /etc/chromium/policies/managed/openborg-addons.json
 USER borgdesk
 ENTRYPOINT ["tini", "--", "/opt/openborg/desktop.sh"]

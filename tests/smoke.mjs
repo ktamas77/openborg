@@ -386,6 +386,8 @@ await call(base + '/profile', { profile: work.id }, { status: 409 })
 const stopping = performance.now()
 await call(base + '/computer', { action: 'stop' })
 assert.ok(performance.now() - stopping < 6000, 'Stopping the computer took ' + Math.round(performance.now() - stopping) + ' ms')
+assert.equal(execFileSync('docker', ['inspect', '--format', '{{.State.ExitCode}}', 'openborg-agent-' + agent.id], { encoding: 'utf8', timeout: 12000 }).trim(),
+  '0', 'A computer that is told to stop ends by itself. 137 would mean that Docker killed it.')
 assert.equal((await call(base + '/profile', { profile: work.id })).active, work.id)
 await call(base + '/computer', { action: 'start' })
 await until(async () => (await call(base + '/computer')).status === 'running', 'named profile readiness', 75000)
