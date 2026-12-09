@@ -8,7 +8,7 @@ import { agentName } from './agent-name.ts'
 import { confirmAgentName, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
 import { continuePrompt, notStopped, stoppedTask } from './task-limits.ts'
-import { changeComputer, sharedFolderSwitch, systemLoad } from './computer.ts'
+import { agentMemory, changeComputer, memoryAmount, sharedFolderSwitch, systemLoad } from './computer.ts'
 import { db, transaction } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { failureText, sparing, systemLog } from './system-log.ts'
@@ -104,9 +104,17 @@ function mcpTools(hash: string, access: Access, origin: string) {
     description: 'Start, stop, or restart the computer for an allowed agent. Stopping and restarting are subject to the same takeover and running-task checks as the web workspace.',
     inputSchema: { agent_id: z.uuid(), action: z.enum(['start', 'stop', 'restart']) },
   }, ({ agent_id, action }) => useKey(hash, 'computer', agent_id, async (_key, client) => {
-    const { rows: [agent] } = await client.query(`SELECT id,resolution,browser_profile,${sharedAccessSql} AS shared_folder,halt_state,work_paused FROM agents WHERE id=$1 FOR UPDATE`, [agent_id])
+    const { rows: [agent] } = await client.query(`SELECT id,resolution,browser_profile,${sharedAccessSql} AS shared_folder,computer_memory_mb,halt_state,work_paused FROM agents WHERE id=$1 FOR UPDATE`, [agent_id])
     if (!agent) throw new RuntimeError(404, 'Agent not found')
     return changeComputer(agent, action)
+  }))
+  if (access.scopes.includes('computer')) server.registerTool('set_computer_memory', {
+    description: 'Set how much memory the computer of an allowed agent gets, in megabytes, or null for what every computer gets. read_system_load shows what a running computer uses of it. More memory reaches a running computer at once, without a restart. Less applies when the computer next starts, and waits is then true. standard is what every computer gets, and host is the memory Docker has, which is the most one computer can be given.',
+    inputSchema: { agent_id: z.uuid(), megabytes: memoryAmount },
+  }, ({ agent_id, megabytes }) => useKey(hash, 'computer', agent_id, async (_key, client) => {
+    const { rows: [agent] } = await client.query('SELECT id FROM agents WHERE id=$1 FOR UPDATE', [agent_id])
+    if (!agent) throw new RuntimeError(404, 'Agent not found')
+    return agentMemory(agent_id, { megabytes }, client)
   }))
   // The switch is for the whole installation, so only a key for all agents has it.
   if (!access.agents && access.scopes.includes('shared')) server.registerTool('set_shared_folder', {

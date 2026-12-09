@@ -133,7 +133,7 @@ The desktop packages workflow can sign the Windows installer through Azure Artif
 
 Add native desktop passkey sign-in once the signed apps can use platform authenticators on owner-supplied server URLs. Verify macOS Touch ID with the required signing entitlement and provisioning profile, Windows Hello on Windows, and the available authenticators on Linux. Browser passkeys are available in 1.0.
 
-Since 1.21.0 the installed macOS, Windows, and Linux clients check the official OpenBorg releases, show the newer version with a link to its release notes, download and install it only when the user chooses **Update**, and ask before restarting. Each download must carry OpenBorg’s own Ed25519 signature, made in the release workflow and checked by the app with the public key it was built with, on every platform. The release’s SHA-512 digest is checked as well, and each platform installs through its own mechanism. Saved server addresses and sessions stay, and remote agents keep running.
+Since 1.22.0 the installed macOS, Windows, and Linux clients check the official OpenBorg releases, show the newer version with a link to its release notes, download and install it only when the user chooses **Update**, and ask before restarting. Each download must carry OpenBorg’s own Ed25519 signature, made in the release workflow and checked by the app with the public key it was built with, on every platform. The release’s SHA-512 digest is checked as well, and each platform installs through its own mechanism. Saved server addresses and sessions stay, and remote agents keep running.
 
 Still open:
 
@@ -142,7 +142,7 @@ Still open:
 
 **Acceptance:** Start from a prior release on each supported platform. Verify that the app detects a newer compatible version, waits for user approval, and updates successfully. Exercise interrupted downloads and invalid packages and confirm that the current app remains usable.
 
-**Evidence so far:** CI rehearses all of this on Apple Silicon and Intel Macs with unsigned builds and a local release. No platform has updated from one published release to the next yet, because 1.21.0 is the first version that can. Record the first update from 1.18.0 on macOS, Windows, and Linux here.
+**Evidence so far:** CI rehearses a whole update on Apple Silicon and Intel Macs, Ubuntu 24.04 and Windows Server 2025 with unsigned builds, a local release signed with a test key, and each system’s own installer. It refuses a damaged, an interrupted and an unsigned download before it installs the signed one. No platform has updated from one published release to the next yet, because 1.22.0 is the first version that can. Record the first update from 1.22.0 on macOS, Windows, and Linux here.
 
 ## Native iOS and Android apps
 
@@ -195,8 +195,8 @@ Shipped in 1.20.0: the workspace shows a running computer’s processor and memo
 Still open:
 
 - Keep processor and memory use over time, so that a slow hour can be looked at afterwards. 1.20.0 shows the use of the moment and writes `computer.memory` to the system log when a computer is almost full.
-- Decide whether a computer should get more than 1,536 MB by default. Two tabs of one large site filled it on the test machine. More memory for each computer lowers how many run on a small host.
-- Let one agent’s computer have its own limits. The two settings apply to every computer.
+- Decide whether a computer should get more than 1,536 MB by default. Two tabs of one large site filled it on the test machine. More memory for each computer lowers how many run on a small host. Since 1.21.0 the owner gives the agents that need it more, so the default can stay small. Live check: `claude-sonnet-4-6` set 3,072 MB and went back to the default over MCP, 5 of 5 with the load questions.
+- Let one agent’s computer have its own processors. 1.21.0 lets the owner choose one agent’s memory in **Agent settings → Computer memory** and over MCP. Processors still apply to every computer.
 - Show swap. A computer at its memory limit swaps before it runs out, and the figures do not say so.
 
 ## Architecture follow-ups

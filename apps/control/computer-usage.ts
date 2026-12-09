@@ -12,19 +12,31 @@ export type Usage = { cpu?: number; memory: number; memoryLimit: number }
 // Processor time used so far in nanoseconds, and when that was read.
 export type Sample = { at: number; cpu: number }
 
+// The megabytes a computer may be given, by the environment for all of them or by the owner for one agent.
+// Chromium and the desktop do not start in less than a gigabyte.
+export const memoryRange = { least: 1024, most: 262144 }
+
 // What one agent computer may use. A large site can fill the default memory, and the computer then starts again.
 // Docker allows as much swap again as memory when it is not told otherwise, and that stays as it was.
 export function computerLimits(env: Record<string, string | undefined>) {
   const megabytes = env.OPENBORG_COMPUTER_MEMORY_MB || '1536', processors = env.OPENBORG_COMPUTER_CPUS || '2'
-  // Chromium and the desktop do not start in less than a gigabyte.
-  if (!/^\d{4,6}$/.test(megabytes) || Number(megabytes) < 1024 || Number(megabytes) > 262144) {
-    throw new Error('OPENBORG_COMPUTER_MEMORY_MB must be a whole number of megabytes from 1024 to 262144')
+  if (!/^\d{4,6}$/.test(megabytes) || Number(megabytes) < memoryRange.least || Number(megabytes) > memoryRange.most) {
+    throw new Error(`OPENBORG_COMPUTER_MEMORY_MB must be a whole number of megabytes from ${memoryRange.least} to ${memoryRange.most}`)
   }
   if (!/^\d{1,3}(\.\d{1,2})?$/.test(processors) || Number(processors) < 1 || Number(processors) > 256) {
     throw new Error('OPENBORG_COMPUTER_CPUS must be a number of processors from 1 to 256')
   }
   return { Memory: Number(megabytes) * 2 ** 20, MemorySwap: Number(megabytes) * 2 ** 21, NanoCpus: Math.round(Number(processors) * 1e9) }
 }
+// The memory the owner chose for one agent's computer, in place of what every computer gets. Swap stays as much again.
+export const withMemory = <T extends { Memory: number; MemorySwap: number }>(limits: T, megabytes?: number | null): T =>
+  megabytes ? { ...limits, Memory: megabytes * 2 ** 20, MemorySwap: megabytes * 2 ** 21 } : limits
+// The amounts the workspace offers for one agent's computer, in megabytes. What every computer gets holds a few
+// ordinary pages, and one large site fills it. An amount Docker does not have is not offered. One that was set
+// through MCP or the API is, so that saving the dialog keeps it.
+const offered = [2048, 3072, 4096, 6144, 8192, 12288, 16384]
+export const memoryChoices = (megabytes: number | null, host: number) =>
+  [...new Set([...offered.filter(amount => amount <= host), ...(megabytes ? [megabytes] : [])])].sort((a, b) => a - b)
 
 // Processor use is the time used between two readings, so the first reading of a container has none. It is a
 // percentage of one processor: 200 means two processors were busy. Memory leaves out the file cache the kernel

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { computerLimits, memoryText, nearlyFull, processorText, stillFull, usageFrom } from '../apps/control/computer-usage.ts'
+import { computerLimits, memoryChoices, memoryRange, memoryText, nearlyFull, processorText, stillFull, usageFrom, withMemory } from '../apps/control/computer-usage.ts'
 
 const MiB = 2 ** 20
 const reading = (cpu: number, usage: number, cache = 0, limit = 1536 * MiB) => ({
@@ -64,6 +64,34 @@ test('a computer gets 1.5 GB and two processors unless the installation says oth
   for (const processors of ['0', '0.5', 'two', '1000', '1e2', '2.']) {
     assert.throws(() => computerLimits({ OPENBORG_COMPUTER_CPUS: processors }), /OPENBORG_COMPUTER_CPUS must be a number of processors from 1 to 256/, processors)
   }
+})
+
+test('the memory chosen for one agent replaces what every computer gets, and nothing else', () => {
+  const every = computerLimits({ OPENBORG_COMPUTER_CPUS: '1.5' })
+  // Swap stays as much again as memory, as it is for every computer, and the processors are the installation's.
+  assert.deepEqual(withMemory(every, 4096), { Memory: 4096 * MiB, MemorySwap: 8192 * MiB, NanoCpus: 1.5e9 })
+  // An agent without a choice, and a request that leaves it out, get what every computer gets.
+  assert.equal(withMemory(every, null), every)
+  assert.equal(withMemory(every, undefined), every)
+  assert.deepEqual(every, { Memory: 1536 * MiB, MemorySwap: 3072 * MiB, NanoCpus: 1.5e9 }, 'The installation’s limits are not changed in place')
+  // One range holds for the environment and for an agent, so a computer cannot be chosen smaller than it starts in.
+  assert.deepEqual(memoryRange, { least: 1024, most: 262144 })
+  assert.throws(() => computerLimits({ OPENBORG_COMPUTER_MEMORY_MB: String(memoryRange.least - 1) }))
+  assert.doesNotThrow(() => computerLimits({ OPENBORG_COMPUTER_MEMORY_MB: String(memoryRange.least) }))
+  assert.doesNotThrow(() => computerLimits({ OPENBORG_COMPUTER_MEMORY_MB: String(memoryRange.most) }))
+})
+
+test('the workspace offers the amounts Docker has, and keeps one that was set elsewhere', () => {
+  // Docker Desktop with 8 GB reports a little less than that.
+  assert.deepEqual(memoryChoices(null, 7940), [2048, 3072, 4096, 6144])
+  assert.deepEqual(memoryChoices(null, 8192), [2048, 3072, 4096, 6144, 8192])
+  assert.deepEqual(memoryChoices(null, 1900), [], 'A small host offers only what every computer gets')
+  assert.deepEqual(memoryChoices(null, 64000), [2048, 3072, 4096, 6144, 8192, 12288, 16384])
+  // An MCP client set 2,500 MB. Saving the dialog without touching the choice keeps it.
+  assert.deepEqual(memoryChoices(2500, 7940), [2048, 2500, 3072, 4096, 6144])
+  assert.deepEqual(memoryChoices(4096, 7940), [2048, 3072, 4096, 6144], 'An offered amount is listed once')
+  // Docker was given less memory after the choice was made. The choice still shows, so the owner sees what is set.
+  assert.deepEqual(memoryChoices(6144, 3900), [2048, 3072, 6144])
 })
 
 test('a computer that fills up is written to the system log once, and again only after it had room', () => {

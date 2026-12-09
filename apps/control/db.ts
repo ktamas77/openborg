@@ -93,6 +93,8 @@ const schema = `
       -- Every agent reads the shared folder, and the owner chooses which may change it. Above is each agent's own
       -- setting, and this is the owner's switch for all agents. No row means on.
       CREATE TABLE IF NOT EXISTS shared_folder (singleton boolean PRIMARY KEY CHECK (singleton), enabled boolean NOT NULL);
+      -- The megabytes of memory the owner chose for this agent's computer. NULL is what every computer gets.
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS computer_memory_mb int CHECK (computer_memory_mb BETWEEN 1024 AND 262144);
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS limit_reached text CHECK (limit_reached IN ('turns','minutes'));
       -- The stopped task a continuation picks up. Not a foreign key, so runs import and delete in any order.
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS continues uuid;

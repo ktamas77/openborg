@@ -52,7 +52,7 @@ export function SystemLoad({ close, request }: { close: () => void; request: <T>
           <thead><tr><th scope="col">Service</th><th scope="col">Processor</th><th scope="col">Memory</th></tr></thead>
           <tbody>{load.services.map(service => row(service.name, service.name, service))}</tbody>
         </table>
-        <p className="log-note">Processor use is a share of one processor, so 200% is two processors busy. A computer whose memory is almost full starts again when a page needs more. <code>OPENBORG_COMPUTER_MEMORY_MB</code> sets how much each computer gets.</p>
+        <p className="log-note">Processor use is a share of one processor, so 200% is two processors busy. A computer whose memory is almost full starts again when a page needs more. <strong>Agent settings → Computer memory</strong> gives one agent’s computer more, and <code>OPENBORG_COMPUTER_MEMORY_MB</code> sets how much each computer gets.</p>
       </>}
     </div>
   </dialog>

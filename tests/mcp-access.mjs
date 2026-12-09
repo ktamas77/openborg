@@ -138,6 +138,23 @@ try {
   await waitFor(async () => (await owner.request(gammaPath + '/computer')).status === 'stopped', 'the extra computer stopped')
   assert.ok(!value(await call(all.client, 'read_system_load', {})).agents.some(agent => agent.id === gamma), 'A stopped computer is not listed')
   assert.deepEqual(await logged('mcp.', gamma), [], 'Reading leaves no entry in the system log')
+
+  // A key that may start and stop computers also chooses how much memory one gets, for its own agents only.
+  assert.ok((await tools(one.client)).includes('set_computer_memory'))
+  for (const key of [selected, all]) assert.ok(!(await tools(key.client)).includes('set_computer_memory'))
+  const megabyte = 2 ** 20, dockerHas = Math.floor(load.host.memory / megabyte)
+  assert.deepEqual(value(await call(one.client, 'set_computer_memory', { agent_id: alpha, megabytes: 2048 })), { megabytes: 2048, standard: 1536, host: dockerHas, waits: false })
+  assert.equal(value(await call(one.client, 'read_system_load', {})).agents[0].memoryLimit, 2048 * megabyte, 'The running computer has more at once')
+  const refusedMemory = async (client, args) => (await call(client, 'set_computer_memory', args).catch(() => ({ isError: true }))).isError
+  assert.ok(await refusedMemory(one.client, { agent_id: beta, megabytes: 2048 }), 'An agent that is not the key’s')
+  assert.ok(await refusedMemory(selected.client, { agent_id: alpha, megabytes: 4096 }), 'A key without the permission')
+  for (const megabytes of [512, 2048.5, dockerHas + 1, '2048', undefined]) assert.ok(await refusedMemory(one.client, { agent_id: alpha, megabytes }), String(megabytes))
+  assert.deepEqual([(await owner.request(alphaPath + '/memory')).megabytes, (await owner.request('/api/agents/' + beta + '/memory')).megabytes], [2048, null])
+  assert.partialDeepStrictEqual((await logged('computer.memory-set', alpha))[0], { service: 'api', level: 'info', megabytes: 2048, own: true, waits: false })
+  assert.partialDeepStrictEqual((await logged('mcp.request', alpha))[0], { key: one.id, permission: 'computer', agent: alpha })
+  // What every computer gets is less than this one has now, so it waits until the computer next starts.
+  assert.deepEqual(value(await call(one.client, 'set_computer_memory', { agent_id: alpha, megabytes: null })), { megabytes: null, standard: 1536, host: dockerHas, waits: true })
+  assert.equal(value(await call(one.client, 'read_system_load', {})).agents[0].memoryLimit, 2048 * megabyte)
   const copied = 'árvíztűrő tükörfúrógép 🙂\nsecond line'
   assert.deepEqual(value(await call(one.client, 'read_clipboard', { agent_id: alpha })), { text: '' })
   assert.deepEqual(value(await call(one.client, 'set_clipboard', { agent_id: alpha, text: copied })), { id: alpha, characters: copied.length })
