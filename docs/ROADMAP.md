@@ -133,7 +133,7 @@ The desktop packages workflow can sign the Windows installer through Azure Artif
 
 Add native desktop passkey sign-in once the signed apps can use platform authenticators on owner-supplied server URLs. Verify macOS Touch ID with the required signing entitlement and provisioning profile, Windows Hello on Windows, and the available authenticators on Linux. Browser passkeys are available in 1.0.
 
-Since 1.22.0 the installed macOS, Windows, and Linux clients check the official OpenBorg releases, show the newer version with a link to its release notes, download and install it only when the user chooses **Update**, and ask before restarting. Each download must carry OpenBorg’s own Ed25519 signature, made in the release workflow and checked by the app with the public key it was built with, on every platform. The release’s SHA-512 digest is checked as well, and each platform installs through its own mechanism. Saved server addresses and sessions stay, and remote agents keep running.
+Since 1.24.0, the first release with it, the installed macOS, Windows, and Linux clients check the official OpenBorg releases, show the newer version with a link to its release notes, download and install it only when the user chooses **Update**, and ask before restarting. Each download must carry OpenBorg’s own Ed25519 signature, made in the release workflow and checked by the app with the public key it was built with, on every platform. The release’s SHA-512 digest is checked as well, and each platform installs through its own mechanism. Saved server addresses and sessions stay, and remote agents keep running.
 
 Still open:
 
@@ -142,7 +142,7 @@ Still open:
 
 **Acceptance:** Start from a prior release on each supported platform. Verify that the app detects a newer compatible version, waits for user approval, and updates successfully. Exercise interrupted downloads and invalid packages and confirm that the current app remains usable.
 
-**Evidence so far:** CI rehearses a whole update on Apple Silicon and Intel Macs, Ubuntu 24.04 and Windows Server 2025 with unsigned builds, a local release signed with a test key, and each system’s own installer. It refuses a damaged, an interrupted and an unsigned download before it installs the signed one. No platform has updated from one published release to the next yet, because 1.22.0 is the first version that can. Record the first update from 1.22.0 on macOS, Windows, and Linux here.
+**Evidence so far:** CI rehearses a whole update on Apple Silicon and Intel Macs, Ubuntu 24.04 and Windows Server 2025 with unsigned builds, a local release signed with a test key, and each system’s own installer. It refuses a damaged, an interrupted and an unsigned download before it installs the signed one. No platform has updated from one published release to the next yet, because v1.24.0 is the first published release that can; 1.22.0 and 1.23.0 shipped inside it and were not released on their own. Its four installers carry update signatures that verify against the built-in key. Record the first update from 1.24.0 on macOS, Windows, and Linux here.
 
 ## Native iOS and Android apps
 

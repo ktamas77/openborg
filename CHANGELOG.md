@@ -4,7 +4,7 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 
 ## 1.24.0
 
-2026-12-09
+2026-12-09 · [Release v1.24.0](https://github.com/ktamas77/openborg/releases/tag/v1.24.0)
 
 - Agent computers stop when OpenBorg stops. Until now `docker compose stop` left them running, and they kept using processors and memory with nothing to show them. Their homes, workspaces and browser profiles stay, and each one starts again when a task needs it or the owner chooses **Start**.
 - Computers no longer come back by themselves when Docker or the host restarts. A computer still restarts by itself when its desktop fails, such as when its browser runs out of memory, and the workspace still says so. Existing computers switch on their next start.
