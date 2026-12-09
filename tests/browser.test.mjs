@@ -78,12 +78,14 @@ async function drivePhone(phone, computer, useClipboard = false) {
 }
 
 // Chromium abandons a page load when the machine's network interfaces change, and Docker adds or removes one whenever
-// an agent computer starts or stops. Nothing has reached the page by then, so the load can be repeated.
+// an agent computer starts or stops. Nothing has reached the page by then, so the load can be repeated. Playwright
+// reports it under the error's name, or as a load that Chromium's own error page interrupted.
+const networkChanged = /net::ERR_NETWORK_CHANGED|interrupted by another navigation to "chrome-error:/
 async function visit(page, url) {
   for (let attempt = 1; ; attempt++) {
     try { return await page.goto(url) }
     catch (failure) {
-      if (attempt === 3 || !String(failure?.message).includes('net::ERR_NETWORK_CHANGED')) throw failure
+      if (attempt === 3 || !networkChanged.test(String(failure?.message))) throw failure
     }
   }
 }
@@ -95,6 +97,10 @@ test('a page load interrupted by a network change is repeated, and any other fai
   assert.equal(interrupted.loads, 3)
   const offline = page(['page.goto: net::ERR_NETWORK_CHANGED', 'page.goto: net::ERR_NETWORK_CHANGED', 'page.goto: net::ERR_NETWORK_CHANGED'])
   await assert.rejects(visit(offline, origin), /ERR_NETWORK_CHANGED/)
+  // A computer that stops a moment before the load makes Chromium show its error page, which Playwright reports this way.
+  const errorPage = page(['page.goto: Navigation to "' + origin + '/" is interrupted by another navigation to "chrome-error://chromewebdata/"'])
+  await visit(errorPage, origin)
+  assert.equal(errorPage.loads, 2)
   const refused = page(['page.goto: net::ERR_CONNECTION_REFUSED'])
   await assert.rejects(visit(refused, origin), /ERR_CONNECTION_REFUSED/)
   assert.equal(refused.loads, 1)
