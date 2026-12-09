@@ -22,6 +22,11 @@ const entitlements = join(desktop, 'entitlements.mac.plist')
 const name = 'openborg-update-rehearsal'
 const appId = 'com.openborg.update-rehearsal'
 
+// On a pull request the packager signs nothing, and the app keeps the signatures of the Electron it was made from,
+// which no longer match. macOS then refuses both the app and its update. The rehearsal signs ad hoc, with no
+// certificate or secret, so it has no reason to skip that.
+process.env.CSC_FOR_PULL_REQUEST = 'true'
+
 // Packages the desktop app as the rehearsal app, reading its updates from the local release.
 async function packageApp(output, version, target, feed) {
   await build({
