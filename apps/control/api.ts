@@ -12,7 +12,7 @@ import { openborgVersion } from './version.ts'
 import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
 import { continuePrompt, notStopped, stoppedTask, taskLimitDefaults, taskLimits } from './task-limits.ts'
-import { changeComputer } from './computer.ts'
+import { changeComputer, sharedFolderSwitch } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
 import { backupRoutes } from './backup.ts'
@@ -27,7 +27,7 @@ import { githubActivityRoutes } from './github-activity.ts'
 import { automations } from './automations.ts'
 import { defaultModel, providerIds, type Provider } from './providers.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
-import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from './workspace-files.ts'
+import { fileFolder, maxWorkspaceBytes, maxWorkspaceRequest, sharedAccess, sharedAccessSql, sharedFolderOn, workspaceName, workspaceUpload, type SharedAccess } from './workspace-files.ts'
 import { readCatalog, requestCatalogRefresh } from './catalog-store.ts'
 import { desktopDownloads } from './desktop-downloads.ts'
 import { slackRoutes } from './slack-events.ts'
@@ -77,8 +77,13 @@ function resolveModel(provider: Provider, model: string) {
 async function getAgent(value: string, client?: PoolClient) {
   const id = z.uuid().parse(value)
   const { rows } = await (client ?? db).query<{
-    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string; work_paused: boolean; halt_state: 'enabled' | 'stopping' | 'halted' | 'deleting'
-  }>('SELECT id, name, resolution, provider, model, browser_profile, halt_state, work_paused FROM agents WHERE id = $1' + (client ? ' FOR UPDATE' : ''), [id])
+    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string
+    // shared_folder is what the agent's computer gets, which is nothing while the folder is off for all agents.
+    // shared_setting is what the owner chose for this agent.
+    shared_folder: SharedAccess; shared_setting: SharedAccess; shared_enabled: boolean
+    work_paused: boolean; halt_state: 'enabled' | 'stopping' | 'halted' | 'deleting'
+  }>(`SELECT id, name, resolution, provider, model, browser_profile, ${sharedAccessSql} AS shared_folder, shared_folder AS shared_setting,
+    ${sharedFolderOn} AS shared_enabled, halt_state, work_paused FROM agents WHERE id = $1` + (client ? ' FOR UPDATE' : ''), [id])
   if (!rows[0]) throw new RuntimeError(404, 'Agent not found')
   return rows[0]
 }
@@ -247,16 +252,26 @@ app.get<{ Params: { provider: string } }>('/api/model-catalog/:provider', reques
   readCatalog(catalogProvider.parse(request.params.provider)))
 app.post<{ Params: { provider: string } }>('/api/model-catalog/:provider/refresh', request =>
   requestCatalogRefresh(catalogProvider.parse(request.params.provider)))
+// Files are in the agent's own workspace, or in the shared folder when the owner gave it to this agent. The runtime
+// manager checks again what the agent's computer really has.
+function fileQuery(agent: Awaited<ReturnType<typeof getAgent>>, source: unknown, writing = false) {
+  const { folder } = z.object({ folder: fileFolder }).parse(source)
+  if (folder === 'workspace') return ''
+  if (!agent.shared_enabled) throw new RuntimeError(409, 'The shared folder is turned off for all agents. Turn it on under Settings first')
+  if (agent.shared_folder === 'off') throw new RuntimeError(409, 'Give this agent the shared folder in its settings first')
+  if (writing && agent.shared_folder !== 'write') throw new RuntimeError(403, 'This agent can read the shared folder but not change it')
+  return '?folder=shared'
+}
 app.get<{ Params: { id: string } }>('/api/agents/:id/files', async request => {
   const agent = await getAgent(request.params.id)
   requireEnabled(agent)
-  return runtime('/agents/' + agent.id + '/files')
+  return runtime('/agents/' + agent.id + '/files' + fileQuery(agent, request.query))
 })
 app.get<{ Params: { id: string; name: string } }>('/api/agents/:id/files/:name', async (request, reply) => {
   const agent = await getAgent(request.params.id)
   requireEnabled(agent)
   const name = workspaceName.parse(request.params.name)
-  const result = await runtime<{ data: string }>('/agents/' + agent.id + '/files/' + encodeURIComponent(name))
+  const result = await runtime<{ data: string }>('/agents/' + agent.id + '/files/' + encodeURIComponent(name) + fileQuery(agent, request.query))
   const content = Buffer.from(result.data, 'base64')
   if (content.byteLength > maxWorkspaceBytes) throw new RuntimeError(413, 'This file is larger than 4 MiB')
   return reply.header('Content-Disposition', 'attachment; filename="' + name + '"')
@@ -266,6 +281,7 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/files', { bodyLimit: maxWo
   const agent = await getAgent(request.params.id)
   requireEnabled(agent)
   const upload = workspaceUpload.parse(request.body)
+  fileQuery(agent, upload, true)
   return reply.code(201).send(await runtime('/agents/' + agent.id + '/files', 'POST', upload))
 })
 app.post('/api/agents', async (request, reply) => {
@@ -337,6 +353,27 @@ async function agentLimits(value: string, change?: unknown) {
   change === undefined ? [id] : [id, turns, minutes])
   return { ...limits, defaults: limitDefaults }
 }
+// The shared folder is one folder of the installation. Each agent has none of it, may read it, or may change it. A
+// computer gets the folder when it is created, so the setting changes only while the computer is stopped and no
+// work waits for it: then no running computer has more than its setting says.
+app.get<{ Params: { id: string } }>('/api/agents/:id/shared-folder', async request => {
+  const agent = await getAgent(request.params.id)
+  return { access: agent.shared_setting, enabled: agent.shared_enabled }
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/shared-folder', async request => {
+  const { access } = z.object({ access: sharedAccess }).parse(request.body)
+  return lockAgent(request.params.id, async ({ id, shared_setting }, client) => {
+    if (access === shared_setting) return { access }
+    const status = await runtime<{ status: string }>('/agents/' + id)
+    if (status.status !== 'stopped') throw new RuntimeError(409, 'Stop the computer before changing its shared folder')
+    const active = await client.query("SELECT id FROM runs WHERE agent_id = $1 AND status IN ('queued','running')", [id])
+    if (active.rowCount) throw new RuntimeError(409, 'Cancel pending work before changing the shared folder')
+    await client.query('UPDATE agents SET shared_folder = $2 WHERE id = $1', [id, access])
+    return { access }
+  })
+})
+app.get('/api/shared-folder', () => sharedFolderSwitch())
+app.post('/api/shared-folder', request => sharedFolderSwitch(z.object({ enabled: z.boolean() }).parse(request.body).enabled))
 app.get<{ Params: { id: string } }>('/api/agents/:id/limits', request => agentLimits(request.params.id))
 app.post<{ Params: { id: string } }>('/api/agents/:id/limits', request => agentLimits(request.params.id, request.body))
 async function cloudKeys(value: string, change?: { key: string; remove: boolean }) {

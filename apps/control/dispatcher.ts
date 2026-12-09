@@ -7,6 +7,7 @@ import { runClaude } from './claude.ts'
 import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
 import { TaskAsked, TaskTurnLimit, type ToolResult } from './model-tools.ts'
 import { limitMessage, stoppedNote, taskLimitDefaults, type TaskLimit } from './task-limits.ts'
+import { sharedAccessSql, type SharedAccess } from './workspace-files.ts'
 import { checklistItems, checklistText, type ChecklistItem } from './checklist.ts'
 import { questionText, taskQuestion, type TaskQuestion } from './question.ts'
 import { reserveCall } from './spending.ts'
@@ -36,6 +37,7 @@ type Run = {
   automation_id: string | null; mcp_key_id: string | null; ready_attempts: number; current_profile: string; resolution: string
   slack_binding: string | null; slack_thread: string | null; shared_conversation: string | null; team_path: string[]; sender_name: string | null
   teamwork_allowed: boolean; team_coordinator: boolean; max_task_turns: number | null; max_task_minutes: number | null; continues: string | null
+  shared_folder: SharedAccess
 }
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
@@ -120,10 +122,12 @@ async function execute(run: Run) {
         preparing = false
         throw new RuntimeError(409, 'Select the task’s browser profile before running it')
       }
-      await runtime(base + '/prepare', 'POST', { profile: run.browser_profile, resolution: run.resolution })
+      await runtime(base + '/prepare', 'POST', { profile: run.browser_profile, resolution: run.resolution, shared: run.shared_folder })
       signal.throwIfAborted()
     }
-    const lease = await runtime<{ key: string }>(base + '/lease', 'POST', { mode: 'run', profile: run.browser_profile })
+    // The lease says what the computer has of the shared folder. It is less than the setting for a computer that
+    // kept running while the folder was turned on, and the agent is told what is really there.
+    const lease = await runtime<{ key: string; shared?: SharedAccess }>(base + '/lease', 'POST', { mode: 'run', profile: run.browser_profile, shared: run.shared_folder })
     key = lease.key
     preparing = false
     // An agent has one conversation, whoever asked and from wherever: the workspace, an MCP client, a routine, another
@@ -144,7 +148,7 @@ async function execute(run: Run) {
     await runModel[run.provider]({
       cloud, model: run.model, maxTurns: limits.turns || Infinity, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackThread: !!run.slack_thread, canAsk,
-      teamwork, teamCoordinator: teamwork && run.team_coordinator, teamRecipients: recipients,
+      teamwork, teamCoordinator: teamwork && run.team_coordinator, teamRecipients: recipients, sharedFolder: lease.shared ?? run.shared_folder,
       slackConnections: await slackConnections(run.agent_id),
       serviceConnections: await serviceConnections(run.agent_id),
       mcpConnections: await mcpConnections(run.agent_id),
@@ -394,7 +398,7 @@ try {
             COALESCE(claimed.model, agents.model) AS model,
             COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions,
             claimed.automation_id, claimed.mcp_key_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution,
-            agents.max_task_turns, agents.max_task_minutes, claimed.continues,
+            agents.max_task_turns, agents.max_task_minutes, ${sharedAccessSql} AS shared_folder, claimed.continues,
             e.binding_id AS slack_binding,e.thread_ts AS slack_thread,claimed.shared_conversation,
             claimed.team_path, sender.name AS sender_name, COALESCE(g.delegate,false) AS teamwork_allowed,
             EXISTS (SELECT 1 FROM teamwork_coordinator WHERE agent_id=claimed.agent_id) AS team_coordinator

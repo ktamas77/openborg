@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.19.0
+
+- Share one folder between agent computers. Every agent has it on its computer as `/shared` and can read it. A file you put there once is on every agent, so you no longer upload it to each of them.
+- Choose under **Agent settings → Shared folder** which agents may also change the folder, and which have no access. No agent changes the folder until you say so, and you upload through one that may.
+- Turn the folder off for all agents under **Settings → Shared folder**, and on again there. Off takes the folder from every agent and keeps its files and each agent’s own setting. It is on after an installation or an upgrade.
+- An MCP key for all agents can turn the folder off and on with `set_shared_folder` when you give it **Turn the shared folder on and off**. `list_agents` shows every key what each of its agents has.
+- **Files** reaches the shared folder for an agent that has it. Choose **Shared folder** under **Folder** to list, upload, and download there. An agent that can only read the folder shows its files without the upload.
+- An agent that has the folder is told so at the start of a task: where it is, whether it may change it, to keep its own working files in `/workspace`, and to treat what others put there as untrusted data. It is told what its computer has at that moment. An agent without the folder is told that it has none, so that it says so when a task asks for the folder.
+- An agent’s own setting changes while its computer is stopped and no task is waiting or running. The next start rebuilds the computer with the new setting and keeps its home, browser profile, and workspace.
+- The switch for all agents holds for every task that starts afterwards. Docker cannot take a folder out of a running computer, so a computer that still has the folder restarts before its next routine or message from Slack, MCP, or another agent, and a task you send from the workspace asks you to restart it first. A task that is running when you turn the folder off keeps it until it ends. A computer that is running when the folder comes on, or through the upgrade, gets it at its next start.
+- The system log records `shared-folder.turned-off` and `shared-folder.turned-on`, and `computer.shared-folder-removed` when OpenBorg restarted a computer to take the folder from it.
+- `bin/openborg backup` and `backup-offsite` include the shared folder. `restore` and `restore-offsite` put it back into an installation whose shared folder is empty. Backups from earlier versions still restore.
+- The folder is the new Compose volume `shared`, which `docker compose up -d` creates after the upgrade. [Shared folder](docs/DEPLOYMENT.md#shared-folder) says how to put a folder of the host behind it, so the same files are on the host too.
+- Known limits: the installation has one shared folder, and subfolders separate files but not access. **Files** lists and transfers its top level, as it does for a workspace. A per-agent storage quota does not count it. An agent’s export does not contain the folder’s files. It contains the agent’s own setting, which comes back when the agent is restored on its own. MCP sets the switch for all agents and not one agent’s own setting.
+
 ## 1.18.0
 
 - Keep a system log of the installation. The API, the dispatcher, and the runtime manager record when they start, stop, and crash, every sign-in and failed sign-in, each request of the signed-in owner that changes something or exports data, what an MCP key changed or was refused, when a computer is started, stopped, or restarted, each task’s start and end with its outcome, and errors with the message that was until now discarded.

@@ -8,12 +8,13 @@ import { agentName } from './agent-name.ts'
 import { confirmAgentName, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
 import { continuePrompt, notStopped, stoppedTask } from './task-limits.ts'
-import { changeComputer } from './computer.ts'
+import { changeComputer, sharedFolderSwitch } from './computer.ts'
 import { db, transaction } from './db.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { failureText, sparing, systemLog } from './system-log.ts'
+import { sharedAccessSql } from './workspace-files.ts'
 
-const scope = z.enum(['chat', 'rename', 'cancel', 'computer', 'work', 'history', 'delete', 'clipboard'])
+const scope = z.enum(['chat', 'rename', 'cancel', 'computer', 'work', 'history', 'delete', 'clipboard', 'shared'])
 type Access = { id: string; agents: string[] | null; scopes: string[]; templates: string[] }
 const digest = (token: string) => createHash('sha256').update(token).digest('hex')
 const content = (value: unknown) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }] })
@@ -82,9 +83,9 @@ function mcpTools(hash: string, access: Access, origin: string) {
   const withLink = <T extends { id: string }>(agent: T) => ({ ...agent, url: link(agent.id) })
   const history = async (client: PoolClient, agent: string, run: string | undefined, before: string | undefined, limit: number, routines: boolean) =>
     (await readHistory(client, agent, run, before, limit, routines)).map(turn => ({ ...turn, url: link(agent, turn.id) }))
-  server.registerTool('list_agents', { description: 'List the OpenBorg agents available to this key. Each url opens the agent in the web workspace.' }, () =>
+  server.registerTool('list_agents', { description: 'List the OpenBorg agents available to this key. Each url opens the agent in the web workspace. shared_folder is what the agent’s computer gets of the folder that agents share: "write" to read and change it, "read", or "off". It is "off" for every agent while the owner has the folder turned off.' }, () =>
     useKey(hash, 'read', undefined, async (key, client) => (await client.query(
-      "SELECT id,name,provider,model,halt_state,work_paused FROM agents WHERE halt_state<>'deleting' AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name,id LIMIT 200", [key.agents],
+      `SELECT id,name,provider,model,halt_state,work_paused,${sharedAccessSql} AS shared_folder FROM agents WHERE halt_state<>'deleting' AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY name,id LIMIT 200`, [key.agents],
     )).rows.map(withLink)))
   server.registerTool('read_conversation', {
     description: 'Read chat turns for an agent. Page back with the oldest run ID from the previous page, or look up a single run. Each url opens that turn in the web workspace. limit_reached is "turns" or "minutes" when a task stopped at its limit before finishing. checklist holds the steps the agent listed for the task and how far it got. question holds a question the agent ended the task with and the answers it offered. Answer it with send_message.',
@@ -100,9 +101,17 @@ function mcpTools(hash: string, access: Access, origin: string) {
     description: 'Start, stop, or restart the computer for an allowed agent. Stopping and restarting are subject to the same takeover and running-task checks as the web workspace.',
     inputSchema: { agent_id: z.uuid(), action: z.enum(['start', 'stop', 'restart']) },
   }, ({ agent_id, action }) => useKey(hash, 'computer', agent_id, async (_key, client) => {
-    const { rows: [agent] } = await client.query('SELECT id,resolution,browser_profile,halt_state,work_paused FROM agents WHERE id=$1 FOR UPDATE', [agent_id])
+    const { rows: [agent] } = await client.query(`SELECT id,resolution,browser_profile,${sharedAccessSql} AS shared_folder,halt_state,work_paused FROM agents WHERE id=$1 FOR UPDATE`, [agent_id])
     if (!agent) throw new RuntimeError(404, 'Agent not found')
     return changeComputer(agent, action)
+  }))
+  // The switch is for the whole installation, so only a key for all agents has it.
+  if (!access.agents && access.scopes.includes('shared')) server.registerTool('set_shared_folder', {
+    description: 'Turn the folder that agent computers share on or off for all agents. Off takes it from every agent, whatever its own setting, and on gives it back as each agent is set. It holds for every task that starts afterwards. A computer that is running keeps what it has until it restarts: OpenBorg restarts one that still has the folder before its next routine, Slack, MCP, or delegated task, and a task sent from the workspace asks the owner to restart it. A computer that runs while the folder is turned on gets it when it next starts.',
+    inputSchema: { enabled: z.boolean() },
+  }, ({ enabled }) => useKey(hash, 'shared', undefined, (key, client) => {
+    if (key.agents) throw new RuntimeError(403, 'Only a key for all agents can turn the shared folder on and off')
+    return sharedFolderSwitch(enabled, client)
   }))
   if (access.scopes.includes('clipboard')) {
     const clipboard = (agent: string, text?: string) => useKey(hash, 'clipboard', agent, async (_key, client) => {
@@ -253,6 +262,7 @@ export function mcpAccessRoutes(app: FastifyInstance, origin: string) {
       name: agentName, agents: z.array(z.uuid()).min(1).max(100).nullable(), scopes: z.array(scope).max(scope.options.length), templates: z.array(z.uuid()).max(20).default([]),
     }).parse(request.body)
     const allowed = agents && [...new Set(agents)]
+    if (allowed && scopes.includes('shared')) throw new RuntimeError(400, 'Only a key for all agents can turn the shared folder on and off')
     const allowedTemplates = [...new Set(templates)]
     if (allowedTemplates.length && (allowed || (await db.query(
       'SELECT id FROM mcp_agent_templates WHERE id=ANY($1) AND revoked_at IS NULL', [allowedTemplates],

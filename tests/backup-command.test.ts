@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -32,6 +32,8 @@ case "$1 $2" in
     if [[ "$TEST_DOCKER_ERROR" == 'running' ]]; then printf 'api\\n'; for _ in $(seq 20000); do printf 'service-padding\\n'; done; fi
     ;;
   'compose images') printf 'pg-fixture\\n' ;;
+  'compose create') [[ "$3" == 'agent-image' ]] ;;
+  'inspect -f') printf 'openborg_shared\\n' ;;
   'ps --filter') [[ "$TEST_DOCKER_ERROR" != 'guests' ]] ;;
   'volume ls') [[ "$TEST_DOCKER_ERROR" != 'list' ]] ;;
   'volume inspect') test -e "$TEST_DOCKER_DIR/$3" ;;
@@ -55,7 +57,12 @@ case "$1 $2" in
       *) exit 99 ;;
     esac
     ;;
-  'run --rm') cat >/dev/null ;;
+  'run --rm')
+    # What is in the shared folder, and what a restore extracts into it.
+    if [[ "$*" == *'--entrypoint ls '*'src=openborg_shared,dst=/volume,readonly '* && "$TEST_DOCKER_ERROR" == 'shared-files' ]]; then printf 'prices.csv\\n'; fi
+    if [[ "$*" == *'--entrypoint tar '*'src=openborg_shared,dst=/volume '*' -xzf '* ]]; then touch "$TEST_DOCKER_DIR/shared-restored"; fi
+    cat >/dev/null
+    ;;
   *) exit 99 ;;
 esac
 `, { mode: 0o700 })
@@ -71,9 +78,9 @@ esac
   return { directory, snapshot, run, args, env }
 }
 
-function makeSnapshot(snapshot: string) {
+function makeSnapshot(snapshot: string, ...more: string[]) {
   mkdirSync(snapshot)
-  const files = ['database.dump', home + '.tar.gz', workspace + '.tar.gz']
+  const files = ['database.dump', home + '.tar.gz', workspace + '.tar.gz', ...more]
   const manifest = files.map(file => {
     writeFileSync(join(snapshot, file), file)
     return createHash('sha256').update(file).digest('hex') + '  ' + file
@@ -98,6 +105,43 @@ test('backup refuses to run while application services are running, however long
     assert.match(result.stderr, /Stop api, dispatcher, and runtime/)
     assert.equal(existsSync(snapshot), false)
   }
+})
+
+test('backup adds the shared folder to the snapshot and its checksums', t => {
+  const { snapshot, run } = fixture(t)
+  const result = run('backup')
+  assert.equal(result.status, 0, result.stderr)
+  const listed = readFileSync(join(snapshot, 'SHA256SUMS'), 'utf8').trim().split('\n').map(line => line.split(/\s+/)[1])
+  assert.deepEqual(listed, ['database.dump', 'shared-folder.tar.gz'])
+  assert.ok(existsSync(join(snapshot, 'shared-folder.tar.gz')))
+})
+
+test('restore puts the shared folder back only where it replaces nothing', t => {
+  const { directory, snapshot, run } = fixture(t)
+  makeSnapshot(snapshot, 'shared-folder.tar.gz')
+  const refused = run('restore', 'shared-files')
+  assert.equal(refused.status, 1, refused.stdout)
+  assert.match(refused.stderr, /The shared folder already has files/)
+  // It refuses before it creates a volume or writes a file.
+  assert.equal(existsSync(join(directory, home)), false)
+  assert.equal(existsSync(join(directory, 'shared-restored')), false)
+  const restored = run('restore')
+  assert.equal(restored.status, 0, restored.stderr)
+  assert.ok(existsSync(join(directory, home)))
+  assert.ok(existsSync(join(directory, 'shared-restored')))
+})
+
+test('a snapshot from before the shared folder restores without touching it, and names it only once', t => {
+  const { directory, snapshot, run } = fixture(t)
+  makeSnapshot(snapshot)
+  const older = run('restore', 'shared-files')
+  assert.equal(older.status, 0, older.stderr)
+  assert.equal(existsSync(join(directory, 'shared-restored')), false)
+  const twice = fixture(t)
+  makeSnapshot(twice.snapshot, 'shared-folder.tar.gz', 'shared-folder.tar.gz')
+  const result = twice.run('restore')
+  assert.equal(result.status, 1, result.stdout)
+  assert.match(result.stderr, /Invalid backup filename/)
 })
 
 test('restore rolls back earlier volumes when a later volume fails to create', t => {

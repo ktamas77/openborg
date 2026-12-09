@@ -51,6 +51,37 @@ try {
   assert.partialDeepStrictEqual((await logged('mcp.failed', beta))[0],
     { level: 'warn', event: 'mcp.failed', key: one.id, permission: 'rename', agent: beta, message: 'MCP key does not permit this operation' })
   assert.deepEqual(await logged('mcp.', gamma), [])
+
+  // Only a key for all agents that was given the permission turns the shared folder on and off for the installation.
+  const tools = async client => (await client.listTools()).tools.map(tool => tool.name)
+  assert.match((await owner.request('/api/settings/mcp', { name: 'Selected agents and the folder', agents: [alpha], scopes: ['shared'] }, 400)).error, /Only a key for all agents/)
+  const keeper = await open('Shared folder keeper', null, ['shared'])
+  assert.ok((await tools(keeper.client)).includes('set_shared_folder'))
+  for (const key of [one, selected, all]) assert.ok(!(await tools(key.client)).includes('set_shared_folder'))
+  // A call that the server refuses comes back as an error result or as a failed request, by the kind of refusal.
+  const refusedCall = async (client, args) => (await call(client, 'set_shared_folder', args).catch(() => ({ isError: true }))).isError
+  assert.ok(await refusedCall(all.client, { enabled: false }), 'A key without the permission does not have the tool')
+  assert.deepEqual(await owner.request('/api/shared-folder'), { enabled: true })
+  const sharedOf = async client => Object.fromEntries(value(await call(client, 'list_agents', {})).map(agent => [agent.id, agent.shared_folder]))
+  await owner.request('/api/agents/' + beta + '/shared-folder', { access: 'write' })
+  try {
+    assert.deepEqual(await sharedOf(selected.client), { [alpha]: 'read', [beta]: 'write' })
+    assert.ok(await refusedCall(keeper.client, { enabled: 'off' }))
+    assert.deepEqual(value(await call(keeper.client, 'set_shared_folder', { enabled: false })), { enabled: false })
+    assert.deepEqual(await owner.request('/api/shared-folder'), { enabled: false })
+    assert.deepEqual(await sharedOf(selected.client), { [alpha]: 'off', [beta]: 'off' }, 'Every key sees what its agents have now')
+    assert.partialDeepStrictEqual((await logged('mcp.request')).find(entry => entry.key === keeper.id), { level: 'info', permission: 'shared' })
+    assert.equal((await logged('shared-folder.turned-off'))[0].event, 'shared-folder.turned-off')
+    assert.deepEqual(value(await call(keeper.client, 'set_shared_folder', { enabled: true })), { enabled: true })
+    assert.deepEqual(await sharedOf(selected.client), { [alpha]: 'read', [beta]: 'write' }, 'Each agent has its own setting again')
+    // A revoked key turns nothing off.
+    await owner.response(keys + '/' + keeper.id + '/revoke', {}, 204)
+    assert.ok(await refusedCall(keeper.client, { enabled: false }))
+    assert.deepEqual(await owner.request('/api/shared-folder'), { enabled: true })
+  } finally {
+    await owner.request('/api/shared-folder', { enabled: true })
+    await owner.request('/api/agents/' + beta + '/shared-folder', { access: 'read' })
+  }
   assert.ok(!JSON.stringify(await logged('mcp.', alpha)).includes(one.token))
   // Requests that fail are written a few times a minute for each key. A burst of them leaves the room in which
   // what the key changes afterwards is recorded.

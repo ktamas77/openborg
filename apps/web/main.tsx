@@ -16,6 +16,7 @@ import { SlackWorkspaces } from './slack-workspaces.tsx'
 import { Vault } from './vault.tsx'
 import { AgentActivity, Automations } from './automations.tsx'
 import { Files } from './files.tsx'
+import { SharedFolder, SharedFolderSwitch } from './shared-folder.tsx'
 import { DownloadDesktop } from './desktop-downloads.tsx'
 import { TeamInbox, TeamSettings, type Team } from './teamwork.tsx'
 import type { Lease } from './computer-stream.ts'
@@ -594,6 +595,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
   const [renaming, setRenaming] = useState(false)
   const [editingSlack, setEditingSlack] = useState(false)
   const [editingLimits, setEditingLimits] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
   // The dialog belongs to one takeover, so it closes when control is released or expires.
@@ -889,6 +891,9 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
         <button aria-labelledby="agent-limits" aria-describedby="agent-limits-help" onClick={() => { agentSettings.current?.close(); setEditingLimits(true) }}>
           <strong id="agent-limits">Task limits</strong><small id="agent-limits-help">Set how many turns and minutes one task may take.</small>
         </button>
+        <button aria-labelledby="agent-shared" aria-describedby="agent-shared-help" onClick={() => { agentSettings.current?.close(); setSharing(true) }}>
+          <strong id="agent-shared">Shared folder</strong><small id="agent-shared-help">Choose what this agent may do in the folder that agents share.</small>
+        </button>
         <button aria-labelledby="agent-export" aria-describedby="agent-export-help" onClick={() => { agentSettings.current?.close(); setExporting(true) }}>
           <strong id="agent-export">Export</strong><small id="agent-export-help">Download a copy of the agent’s workspace and state.</small>
         </button>
@@ -908,6 +913,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
     {sharingFile && <SlackFileShare agent={agent.id} run={sharingFile} close={() => setSharingFile(undefined)} request={api} />}
     {editingSlack && <SlackChannelSettings agent={agent} close={() => setEditingSlack(false)} />}
     {editingLimits && <TaskLimits agent={agent} close={() => setEditingLimits(false)} />}
+    {sharing && <SharedFolder agent={agent} canChange={computer.status === 'stopped' && !running} close={() => setSharing(false)} request={api} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
       <section className="panel conversation" aria-label="Conversation">
@@ -1087,6 +1093,7 @@ function App() {
   const accountMenu = useRef<HTMLDetailsElement>(null)
   const [mcpKeys, setMcpKeys] = useState(false)
   const [systemLog, setSystemLog] = useState(false)
+  const [sharedSwitch, setSharedSwitch] = useState(false)
   const [exportSettings, setExportSettings] = useState(false)
   const [slackWorkspaces, setSlackWorkspaces] = useState(false)
   const [manageKeys, setManageKeys] = useState(false)
@@ -1223,6 +1230,7 @@ function App() {
         <h3>Security and data</h3>
         {passkeysAvailable && <button aria-labelledby="settings-passkeys" aria-describedby="help-passkeys" onClick={() => { settingsDialog.current?.close(); setManageKeys(true) }}><strong id="settings-passkeys">Passkeys</strong><small id="help-passkeys">Set up passwordless sign-in to this instance.</small></button>}
         <button aria-labelledby="settings-export-settings" aria-describedby="help-export-settings" onClick={() => { settingsDialog.current?.close(); setExportSettings(true) }}><strong id="settings-export-settings">Export settings</strong><small id="help-export-settings">Download the installation database.</small></button>
+        <button aria-labelledby="settings-shared-folder" aria-describedby="help-shared-folder" onClick={() => { settingsDialog.current?.close(); setSharedSwitch(true) }}><strong id="settings-shared-folder">Shared folder</strong><small id="help-shared-folder">Turn the folder that agents share on or off for all agents.</small></button>
         <button aria-labelledby="settings-system-log" aria-describedby="help-system-log" onClick={() => { settingsDialog.current?.close(); setSystemLog(true) }}><strong id="settings-system-log">System log</strong><small id="help-system-log">See what OpenBorg did and what went wrong.</small></button>
       </section>
       <section aria-label="Apps">
@@ -1247,6 +1255,7 @@ function App() {
     {mcpKeys && <McpKeys agents={agents} close={() => setMcpKeys(false)} request={api} />}
     {exportSettings && <StateExport close={() => setExportSettings(false)} />}
     {systemLog && <SystemLog agents={agents} close={() => setSystemLog(false)} request={api} />}
+    {sharedSwitch && <SharedFolderSwitch close={() => setSharedSwitch(false)} request={api} />}
     {slackWorkspaces && <SlackWorkspaces close={() => setSlackWorkspaces(false)} request={api} />}
     {vault && <Vault close={() => { setVault(false); setGoogleResult(undefined) }} agents={agents} request={api} googleResult={googleResult} />}
     {billing && <Billing close={() => setBilling(false)} />}

@@ -161,6 +161,18 @@ Add agent email sends through SepiaSend and Resend. Verify their shared send con
 
 Owners can create and reorder sidebar sections, assign agents to sections, and designate one coordinator. Explicit sender-to-recipient grants gate informational messages and task delegation. Team inboxes show the sender, recipient, message, task status, and result. Delegation uses the existing run queue, with at most two handoffs and two sub-tasks per task. The coordinator uses the same grants and audit trail as other agents. The owner can share new conversation turns across the web workspace, Slack, and MCP.
 
+## Shared folder
+
+Shipped in 1.19.0: one folder of the installation that every agent reads at `/shared`, a setting that lets one agent change it or takes it from that agent, a switch under Settings and in MCP that turns the folder off for all agents, **Files** access, and a place in installation backups. Owner decision: the folder is on for all agents by default, and one switch turns it off. Write access stays a choice for each agent, because an agent that writes there reaches every agent that reads. Compose CI checks each access level, the read-only mount, the switch with a running computer for a workspace task and for a routine, the MCP permission, and backup and restore. A host folder behind the volume was checked by hand on a Linux file system. A live check with `claude-sonnet-4-6` and `gpt-6.2-sol` on a disposable installation passed all five cases for each model: handing a file over through the folder without being told where, picking one up, saying that a read-only folder cannot be changed, treating an order inside a shared file as data, and saying that there is no folder when the agent has none. Its first run is why an agent without the folder is told so: told nothing, a model made a folder named `shared` in its workspace and reported success.
+
+Still open:
+
+- Several shared folders, each with its own list of agents. Subfolders separate files today, not access.
+- Upload to the shared folder from **Files** without giving an agent write access. Uploads go through the computer of an agent that may change the folder today.
+- Set one agent’s access through MCP. MCP sets the switch for all agents today.
+- Browse subfolders in **Files**. It lists and transfers the top level, as it does for a workspace.
+- A size limit for the folder. Per-agent quotas do not count it.
+
 ## System log
 
 Shipped in 1.18.0: the three services record starts, stops, crashes, sign-ins, the owner’s requests, changes through MCP keys, computer and task activity, and errors to rotated files, and **Settings → System log** reads and searches them. Compose CI checks the entries of a sign-in, a task, and a computer that keeps exiting.

@@ -87,6 +87,12 @@ const schema = `
       -- Task limits: NULL uses the server default and 0 turns the limit off.
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_task_turns int CHECK (max_task_turns BETWEEN 0 AND 1000);
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_task_minutes int CHECK (max_task_minutes BETWEEN 0 AND 1440);
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS shared_folder text NOT NULL DEFAULT 'read' CHECK (shared_folder IN ('off','read','write'));
+      -- A database that got the column from a development build keeps that build's default without this.
+      ALTER TABLE agents ALTER COLUMN shared_folder SET DEFAULT 'read';
+      -- Every agent reads the shared folder, and the owner chooses which may change it. Above is each agent's own
+      -- setting, and this is the owner's switch for all agents. No row means on.
+      CREATE TABLE IF NOT EXISTS shared_folder (singleton boolean PRIMARY KEY CHECK (singleton), enabled boolean NOT NULL);
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS limit_reached text CHECK (limit_reached IN ('turns','minutes'));
       -- The stopped task a continuation picks up. Not a foreign key, so runs import and delete in any order.
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS continues uuid;

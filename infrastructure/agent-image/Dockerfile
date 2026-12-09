@@ -11,9 +11,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && groupadd -g 1100 workspace \
     && useradd -u 1101 -m -g workspace -s /bin/bash borgdesk \
     && useradd -u 1102 -M -g workspace -s /bin/bash borgtool \
-    && install -d -o borgdesk -g workspace -m 2770 /workspace /home/borgdesk/.config \
+    && install -d -o borgdesk -g workspace -m 2770 /workspace /shared /home/borgdesk/.config \
     && install -d -o borgtool -g workspace -m 700 /home/borgtool \
-    && touch /workspace/.keep \
+    && touch /workspace/.keep /shared/.keep \
     && mkdir /opt/openborg
 WORKDIR /opt/openborg
 COPY --from=tools /opt/openborg/node_modules ./node_modules

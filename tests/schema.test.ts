@@ -40,3 +40,14 @@ test('a database that applied the current schema does not run it again', async (
   assert.ok(!ranSchema(statements))
   assert.ok(!statements.some(({ text }) => text.startsWith('INSERT INTO schema_migrations')))
 })
+
+test('an upgrade lets the agents that exist read the shared folder, with a switch that is on', async () => {
+  const schema = (await migrateWith([15])).map(({ text }) => text).join('\n')
+  // A column added with a default fills the rows that are there, so agents from before the upgrade read the folder as
+  // new ones do. No agent changes it until the owner says so.
+  assert.match(schema, /ADD COLUMN IF NOT EXISTS shared_folder text NOT NULL DEFAULT 'read' CHECK \(shared_folder IN \('off','read','write'\)\)/)
+  assert.match(schema, /ALTER TABLE agents ALTER COLUMN shared_folder SET DEFAULT 'read'/)
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS shared_folder \(singleton boolean PRIMARY KEY CHECK \(singleton\), enabled boolean NOT NULL\)/)
+  // The switch has no row until the owner sets it, and no row reads as on.
+  assert.doesNotMatch(schema, /INSERT INTO shared_folder/)
+})
