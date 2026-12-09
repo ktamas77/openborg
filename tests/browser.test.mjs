@@ -1411,12 +1411,14 @@ test('the workspace shows what a computer uses, when it is almost full and why i
   // A program in the computer takes memory until the computer holds more than nine tenths of its limit, and keeps
   // using it. Memory that is only held is swapped out at the limit, and the reading then stays below nine tenths.
   const guest = 'openborg-agent-' + agent.id
-  const fill = async () => {
+  // One reading can be low or stale, for example just after memory was released, so it tops up until the computer is full.
+  const fill = () => waitFor(async () => {
     const { usage: now } = await request(base + '/computer')
+    if (now.memory >= now.memoryLimit * 0.9) return true
     execFileSync('docker', ['exec', '-d', '-u', 'borgdesk', guest, 'node', '-e',
-      `const hold = Buffer.alloc(${Math.round(now.memoryLimit * 0.94 - now.memory)}, 1); setInterval(() => hold.fill(1), 300); setTimeout(() => process.exit(), 200000)`], { timeout: 15000 })
-    await waitFor(async () => { const { usage: filled } = await request(base + '/computer'); return filled.memory >= filled.memoryLimit * 0.9 }, 'the computer to fill', 30000)
-  }
+      `const hold = Buffer.alloc(${Math.max(Math.round(now.memoryLimit * 0.94 - now.memory), 2 ** 20)}, 1); setInterval(() => hold.fill(1), 300); setTimeout(() => process.exit(), 200000)`], { timeout: 15000 })
+    await new Promise(resolve => setTimeout(resolve, 3000))
+  }, 'the computer to fill', 60000)
   const release = () => execFileSync('docker', ['exec', '-u', 'borgdesk', guest, 'pkill', '-f', 'hold = Buffer'], { timeout: 15000 })
   const warnings = async () => (await request('/api/system-log?agent=' + agent.id)).entries.filter(entry => entry.event === 'computer.memory')
   const figure = page.getByText(/^Processor \d+% · Memory /)
