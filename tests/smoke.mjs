@@ -616,6 +616,32 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   await call(base + '/resume', {})
   console.log('Emergency stop recovered across API and runtime manager restarts')
 
+  // A new limit reaches a computer that exists when it is next started, without a new computer. More memory also
+  // reaches one that is running. Less waits until that computer is stopped, so that its browser is not ended for it.
+  const limits = id => execFileSync('docker', [
+    'inspect', '--format', '{{.Id}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}', 'openborg-agent-' + id,
+  ], { encoding: 'utf8', timeout: 12000 }).trim()
+  const [firstComputer] = limits(agent.id).split(' '), [secondComputer] = limits(second.id).split(' ')
+  const standard = ' ' + 1536 * 2 ** 20 + ' 2000000000', larger = ' ' + 2048 * 2 ** 20 + ' 1500000000'
+  assert.equal(limits(second.id), secondComputer + standard)
+  execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', 'up', '-d', '--wait', 'runtime'], {
+    encoding: 'utf8', timeout: 90000, env: { ...process.env, OPENBORG_COMPUTER_MEMORY_MB: '2048', OPENBORG_COMPUTER_CPUS: '1.5' },
+  })
+  await call(base + '/computer', { action: 'start' })
+  await call(secondPath + '/computer', { action: 'start' })
+  assert.equal(limits(agent.id), firstComputer + larger)
+  assert.equal(limits(second.id), secondComputer + larger, 'A running computer gets more memory as it is')
+  assert.ok(guestRunning(second.id))
+  await until(async () => (await call(base + '/computer')).status === 'running', 'the computer with its new limits', 75000)
+  assert.equal((await call(base + '/computer')).usage.memoryLimit, 2048 * 2 ** 20)
+  compose('up', '-d', '--wait', 'runtime')
+  await call(secondPath + '/computer', { action: 'start' })
+  assert.equal(limits(second.id), secondComputer + larger, 'A running computer keeps its memory until it is stopped')
+  await call(base + '/computer', { action: 'restart' })
+  assert.equal(limits(agent.id), firstComputer + standard)
+  await call(base + '/computer', { action: 'stop' })
+  console.log('Computer memory and processor limits follow the setting')
+
   const restartDispatcher = () => compose('up', '-d', 'dispatcher')
   compose('stop', 'dispatcher')
   assert.match(sendCredential.id, /^[a-f0-9-]{36}$/)

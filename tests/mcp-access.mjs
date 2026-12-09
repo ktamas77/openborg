@@ -117,6 +117,27 @@ try {
   assert.match((await call(one.client, 'set_clipboard', { agent_id: alpha, text: 'Too early' })).content[0].text, /Start the computer/)
   value(await call(one.client, 'set_computer', { agent_id: alpha, action: 'start' }))
   await waitFor(async () => (await owner.request(alphaPath + '/computer')).status === 'running', 'MCP computer start')
+
+  // Every key reads what the installation uses, with the running computers of its own agents and no others.
+  const gammaPath = '/api/agents/' + gamma
+  await owner.request(gammaPath + '/computer', { action: 'start' })
+  await waitFor(async () => (await owner.request(gammaPath + '/computer')).status === 'running', 'a computer that only the key for all agents can see')
+  assert.ok((await one.client.listTools()).tools.some(tool => tool.name === 'read_system_load'))
+  const load = value(await call(one.client, 'read_system_load', {}))
+  assert.deepEqual(load.agents.map(agent => agent.id), [alpha])
+  assert.equal(load.agents[0].memoryLimit, 1536 * 2 ** 20)
+  assert.ok(load.agents[0].memory > 0 && load.agents[0].memory < load.agents[0].memoryLimit && load.agents[0].name)
+  assert.ok(load.host.cpus >= 1 && load.host.memory > load.agents[0].memoryLimit)
+  assert.ok(load.services.some(service => service.name === 'api') && load.services.some(service => service.name === 'runtime'))
+  assert.ok(!load.services.some(service => service.name === 'agent-image'), 'A computer is not a service')
+  assert.deepEqual(value(await call(selected.client, 'read_system_load', {})).agents.map(agent => agent.id), [alpha], 'The other agent of this key has no running computer')
+  const everyComputer = value(await call(all.client, 'read_system_load', {})).agents.map(agent => agent.id)
+  assert.ok(everyComputer.includes(alpha) && everyComputer.includes(gamma))
+  await waitFor(async () => Number.isInteger(value(await call(one.client, 'read_system_load', {})).agents[0]?.cpu), 'a processor figure in a second reading')
+  await owner.request(gammaPath + '/computer', { action: 'stop' })
+  await waitFor(async () => (await owner.request(gammaPath + '/computer')).status === 'stopped', 'the extra computer stopped')
+  assert.ok(!value(await call(all.client, 'read_system_load', {})).agents.some(agent => agent.id === gamma), 'A stopped computer is not listed')
+  assert.deepEqual(await logged('mcp.', gamma), [], 'Reading leaves no entry in the system log')
   const copied = 'árvíztűrő tükörfúrógép 🙂\nsecond line'
   assert.deepEqual(value(await call(one.client, 'read_clipboard', { agent_id: alpha })), { text: '' })
   assert.deepEqual(value(await call(one.client, 'set_clipboard', { agent_id: alpha, text: copied })), { id: alpha, characters: copied.length })

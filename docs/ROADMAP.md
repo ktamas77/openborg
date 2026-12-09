@@ -182,7 +182,17 @@ Still open:
 - Record where a sign-in came from. This needs a setting that names the trusted proxy, because behind one OpenBorg sees only the proxy’s address.
 - Let the operator set the days kept and the size limit.
 - Show the reason from the log in the workspace when a computer does not start, instead of **Starting desktop** without an end.
-- Tell the owner in the workspace when a computer restarted and why, and show each computer’s processor and memory use against its limit. A computer has 1.5 GiB and 2 processors, fixed. Make both a setting.
+
+## Computer load
+
+Shipped in 1.20.0: the workspace shows a running computer’s processor and memory use against its limit and says when a computer started again by itself and why. **Settings → System load** lists the running computers and OpenBorg’s own services. `OPENBORG_COMPUTER_MEMORY_MB` and `OPENBORG_COMPUTER_CPUS` set what every computer gets. Compose CI checks the figures, the notice, and that a new limit reaches a computer that exists without replacing it. The browser test fills a computer’s memory with a program that keeps using it and checks the warning in both views and the single log entry. A live check with `claude-sonnet-4-6` on a disposable installation passed all three cases: the model called `read_system_load` to say which computers run, read its byte figures as bytes, and said correctly that no computer was almost full.
+
+Still open:
+
+- Keep processor and memory use over time, so that a slow hour can be looked at afterwards. 1.20.0 shows the use of the moment and writes `computer.memory` to the system log when a computer is almost full.
+- Decide whether a computer should get more than 1,536 MB by default. Two tabs of one large site filled it on the test machine. More memory for each computer lowers how many run on a small host.
+- Let one agent’s computer have its own limits. The two settings apply to every computer.
+- Show swap. A computer at its memory limit swaps before it runs out, and the figures do not say so.
 
 ## Architecture follow-ups
 

@@ -71,6 +71,7 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
         <fieldset>
           <legend>Permissions</legend>
           <label><input type="checkbox" checked disabled />Read conversation</label>
+          <label><input type="checkbox" checked disabled />Read system load</label>
           <label><input type="checkbox" name="permissions" value="chat" />Send messages</label>
           <label><input type="checkbox" name="permissions" value="delete" />Delete agents permanently</label>
           <label><input type="checkbox" name="permissions" value="rename" />Rename agents</label>

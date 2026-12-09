@@ -43,6 +43,8 @@ services:
     command: ["node", "apps/runtime-manager/manager.ts"]
     environment:
       OPENBORG_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-openborg}
+      OPENBORG_COMPUTER_MEMORY_MB: ${OPENBORG_COMPUTER_MEMORY_MB:-}
+      OPENBORG_COMPUTER_CPUS: ${OPENBORG_COMPUTER_CPUS:-}
       RUNTIME_OWNER_TOKEN: ${RUNTIME_OWNER_TOKEN:?Generate an owner runtime token}
       RUNTIME_RUN_TOKEN: ${RUNTIME_RUN_TOKEN:?Generate a dispatcher runtime token}
     volumes:

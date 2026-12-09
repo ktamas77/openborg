@@ -25,3 +25,13 @@ export async function sharedFolderSwitch(enabled?: boolean, client: Pick<PoolCli
   systemLog('info', enabled ? 'shared-folder.turned-on' : 'shared-folder.turned-off')
   return { enabled }
 }
+
+// What each running computer and each service uses, and what Docker has. The runtime manager reads it from Docker.
+// With a list of agents, as an MCP key limited to some agents has, only their computers are included.
+export async function systemLoad(only: string[] | null = null, client: Pick<PoolClient, 'query'> = db) {
+  const { rows } = await client.query<{ id: string; name: string }>(
+    "SELECT id, name FROM agents WHERE halt_state<>'deleting' AND ($1::uuid[] IS NULL OR id=ANY($1)) ORDER BY created_at LIMIT 1000", [only])
+  const load = await runtime<{ host: object; agents: { id: string }[]; services: object[] }>('/usage', 'POST', { agents: rows.map(agent => agent.id) })
+  const names = new Map(rows.map(agent => [agent.id, agent.name]))
+  return { ...load, agents: load.agents.map(agent => ({ ...agent, name: names.get(agent.id) })) }
+}

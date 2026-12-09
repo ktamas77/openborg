@@ -1352,6 +1352,118 @@ test('every agent reads the shared folder, the owner lets one change it or turns
   assert.deepEqual(await request('/api/shared-folder'), { enabled: true })
 })
 
+test('the workspace shows what a computer uses, when it is almost full and why it started again, and Settings lists the whole installation', { timeout: 240000 }, async t => {
+  assert.equal((await fetch(origin + '/api/usage')).status, 401, 'Only the owner reads what the installation uses')
+  const { login, request, response } = ownerClient(origin)
+  await login()
+  const agent = await request('/api/agents', { name: 'System load ' + Date.now() }, 201)
+  const base = '/api/agents/' + agent.id
+  t.after(() => request(base + '/halt', {}))
+  assert.equal((await request(base + '/computer')).usage, undefined, 'A stopped computer uses nothing')
+  await request(base + '/computer', { action: 'start' })
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'system load desktop')
+
+  // Processor use is the time used since the reading before, so the first reading has none.
+  const usage = await waitFor(async () => {
+    const computer = await request(base + '/computer')
+    return Number.isInteger(computer.usage?.cpu) && computer.usage
+  }, 'the computer’s processor and memory use')
+  assert.equal(usage.memoryLimit, 1536 * 2 ** 20)
+  assert.ok(usage.memory > 100 * 2 ** 20 && usage.memory < usage.memoryLimit, 'A desktop with Chromium holds memory within its limit: ' + usage.memory)
+  assert.ok(usage.cpu >= 0 && usage.cpu <= 250, 'A computer has two processors: ' + usage.cpu)
+
+  const load = await request('/api/usage')
+  assert.ok(load.host.cpus >= 1 && load.host.memory > usage.memoryLimit)
+  const listed = load.agents.find(item => item.id === agent.id)
+  assert.deepEqual([listed.name, listed.memoryLimit], [agent.name, usage.memoryLimit])
+  const services = load.services.map(service => service.name)
+  for (const service of ['api', 'db', 'dispatcher', 'egress', 'runtime']) assert.ok(services.includes(service), service + ' is missing from ' + services)
+  // An image that Compose built gives a computer the project's label, which must not make it a service.
+  assert.equal(load.services.length, new Set(services).size, 'Each service is listed once: ' + services)
+  assert.ok(!services.includes('agent-image') && load.services.every(service => service.memory > 0))
+
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await visit(page, origin + '/?agent=' + agent.id)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByText(/^Processor \d+% · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor()
+
+  await openSetting(page, 'System load')
+  const dialog = page.getByRole('dialog', { name: 'System load' })
+  const row = dialog.getByRole('table', { name: 'Agent computers that are running' }).getByRole('row').filter({ hasText: agent.name })
+  await waitFor(async () => /^\d+%$/.test(await row.getByRole('cell').first().innerText()), 'this computer’s processor use in the list')
+  assert.match(await row.getByRole('cell').last().innerText(), /^(\d+ MB|[\d.]+ GB) of 1\.5 GB$/)
+  const runtimeRow = dialog.getByRole('table', { name: 'OpenBorg’s own services' }).getByRole('row').filter({ hasText: 'runtime' })
+  assert.match(await runtimeRow.getByRole('cell').last().innerText(), /^\d+ MB$/, 'A service has no limit of its own')
+  await dialog.getByText(/^OpenBorg is using \d+\.\d of \d+ processors and [\d.]+ (MB|GB) of [\d.]+ GB of the memory Docker has\.$/).waitFor()
+  await page.setViewportSize({ width: 380, height: 720 })
+  assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), 'The list fits a narrow screen')
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+
+  // A program in the computer takes memory until the computer holds more than nine tenths of its limit, and keeps
+  // using it. Memory that is only held is swapped out at the limit, and the reading then stays below nine tenths.
+  const guest = 'openborg-agent-' + agent.id
+  const fill = async () => {
+    const { usage: now } = await request(base + '/computer')
+    execFileSync('docker', ['exec', '-d', '-u', 'borgdesk', guest, 'node', '-e',
+      `const hold = Buffer.alloc(${Math.round(now.memoryLimit * 0.94 - now.memory)}, 1); setInterval(() => hold.fill(1), 300); setTimeout(() => process.exit(), 200000)`], { timeout: 15000 })
+    await waitFor(async () => { const { usage: filled } = await request(base + '/computer'); return filled.memory >= filled.memoryLimit * 0.9 }, 'the computer to fill', 30000)
+  }
+  const release = () => execFileSync('docker', ['exec', '-u', 'borgdesk', guest, 'pkill', '-f', 'hold = Buffer'], { timeout: 15000 })
+  const warnings = async () => (await request('/api/system-log?agent=' + agent.id)).entries.filter(entry => entry.event === 'computer.memory')
+  const figure = page.getByText(/^Processor \d+% · Memory /)
+  await fill()
+  await page.getByText(/^Processor \d+% · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB · almost full$/).waitFor({ timeout: 15000 })
+  assert.equal(await figure.getAttribute('class'), 'error')
+  assert.equal(await figure.getAttribute('title'), 'Memory is almost full. A page that needs more makes the computer start again.')
+  await openSetting(page, 'System load')
+  await waitFor(async () => /^(\d+ MB|[\d.]+ GB) of 1\.5 GB · almost full$/.test(await row.getByRole('cell').last().innerText()), 'the full computer in the list')
+  assert.equal(await row.getByRole('cell').last().getAttribute('class'), 'error')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  // The system log says it once, however many readings follow, with what the computer held and its limit.
+  const [warning, ...more] = await waitFor(async () => { const found = await warnings(); return found.length && found }, 'the full computer in the system log')
+  assert.deepEqual([more.length, warning.service, warning.level, warning.limit], [0, 'runtime', 'warn', 1536])
+  assert.ok(warning.megabytes >= 1536 * 0.9 && warning.megabytes <= 1536, 'megabytes: ' + warning.megabytes)
+  await sleep(2500)
+  assert.equal((await warnings()).length, 1, 'One entry while the computer stays full')
+  // With room again the figure loses its warning. A computer that fills again is logged again.
+  release()
+  await page.getByText(/^Processor \d+% · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor({ timeout: 15000 })
+  assert.equal(await figure.getAttribute('class'), null)
+  await fill()
+  await waitFor(async () => (await warnings()).length === 2, 'a second entry for a computer that filled again')
+  release()
+  await page.getByText(/^Processor \d+% · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor({ timeout: 15000 })
+
+  // The browser ends by itself, as it does when the computer runs out of memory. Docker starts the computer again
+  // within seconds, and the workspace says that it happened and what the computer gave as the reason.
+  execFileSync('docker', ['exec', '-u', 'borgdesk', 'openborg-agent-' + agent.id, 'pkill', '-o', 'chromium'], { timeout: 15000 })
+  const notice = page.getByRole('status').filter({ hasText: 'This computer started again by itself' })
+  await notice.waitFor({ timeout: 30000 })
+  assert.match(await notice.innerText(), /started again by itself at \d{1,2}:\d{2}( [AP]M)?, and its open pages are gone\. It said: “The browser closed\.”/)
+  assert.equal((await request(base + '/computer')).restarted.message, 'The browser closed.')
+  // The page was watching the desktop when the computer went, and the system log says which side ended that.
+  const closed = await waitFor(async () => (await request('/api/system-log?agent=' + agent.id)).entries.find(entry => entry.event === 'desktop.closed'),
+    'the desktop session that the computer ended in the system log', 20000)
+  assert.deepEqual([closed.service, closed.level, closed.mode, closed.reason], ['runtime', 'warn', 'watch', 'The computer closed the session.'])
+  await notice.getByRole('button', { name: 'Dismiss' }).click()
+  await notice.waitFor({ state: 'hidden' })
+  await waitFor(async () => !(await request(base + '/computer')).restarted, 'the notice dismissed for every device')
+  await visit(page, origin + '/?agent=' + agent.id)
+  await page.getByText(/^Processor (\d+%|…) · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor({ timeout: 60000 })
+  assert.equal(await notice.count(), 0, 'A dismissed notice does not come back with the page')
+
+  // A restart the owner asks for is not one to explain.
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'the computer after it started again', 60000)
+  await request(base + '/computer', { action: 'restart' })
+  assert.equal((await request(base + '/computer')).restarted, undefined)
+  await response('/api/agents/' + randomUUID() + '/computer/restarted', {}, 404, 'DELETE')
+})
+
 test('delete an agent by confirming its name in workspace settings', { timeout: 60000 }, async t => {
   const owner = ownerClient(origin)
   await owner.login()

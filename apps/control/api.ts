@@ -12,7 +12,7 @@ import { openborgVersion } from './version.ts'
 import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
 import { continuePrompt, notStopped, stoppedTask, taskLimitDefaults, taskLimits } from './task-limits.ts'
-import { changeComputer, sharedFolderSwitch } from './computer.ts'
+import { changeComputer, sharedFolderSwitch, systemLoad } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
 import { backupRoutes } from './backup.ts'
@@ -240,6 +240,7 @@ app.get('/api/agents', async () => {
   const result = await db.query("SELECT id, name, provider, model, resolution FROM agents WHERE halt_state<>'deleting' ORDER BY created_at")
   return result.rows
 })
+app.get('/api/usage', () => systemLoad())
 app.get('/api/agents/activity', async () => {
   const { rows } = await db.query<{ agent_id: string }>(
     "SELECT agent_id FROM runs WHERE status='running' AND NOT cancel_requested",
@@ -432,6 +433,11 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/computer', async request =>
 app.post<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
   const body = z.object({ action: z.enum(['start', 'stop', 'restart']) }).parse(request.body)
   return lockAgent(request.params.id, agent => changeComputer(agent, body.action))
+})
+// Dismisses the workspace's notice that the computer started again by itself, on every device at once.
+app.delete<{ Params: { id: string } }>('/api/agents/:id/computer/restarted', async request => {
+  const agent = await getAgent(request.params.id)
+  return runtime('/agents/' + agent.id + '/restarted', 'DELETE')
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/work-pause', async request => {
   const { paused } = z.object({ paused: z.boolean() }).parse(request.body)

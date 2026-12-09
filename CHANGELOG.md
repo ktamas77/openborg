@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.20.0
+
+- See what each agent’s computer uses. Below the desktop, the workspace shows a running computer’s processor use and its memory against its limit, and says when the memory is almost full.
+- **Settings → System load** lists every running computer and each of OpenBorg’s own services with its processor and memory use, and adds them up against the processors and memory Docker has.
+- The workspace says when a computer started again by itself, at what time, and the reason the computer gave, such as that its browser closed because the computer ran out of memory. Until now the desktop came back empty without a word. **Dismiss** removes the notice on every device.
+- Set what each computer gets with `OPENBORG_COMPUTER_MEMORY_MB` and `OPENBORG_COMPUTER_CPUS` in `.env`. The defaults stay 1,536 MB and 2 processors. A computer that exists gets the new limits the next time it is started or given a task, and keeps its home, browser profile, and workspace. Less memory reaches a running computer only after it is stopped. See [Computer limits](docs/DEPLOYMENT.md#computer-limits).
+- An MCP client reads the same figures with `read_system_load`. Every key has it, and a key for selected agents gets the computers of those agents.
+- The system log has two new entries. `computer.memory` is written when a computer’s memory is almost full. `desktop.closed` is written when the computer’s side ended a live desktop session, with the reason.
+- Known limits: the figures are read while a workspace or **System load** is open and after each step of a task, and are not kept over time. Swap is not shown. A computer’s use is not broken down by program.
+
 ## 1.19.0
 
 - Share one folder between agent computers. Every agent has it on its computer as `/shared` and can read it. A file you put there once is on every agent, so you no longer upload it to each of them.

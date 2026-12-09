@@ -9,8 +9,9 @@ import { databaseArchive, volumeArchive } from './archive.ts'
 import { WebSocket, WebSocketServer } from 'ws'
 import { fileFolder, maxWorkspaceBytes, maxWorkspaceRequest, sharedAccess, sharedExceeds, workspaceName, workspaceUpload, type SharedAccess } from '../control/workspace-files.ts'
 import { clipboardLimit, clipboardRequest, clipboardText } from '../control/clipboard.ts'
-import { failureText, logChanged, logCleared, logService, systemLog } from '../control/system-log.ts'
+import { failureText, logChanged, logCleared, logService, sparing, systemLog } from '../control/system-log.ts'
 import { openborgVersion } from '../control/version.ts'
+import { computerLimits, stillFull, usageFrom, type Sample, type Usage } from '../control/computer-usage.ts'
 
 // Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
 logService('runtime', () => process.exit(0))
@@ -23,6 +24,7 @@ if (Object.values(tokens).some(value => !value || value.length < 32) || tokens.o
 }
 const egress = process.env.EGRESS_CONTAINER ?? 'openborg-egress'
 const image = process.env.AGENT_IMAGE ?? 'openborg-agent:local'
+const limits = computerLimits(process.env)
 const seccomp = JSON.stringify(JSON.parse(readFileSync(new URL('../../infrastructure/agent-image/chromium-seccomp.json', import.meta.url), 'utf8')))
 const workspace = '/workspace'
 const desk = 'borgdesk'
@@ -171,6 +173,39 @@ async function lastWords(id: string) {
 // The number of restarts each computer was last seen with. Docker starts a computer again a moment after it exits,
 // so the count is often the only sign left of an exit.
 const restartsSeen = new Map<string, number>()
+// The last restart of each computer that nobody asked for, until the owner stops or starts it. The reason is the
+// computer's own account of itself, so it is passed on as one short line of plain text.
+const restarted = new Map<string, { at: string; message?: string }>()
+const ownWords = (text?: string) => text?.replace(/\s+/g, ' ').trim().slice(0, 300) || undefined
+
+// The last reading of each container, which tells how much processor time it has used since. A reading less than a
+// second old is given again, so several pages asking about one computer do not have Docker read it each time.
+const readings = new Map<string, { sample: Sample; usage: Usage }>()
+async function containerUsage(name: string) {
+  const last = readings.get(name)
+  if (last && Date.now() - last.sample.at < 1000) return last.usage
+  try {
+    const next = usageFrom(await docker.getContainer(name).stats({ stream: false, 'one-shot': true }), last?.sample, Date.now())
+    readings.set(name, next)
+    return next.usage
+  } catch {
+    readings.delete(name)
+    return undefined
+  }
+}
+// A computer that is almost out of memory is written down when it gets there, and again only after it had room.
+// It is read when its page is open and after each thing a task does on it, which is when its memory changes.
+const full = new Set<string>()
+async function computerUsage(id: string) {
+  const usage = await containerUsage('openborg-agent-' + id)
+  if (!usage) return usage
+  if (!stillFull(full.has(id), usage)) full.delete(id)
+  else if (!full.has(id)) {
+    full.add(id)
+    systemLog('warn', 'computer.memory', { agent: id, megabytes: Math.round(usage.memory / 2 ** 20), limit: Math.round(usage.memoryLimit / 2 ** 20) })
+  }
+  return usage
+}
 
 async function checkComputer(id: string) {
   try {
@@ -180,16 +215,21 @@ async function checkComputer(id: string) {
     if (details.State.Restarting) {
       restartsSeen.set(id, details.RestartCount)
       if (logChanged(trouble, 'exit ' + details.RestartCount)) {
+        const message = details.State.Error || await lastWords(id)
         systemLog('warn', 'computer.restarting', {
           agent: id, exitCode: details.State.ExitCode, restarts: details.RestartCount,
-          outOfMemory: details.State.OOMKilled || undefined, message: details.State.Error || await lastWords(id),
+          outOfMemory: details.State.OOMKilled || undefined, message,
         })
+        restarted.set(id, { at: details.State.FinishedAt, message: ownWords(message) })
       }
       return 'starting'
     }
     if (!details.State.Running) {
       logCleared(trouble)
       restartsSeen.delete(id)
+      restarted.delete(id)
+      readings.delete('openborg-agent-' + id)
+      full.delete(id)
       return 'stopped'
     }
     // One exit is over before anyone looks: the browser closes, as when memory runs out, and seconds later the
@@ -197,9 +237,9 @@ async function checkComputer(id: string) {
     const seen = restartsSeen.get(id)
     restartsSeen.set(id, details.RestartCount)
     if (seen !== undefined && details.RestartCount > seen) {
-      systemLog('warn', 'computer.restarting', {
-        agent: id, restarts: details.RestartCount, since: details.State.StartedAt, message: await lastWords(id),
-      })
+      const message = await lastWords(id)
+      systemLog('warn', 'computer.restarting', { agent: id, restarts: details.RestartCount, since: details.State.StartedAt, message })
+      restarted.set(id, { at: details.State.StartedAt, message: ownWords(message) })
     }
     if ((await capture(id, ['test', '-f', '/tmp/openborg-xdg/ready'])).exitCode === 0) {
       if (logCleared(trouble)) systemLog('info', 'computer.ready', { agent: id })
@@ -276,6 +316,10 @@ async function start(id: string, resolution: string, profile: string, shared: Sh
   } catch (error) {
     if (!missing(error)) throw error
   }
+  // Docker changes these limits on a computer as it is, so a new setting needs no new computer. Less memory waits
+  // until the computer is stopped: taken from a running one, it can end the browser and the pages open in it.
+  if (current && (current.HostConfig.Memory !== limits.Memory || current.HostConfig.NanoCpus !== limits.NanoCpus)
+    && !(current.State.Running && limits.Memory < (current.HostConfig.Memory ?? 0))) await computer(id).update(limits)
   const desired = await docker.getImage(image).inspect()
   // A running computer keeps its image through an upgrade, so open pages survive. One that never became ready
   // has nothing to keep and is replaced, so that a fix in the newer image reaches a computer that is stuck.
@@ -293,7 +337,7 @@ async function start(id: string, resolution: string, profile: string, shared: Sh
       HostConfig: {
         NetworkMode: agentNetwork(id), Init: false, ReadonlyRootfs: true,
         CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges', 'seccomp=' + seccomp],
-        Memory: 1536 * 1024 * 1024, NanoCpus: 2_000_000_000, PidsLimit: 512, ShmSize: 256 * 1024 * 1024,
+        ...limits, PidsLimit: 512, ShmSize: 256 * 1024 * 1024,
         Tmpfs: { '/tmp': 'rw,nosuid,nodev,size=256m', '/run': 'rw,nosuid,nodev,size=16m' },
         Mounts: [
           { Type: 'volume', Source: 'openborg-home-' + id, Target: '/home/borgdesk' },
@@ -341,7 +385,36 @@ app.get('/health', async () => {
 })
 app.get<{ Params: { id: string } }>('/agents/:id', async request => {
   const id = idSchema.parse(request.params.id)
-  return { status: await checkComputer(id), ownerControl: state(id)?.mode === 'owner' }
+  const status = await checkComputer(id)
+  return {
+    status, ownerControl: state(id)?.mode === 'owner', restarted: restarted.get(id),
+    usage: status === 'stopped' ? undefined : await computerUsage(id),
+  }
+})
+// What the given agents' computers and this installation's services use, and what Docker has to give. The control
+// plane names the agents, because computers of another installation on the same host carry the same label.
+app.post('/usage', async request => {
+  const { agents } = z.object({ agents: z.array(idSchema).max(1000) }).parse(request.body)
+  const project = process.env.OPENBORG_COMPOSE_PROJECT ?? 'openborg'
+  const [info, computers, services] = await Promise.all([
+    docker.info(),
+    docker.listContainers({ filters: { label: ['org.openborg.agent'] } }),
+    docker.listContainers({ filters: { label: ['com.docker.compose.project=' + project] } }),
+  ])
+  const running = new Set(computers.map(item => item.Labels['org.openborg.agent']))
+  return {
+    host: { cpus: info.NCPU, memory: info.MemTotal },
+    agents: await Promise.all(agents.filter(id => running.has(id)).map(async id => ({ id, ...await computerUsage(id), restarted: restarted.get(id) }))),
+    // A computer made from an image that Compose built carries the project's label too, and is not a service.
+    services: (await Promise.all(services.filter(item => !item.Labels['org.openborg.agent']).map(async item => ({
+      name: item.Labels['com.docker.compose.service'] ?? item.Names[0].slice(1), ...await containerUsage(item.Names[0].slice(1)),
+    })))).sort((a, b) => a.name.localeCompare(b.name)),
+  }
+})
+// The owner has read why the computer started again.
+app.delete<{ Params: { id: string } }>('/agents/:id/restarted', async request => {
+  restarted.delete(idSchema.parse(request.params.id))
+  return {}
 })
 app.delete<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
@@ -361,6 +434,9 @@ app.delete<{ Params: { id: string } }>('/agents/:id', async (request, reply) => 
     }
     halted.delete(id)
     uncleared.delete(id)
+    restarted.delete(id)
+    readings.delete('openborg-agent-' + id)
+    full.delete(id)
     return reply.code(204).send()
   } finally { lifecycle.delete(id) }
 })
@@ -443,6 +519,7 @@ app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   const { action, resolution, profile, shared } = startSchema.parse(request.body)
   if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'Release control or cancel the active run first' })
   lifecycle.add(id)
+  restarted.delete(id)
   try {
     if (action !== 'start') await stop(id)
     if (action !== 'stop') await start(id, resolution, profile, shared)
@@ -686,6 +763,8 @@ app.post<{ Params: { id: string; key: string } }>('/agents/:id/tools/:key', asyn
     }
   } finally {
     lease.busy = false
+    // A page the task opened is what fills a computer, so its memory is looked at here, with nobody watching.
+    void computerUsage(id)
   }
 })
 
@@ -728,6 +807,16 @@ app.server.on('upgrade', (req, socket, head) => {
       client.on('message', () => client.close(1008, 'Pointer stream is read only'))
       return
     }
+    // Why this side ended a desktop session, which the owner sees as a desktop that disconnected. A session the
+    // owner's page closed first is not written, nor one that ends because the owner stops the computer.
+    const dropped = (reason: string) => {
+      if (mode === 'terminal' || client.readyState !== WebSocket.OPEN || lifecycle.has(id) || halted.has(id)) return
+      const written = sparing('desktop:' + id)
+      if (written) {
+        systemLog('warn', 'desktop.closed', { agent: id, mode, reason: written === true ? reason
+          : 'More desktop sessions of this computer ended in this minute. They are not written one by one.' })
+      }
+    }
     let forward: ((data: Buffer) => void) | undefined
     const pending: Buffer[] = []
     let pendingSize = 0
@@ -744,21 +833,35 @@ app.server.on('upgrade', (req, socket, head) => {
       const process = await exec(id, argv, desk, mode === 'terminal', true)
       const stream = await process.start({ Tty: mode === 'terminal', hijack: true, stdin: true })
       if (client.readyState !== WebSocket.OPEN) return stream.destroy()
-      stream.on('error', () => client.terminate())
-      stream.on('end', () => client.close())
+      stream.on('error', failure => {
+        dropped(failureText(failure))
+        client.terminate()
+      })
+      stream.on('end', () => {
+        dropped('The computer closed the session.')
+        client.close()
+      })
       client.on('close', () => stream.destroy())
       if (mode === 'terminal') await process.resize({ h: 25, w: 90 }).catch(() => {})
       const output = new Writable({ write(chunk: Buffer, _encoding, done) {
-        if (client.readyState !== WebSocket.OPEN || client.bufferedAmount > 4 * 1024 * 1024) client.terminate()
-        else client.send(chunk)
+        if (client.readyState !== WebSocket.OPEN) client.terminate()
+        else if (client.bufferedAmount > 4 * 1024 * 1024) {
+          dropped('The page did not take the desktop’s picture as fast as it came.')
+          client.terminate()
+        } else client.send(chunk)
         done()
       } })
       if (mode === 'terminal') stream.pipe(output)
       else docker.modem.demuxStream(stream, output, new Writable({ write(_chunk, _encoding, done) { done() } }))
-      forward = data => { if (!stream.write(data)) client.terminate() }
+      forward = data => {
+        if (stream.write(data)) return
+        dropped('The computer did not take the keyboard and mouse as fast as they came.')
+        client.terminate()
+      }
       for (const data of pending) forward(data)
       pending.length = 0
-    } catch {
+    } catch (failure) {
+      dropped(failureText(failure))
       client.close(1011, 'Desktop computer unavailable')
     }
   })

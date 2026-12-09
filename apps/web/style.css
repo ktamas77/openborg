@@ -945,6 +945,55 @@ dialog::backdrop {
   cursor: pointer;
 }
 
+.system-load {
+  width: min(94vw, 620px);
+  max-height: 87vh;
+  overflow-y: auto;
+}
+
+.system-load table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: .88rem;
+}
+
+.system-load th:first-child {
+  width: 40%;
+  overflow-wrap: anywhere;
+}
+
+.system-load th:nth-child(2) {
+  width: 27%;
+}
+
+.system-load caption {
+  padding-bottom: .3rem;
+  text-align: start;
+  color: var(--muted);
+}
+
+.system-load th,
+.system-load td {
+  padding: .4rem .6rem .4rem 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  font-weight: 400;
+}
+
+.system-load thead th {
+  color: var(--muted);
+}
+
+.computer-restarted {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .8rem;
+  margin: .6rem .85rem;
+  font-size: .85rem;
+}
+
 .system-log {
   width: min(94vw, 860px);
   max-height: 87vh;
