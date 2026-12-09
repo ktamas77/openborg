@@ -131,6 +131,10 @@ createServer(async (request, response) => {
     if (payload.thread_ts === '1795950000.000006' && text === 'Slack confirmed the reaction.') {
       return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, ts: '1795951000.000006' }))
     }
+    // The reply of the Slack task that messaged another agent.
+    if (payload.thread_ts === '1795950000.000008' && text.startsWith('Sent message ')) {
+      return response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true }))
+    }
     if (payload.thread_ts) {
       const expectedThread = text === 'Slack isolated reply' ? '1795950000.000003' : '1795950000.000001'
       if (!['Slack first reply', 'Slack continued reply', 'Slack isolated reply'].includes(text) ||
@@ -191,6 +195,7 @@ createServer(async (request, response) => {
   const echoedKey = keyEcho && (request.headers['x-api-key'] ||
     /^Bearer (.+)$/.exec(request.headers.authorization ?? '')?.[1])
   const teamwork = /^Teamwork fixture ([a-f0-9-]{36}) ([a-f0-9-]{36})\.$/.exec(slackPrompt)
+  const teamMessage = /^Team message fixture ([a-f0-9-]{36})\.$/.exec(slackPrompt)
   if (slackPrompt === 'Run the longer task fixture.') {
     if (!payload.system.includes('default home and the system filesystem are read-only') ||
         !payload.system.includes('private /workspace') || !payload.system.includes('set HOME for that command') ||
@@ -262,6 +267,11 @@ createServer(async (request, response) => {
     } else if (priorAssistantTurns === 3 && last[0].content[0].text.startsWith('Already recorded')) {
       block = call('toolu_team_delegate', 'delegate_task', { recipient: teamwork[1], content: 'Finish the teamwork fixture.' })
     } else block = { type: 'text', text: last[0].content[0].text }
+  } else if (teamMessage) {
+    // Sent from a Slack thread: the agent has the same team there as in the workspace.
+    if (!tools.some(tool => tool.name === 'message_agent')) return response.writeHead(422).end()
+    block = priorAssistantTurns ? { type: 'text', text: last[0].content[0].text }
+      : call('toolu_team_from_slack', 'message_agent', { recipient: teamMessage[1], content: 'A message sent for a Slack task.' })
   } else if (/^Delegated by .*:\nFinish the teamwork fixture\.$/.test(slackPrompt)) {
     // Another agent gave this task, so there is no person to put a question to.
     if (tools.some(tool => tool.name === 'ask_question')) return response.writeHead(422).end()

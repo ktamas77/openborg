@@ -82,7 +82,7 @@ try {
   await owner.request(base + '/slack', { ...binding, share_conversation: false })
   const after = await submit('Conversation fixture after')
   assert.equal((await complete(after.id, false)).slack_reply, null)
-  console.log('Verified scoped MCP, Slack and web history, a live Slack starting message, deduplication, and private history')
+  console.log('Verified one conversation across web, Slack and MCP, a live Slack starting message, and deduplication')
 } finally {
   await client.close()
   await owner.request(base + '/slack', { disconnect: true })

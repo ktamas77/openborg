@@ -48,11 +48,10 @@ export async function transferToAgent(run: string, agent: string, kind: 'message
       const { rows: [source] } = await client.query<{ team_path: string[] }>(`
         SELECT r.team_path FROM runs r
         WHERE r.id=$1 AND r.agent_id=$2 AND r.status='running' AND NOT r.cancel_requested
-          AND r.mcp_key_id IS NULL AND r.automation_id IS NULL
-          AND NOT EXISTS (SELECT 1 FROM slack_events e WHERE e.run_id=r.id)
+          AND r.automation_id IS NULL
         FOR UPDATE
       `, [run, agent])
-      if (!source) return { text: 'Teamwork requires an active task from the owner workspace.' }
+      if (!source) return { text: 'Teamwork requires an active task that is not a routine.' }
       const { rows: [grant] } = await client.query<{ message: boolean; delegate: boolean }>(`
         SELECT message, delegate FROM teamwork_grants WHERE sender=$1 AND recipient=$2 FOR SHARE
       `, [agent, recipient])

@@ -734,6 +734,17 @@ const reacted = await until(async () => (await call(base + '/runs')).find(run =>
 assert.deepEqual(reacted.activity, ['slack_react','slack_react'])
 assert.ok((await call('/api/vault')).audit.some(entry => entry.detail === 'reaction C0123456789' && entry.action === 'used'))
 assert.equal(reacted.output, 'Slack confirmed the reaction.')
+// A task from Slack uses the agent's team like one from the workspace: with the owner's grant it messages another agent.
+const teamGrant = { action: 'grant', sender: agent.id, recipient: second.id, delegate: false }
+await call('/api/teamwork', { ...teamGrant, message: true }, { status: 204 })
+const teamPrompt = 'Team message fixture ' + second.id + '.'
+assert.equal((await slackCallback(slackEvent('Ev000000021', teamPrompt, '1795950000.000008'))).status, 200)
+const messaged = await until(async () => (await call(base + '/runs')).find(run =>
+  run.prompt === teamPrompt && run.slack_reply === 'sent'), 'a team message from a Slack task')
+assert.match(messaged.output, /^Sent message /)
+assert.deepEqual((await call('/api/teamwork/' + second.id)).map(item => [item.kind, item.sender, item.content]),
+  [['message', agent.id, 'A message sent for a Slack task.']])
+await call('/api/teamwork', { ...teamGrant, message: false }, { status: 204 })
 // A Slack task that ends with a question posts the question and its answers in the thread. The fixture accepts no
 // other reply there.
 assert.equal((await slackCallback(slackEvent('Ev000000020', 'Run the question fixture.', '1795950000.000007'))).status, 200)
