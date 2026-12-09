@@ -63,7 +63,9 @@ try {
   assert.ok(await refusedCall(all.client, { enabled: false }), 'A key without the permission does not have the tool')
   assert.deepEqual(await owner.request('/api/shared-folder'), { enabled: true })
   const sharedOf = async client => Object.fromEntries(value(await call(client, 'list_agents', {})).map(agent => [agent.id, agent.shared_folder]))
-  await owner.request('/api/agents/' + beta + '/shared-folder', { access: 'write' })
+  // A new agent may change the folder. The owner makes alpha read-only.
+  assert.deepEqual(await sharedOf(selected.client), { [alpha]: 'write', [beta]: 'write' })
+  await owner.request('/api/agents/' + alpha + '/shared-folder', { access: 'read' })
   try {
     assert.deepEqual(await sharedOf(selected.client), { [alpha]: 'read', [beta]: 'write' })
     assert.ok(await refusedCall(keeper.client, { enabled: 'off' }))

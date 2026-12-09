@@ -41,12 +41,13 @@ test('a database that applied the current schema does not run it again', async (
   assert.ok(!statements.some(({ text }) => text.startsWith('INSERT INTO schema_migrations')))
 })
 
-test('an upgrade lets the agents that exist read the shared folder, with a switch that is on', async () => {
+test('a new agent reads and changes the shared folder, and an upgrade keeps what each agent had', async () => {
   const schema = (await migrateWith([15])).map(({ text }) => text).join('\n')
-  // A column added with a default fills the rows that are there, so agents from before the upgrade read the folder as
-  // new ones do. No agent changes it until the owner says so.
-  assert.match(schema, /ADD COLUMN IF NOT EXISTS shared_folder text NOT NULL DEFAULT 'read' CHECK \(shared_folder IN \('off','read','write'\)\)/)
-  assert.match(schema, /ALTER TABLE agents ALTER COLUMN shared_folder SET DEFAULT 'read'/)
+  // A column added with a default fills the rows that are there, so agents from before the folder get what new ones do.
+  assert.match(schema, /ADD COLUMN IF NOT EXISTS shared_folder text NOT NULL DEFAULT 'write' CHECK \(shared_folder IN \('off','read','write'\)\)/)
+  assert.match(schema, /ALTER TABLE agents ALTER COLUMN shared_folder SET DEFAULT 'write'/)
+  // Changing the default leaves the setting of every agent that has one. A stored 'read' may be the owner's choice.
+  assert.doesNotMatch(schema, /UPDATE agents SET shared_folder/)
   assert.match(schema, /CREATE TABLE IF NOT EXISTS shared_folder \(singleton boolean PRIMARY KEY CHECK \(singleton\), enabled boolean NOT NULL\)/)
   // The switch has no row until the owner sets it, and no row reads as on.
   assert.doesNotMatch(schema, /INSERT INTO shared_folder/)

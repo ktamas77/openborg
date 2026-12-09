@@ -12,6 +12,13 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 - Each computer carries the installation it belongs to, so a second installation on the same Docker leaves it alone. Its home and workspace volumes carry the agent they belong to.
 - The OpenBorg images carry a label, and `bin/openborg install` removes the OpenBorg images a rebuild replaced. After an upgrade with `docker compose pull`, run `docker image prune --force --filter label=org.openborg.image` to do the same.
 - The system log records `computers.stopped-with-openborg`.
+## 1.23.0
+
+2026-12-09
+
+- A new agent can read and change the shared folder. Until now it could only read it until the owner allowed more. **Agent settings → Shared folder** still makes one agent read-only (**Can read**) or takes the folder from it (**No access**), and **Settings → Shared folder** still turns it off for all agents.
+- Agents that exist keep their setting, because a stored read-only may be the owner’s choice. To let one of them change the folder, choose **Can read and change** in its settings. Agents from before 1.19.0 get read and change on an upgrade.
+- Make an agent that reads websites, mail or other outside content read-only: a file it writes to the shared folder reaches every agent that opens it.
 ## 1.22.0
 
 2026-12-09

@@ -55,9 +55,9 @@ try {
   assert.equal((await fetch(origin + everyone)).status, 401)
   assert.equal((await fetch(origin + everyone, { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: '{"enabled":false}' })).status, 401)
 
-  // The folder is on, and a new agent reads it. It changes nothing there until the owner says so.
+  // The folder is on, and a new agent may read and change it until the owner says otherwise.
   assert.deepEqual(await owner.request(everyone), { enabled: true })
-  for (const agent of [writer, reader, outsider]) assert.deepEqual(await owner.request(setting(agent)), { access: 'read', enabled: true })
+  for (const agent of [writer, reader, outsider]) assert.deepEqual(await owner.request(setting(agent)), { access: 'write', enabled: true })
   await owner.request(setting(writer), { access: 'everything' }, 400)
   assert.deepEqual(await owner.request(setting(writer), { access: 'write' }), { access: 'write' })
   assert.deepEqual(await owner.request(setting(reader), { access: 'read' }), { access: 'read' })

@@ -58,7 +58,7 @@ try {
   await act(heavy, 'stop')
   const routine = 'Memory routine ' + stamp
   await owner.request('/api/automations', {
-    name: routine, agent: heavy.id, profile: 'default', prompt: 'Check the shared folder: read.', kind: 'once', when: new Date(Date.now() + 1500).toISOString(),
+    name: routine, agent: heavy.id, profile: 'default', prompt: 'Check the shared folder: write.', kind: 'once', when: new Date(Date.now() + 1500).toISOString(),
   }, 201)
   const ran = await waitFor(async () => (await owner.request('/api/automations')).history.find(item => item.name === routine && ['completed', 'failed'].includes(item.status)),
     'a routine on the smaller computer', 120000)
