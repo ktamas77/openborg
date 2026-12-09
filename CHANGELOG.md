@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.16.0
+
+- Give each agent one conversation. A task reads the agent’s recent tasks whether they were asked in the workspace, over MCP, or in any thread of its Slack channel. A Slack thread used to read only its own thread, and sharing a conversation with the channel started a separate history. **Share new conversations in this channel** now only decides whether workspace and MCP turns are posted in the channel.
+- Let tasks from Slack and MCP use the agent’s team: message a granted agent, delegate a task, and read the team inbox. Only workspace tasks could. Routines still work alone.
+- OpenBorg assumes one person runs an agent and reaches it through the workspace, MCP, and Slack. After this upgrade, everyone you allow in an agent’s Slack channel can ask it about any of its recent tasks and reach the agents it was granted, so review the allowed members first.
+
 ## 1.15.0
 
 - Let an agent connected to a Slack channel keep notes too. Tasks from the channel and your own tasks read and update the same `/workspace/NOTES.md`, so the agent remembers what it learned wherever the task came from. Through 1.14 such an agent kept no notes. The members you allow in the channel can have the agent read or change the notes, as they can any other file in its workspace.

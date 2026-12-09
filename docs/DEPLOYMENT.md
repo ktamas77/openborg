@@ -83,7 +83,7 @@ CI installs the Linux `.deb` and tests password sign-in, desktop viewing, takeov
 
 Open **Settings → Teamwork** in the sidebar. Add sections, move them into order, assign agents, and optionally select a coordinator. Under **Agent permissions**, choose a sender and recipient, then enable **Send messages** or **Delegate tasks**. The reverse direction requires a separate grant.
 
-Ask an agent from its web or desktop workspace to message a teammate or delegate a task. A message appears in both agents' **Team inbox**. Delegation queues work for an available recipient and prepares its selected browser profile if necessary. Check the inbox for task status and output. Replies to a message can be sent in a later owner task. A halted, paused, or busy recipient cannot accept a delegated task.
+Ask an agent to message a teammate or delegate a task, from its workspace, an MCP client, or its Slack channel. A routine cannot. A message appears in both agents' **Team inbox**. Delegation queues work for an available recipient and prepares its selected browser profile if necessary. Check the inbox for task status and output. Replies to a message can be sent in a later task. A halted, paused, or busy recipient cannot accept a delegated task.
 
 ## Signed desktop releases
 
@@ -186,9 +186,11 @@ Use **Test connection** to verify that Slack accepts the token, including tokens
 1. Add the `app_mentions:read` and `chat:write` bot scopes to your Slack app, reinstall the app, and invite the bot to each channel you want to connect.
 2. Save the matching bot token in **Vault** with its allowed channel IDs. Open **Settings → Slack workspaces**, choose the credential, enter the Slack app signing secret, and add the workspace. Repeat for other Slack workspaces.
 3. Paste the workspace’s **Slack Events URL** into that app’s Slack Event Subscriptions and subscribe to the `app_mention` bot event. Slack must be able to reach the HTTPS endpoint. In Vault, grant the bot credential to the agent. In the agent’s workspace, open **Agent settings → Slack**, choose one workspace and channel, and add the member IDs allowed to talk to it. Those members direct the agent on its own computer, so they can have it read or change any file in its workspace, including its notes. [Agent notes](#agent-notes)
-4. Mention the bot with a task. Mention it again in the same thread to continue the conversation. Each channel routes to one agent. Check the OpenBorg conversation for task status and any separate tool approvals.
+4. Mention the bot with a task. The agent has one conversation, so a mention in any thread continues from its recent tasks, and so does a request in the workspace or over MCP. Each channel routes to one agent. Check the OpenBorg conversation for task status and any separate tool approvals.
 
-To continue new conversations across clients, select **Share new conversations in this channel** in the agent’s Slack settings. Every channel member can read the shared user prompts and replies. The agent can use recent shared turns from web, desktop, MCP, and Slack on its current browser profile. Earlier private history, team activity, and routine turns stay outside this shared conversation. New web and MCP turns appear in the channel with their result. Mention the bot in any thread in that channel to continue. Clearing the option stops sharing future messages. Existing Slack copies remain in the channel.
+OpenBorg assumes one person runs an agent and reaches it through the workspace, MCP, and Slack. Everyone you allow in the channel works with the same agent as you do: it reads its recent tasks from every source when it answers them, and it can message and delegate to the agents you granted it. Allow only members you would let use the agent in its workspace.
+
+To see workspace and MCP turns in the channel as well, select **Share new conversations in this channel** in the agent’s Slack settings. Every channel member can read the shared user prompts and replies. New web and MCP turns appear in the channel with their result. The option decides what is posted, not what the agent reads. Clearing the option stops sharing future messages. Existing Slack copies remain in the channel.
 
 Existing installations can keep their environment-based event URL until they register in Settings. Register with the same Vault credential to preserve current channel assignments. Disconnect agents first if switching to a different bot credential. After registration, use the displayed workspace URL.
 

@@ -158,9 +158,10 @@ createServer(async (request, response) => {
     return openaiFixture(payload, response)
   }
   const { model, tools } = payload
-  // A task from a Slack thread works on the same computer as the owner's tasks and is told to keep the same notes file.
-  if (tools.some(tool => tool.name === 'slack_react') &&
-      !JSON.stringify(payload.system).includes('Keep what it should know in /workspace/NOTES.md')) return response.writeHead(422).end()
+  // A task from a Slack thread is the same agent at work as in the workspace: it is told to keep the same notes file
+  // and can use the agent's team.
+  if (tools.some(tool => tool.name === 'slack_react') && (!tools.some(tool => tool.name === 'team_inbox') ||
+      !JSON.stringify(payload.system).includes('Keep what it should know in /workspace/NOTES.md'))) return response.writeHead(422).end()
   // OpenBorg marks the instructions and the end of the conversation for prompt caching. Refuse a request whose marks are
   // anywhere else, then read it as plain text the way the rest of this fixture expects.
   const blocks = payload.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
@@ -344,20 +345,26 @@ createServer(async (request, response) => {
   } else if (slackPrompt?.startsWith('Conversation fixture ')) {
     const from = slackPrompt.split(' ').at(-1)
     const earlier = messages.slice(0, promptIndex).map(item => item.content)
-    const expected = { private: [], web: [], slack: ['web'], mcp: ['web', 'slack'], after: ['private'] }[from]
-    if (!expected || JSON.stringify(earlier) !== JSON.stringify(expected.flatMap(source =>
+    // An agent has one conversation. Each task reads the ones before it, whether they came from the workspace, the
+    // Slack channel, or an MCP client, and whether or not the conversation was being published to Slack at the time.
+    const order = ['private', 'web', 'slack', 'mcp', 'after']
+    const expected = order.slice(0, order.indexOf(from))
+    if (!order.includes(from) || JSON.stringify(earlier) !== JSON.stringify(expected.flatMap(source =>
       ['Conversation fixture ' + source, 'Conversation reply ' + source]))) return response.writeHead(422).end()
-    // This agent has a Slack channel. Its tasks are told to keep notes wherever they came from: the workspace, the
-    // channel, or an MCP client.
-    if (!payload.system.includes('Keep what it should know in /workspace/NOTES.md')) return response.writeHead(422).end()
+    // Every one of them is told to keep notes and can use the agent's team.
+    if (!payload.system.includes('Keep what it should know in /workspace/NOTES.md') ||
+        !tools.some(tool => tool.name === 'team_inbox')) return response.writeHead(422).end()
     if (from === 'web') await new Promise(resolve => setTimeout(resolve, 3300))
     block = { type: 'text', text: 'Conversation reply ' + from }
   } else if (['Slack first fixture', 'Slack continued fixture', 'Slack isolated fixture'].includes(slackPrompt)) {
-    const earlier = messages.slice(0, promptIndex).map(item => item.content)
-    const hasThread = earlier.includes('Slack first fixture') && earlier.includes('Slack first reply')
-    if ((slackPrompt === 'Slack continued fixture' ? reactions !== ':thumbsup:' : !!reactions) ||
-        hasThread !== (slackPrompt === 'Slack continued fixture') ||
-        earlier.some(item => typeof item === 'string' && !item.startsWith('Slack '))) return response.writeHead(422).end()
+    // Reactions belong to a thread. The conversation belongs to the agent: the first Slack task reads the workspace
+    // tasks before it, a reply in its thread reads it, and so does a task from another thread.
+    const earlier = messages.slice(0, promptIndex).map(item => item.content).filter(item => typeof item === 'string')
+    const fromSlack = earlier.filter(item => item.startsWith('Slack '))
+    const readsEarlier = slackPrompt === 'Slack first fixture' ? earlier.length > fromSlack.length
+      : slackPrompt === 'Slack continued fixture' ? fromSlack.includes('Slack first fixture') && fromSlack.includes('Slack first reply')
+      : fromSlack.length > 0
+    if ((slackPrompt === 'Slack continued fixture' ? reactions !== ':thumbsup:' : !!reactions) || !readsEarlier) return response.writeHead(422).end()
     block = { type: 'text', text: slackPrompt.replace('fixture', 'reply') }
   } else if (workflow || sheetOnly) {
     if (!tools.some(tool => tool.name === 'google_sheets_update')) return response.writeHead(422).end()

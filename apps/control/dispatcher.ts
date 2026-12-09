@@ -115,25 +115,25 @@ async function execute(run: Run) {
     const lease = await runtime<{ key: string }>(base + '/lease', 'POST', { mode: 'run', profile: run.browser_profile })
     key = lease.key
     preparing = false
-    // A task that stopped at a limit stays in the conversation, so a follow-up can pick it up.
-    // A continuation also reads the task it continues when that one belongs to another conversation.
+    // An agent has one conversation, whoever asked and from wherever: the workspace, an MCP client, a routine, another
+    // agent, or a Slack thread. A task that stopped at a limit stays in it, so a follow-up can pick it up, and a
+    // continuation reads the task it continues even when newer tasks have pushed that one out.
     const history = await db.query<{ prompt: string; output: string; limit_reached: TaskLimit | null; checklist: ChecklistItem[] | null; question: TaskQuestion | null }>(`
-      SELECT r.prompt, r.output, r.limit_reached, r.checklist, r.question FROM runs r LEFT JOIN slack_events e ON e.run_id=r.id
-      WHERE r.agent_id=$1 AND (r.id=$6::uuid OR (r.status='completed' OR r.limit_reached IS NOT NULL) AND COALESCE(r.browser_profile,'default')=$2
-        AND (CASE WHEN $5::uuid IS NOT NULL THEN r.shared_conversation=$5
-          ELSE r.shared_conversation IS NULL AND (CASE WHEN $3::uuid IS NULL THEN e.run_id IS NULL ELSE e.binding_id=$3 AND e.thread_ts=$4 END) END))
+      SELECT r.prompt, r.output, r.limit_reached, r.checklist, r.question FROM runs r
+      WHERE r.agent_id=$1 AND (r.id=$3::uuid OR (r.status='completed' OR r.limit_reached IS NOT NULL) AND COALESCE(r.browser_profile,'default')=$2)
       ORDER BY r.created_at DESC LIMIT 8
-    `, [run.agent_id, run.browser_profile, run.slack_binding, run.slack_thread, run.shared_conversation, run.continues])
+    `, [run.agent_id, run.browser_profile, run.continues])
     const attachments = run.slack_thread ? await importSlackAttachments(run.id, key, signal) : ''
     const reactions = run.slack_binding && run.slack_thread ? await slackThreadReactions(run.slack_binding, run.slack_thread) : ''
-    const ownerTask = !run.automation_id && !run.mcp_key_id && !run.slack_binding && !run.shared_conversation
+    // A routine runs unattended and works alone. Every other task can use the team the owner granted this agent.
+    const teamwork = !run.automation_id
     // A routine runs with nobody there, and another agent's delegated task is not the owner's to answer.
     const canAsk = !run.automation_id && !run.team_path.length
-    const recipients = ownerTask ? await teamRecipients(run.agent_id) : []
+    const recipients = teamwork ? await teamRecipients(run.agent_id) : []
     await runModel[run.provider]({
       cloud, model: run.model, maxTurns: limits.turns || Infinity, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackThread: !!run.slack_thread, canAsk,
-      teamwork: ownerTask, teamCoordinator: ownerTask && run.team_coordinator, teamRecipients: recipients,
+      teamwork, teamCoordinator: teamwork && run.team_coordinator, teamRecipients: recipients,
       slackConnections: await slackConnections(run.agent_id),
       serviceConnections: await serviceConnections(run.agent_id),
       mcpConnections: await mcpConnections(run.agent_id),
@@ -176,10 +176,10 @@ async function execute(run: Run) {
         )
         if (!rowCount) abort.abort()
         signal.throwIfAborted()
-        if (ownerTask && name === 'team_inbox') return { text: JSON.stringify((await teamActivity(run.agent_id, 8)).map(item => ({
+        if (teamwork && name === 'team_inbox') return { text: JSON.stringify((await teamActivity(run.agent_id, 8)).map(item => ({
           ...item, content: item.content.slice(0, 1000), output: item.output?.slice(0, 1000),
         }))) }
-        if (ownerTask && (name === 'message_agent' || name === 'delegate_task')) {
+        if (teamwork && (name === 'message_agent' || name === 'delegate_task')) {
           return transferToAgent(run.id, run.agent_id, name === 'message_agent' ? 'message' : 'delegate', {
             recipient: input.recipient, content: typeof input.content === 'string' ? filter.redact(input.content) : input.content,
           })
