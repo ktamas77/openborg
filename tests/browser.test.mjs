@@ -196,7 +196,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
 
   await openSetting(page, 'MCP keys')
   const mcpSettings = page.getByRole('dialog', { name: 'MCP keys' })
-  await mcpSettings.getByLabel('Start and stop computers').waitFor()
+  await mcpSettings.getByLabel('Start and stop computers and choose their memory').waitFor()
   await mcpSettings.getByLabel('Pause and resume work').waitFor()
   await mcpSettings.getByLabel('Read routine history').waitFor()
   await mcpSettings.getByRole('button', { name: 'Close', exact: true }).click()
@@ -1462,6 +1462,83 @@ test('the workspace shows what a computer uses, when it is almost full and why i
   await request(base + '/computer', { action: 'restart' })
   assert.equal((await request(base + '/computer')).restarted, undefined)
   await response('/api/agents/' + randomUUID() + '/computer/restarted', {}, 404, 'DELETE')
+})
+
+test('the owner gives a computer that is almost full more memory while it runs, and chooses the amount in agent settings', { timeout: 240000 }, async t => {
+  const { login, request } = ownerClient(origin)
+  await login()
+  const agent = await request('/api/agents', { name: 'Computer memory ' + Date.now() }, 201)
+  const base = '/api/agents/' + agent.id
+  t.after(() => request(base + '/halt', {}))
+  await request(base + '/computer', { action: 'start' })
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'computer memory desktop')
+  const guest = 'openborg-agent-' + agent.id
+  const inspect = format => execFileSync('docker', ['inspect', '-f', format, guest], { encoding: 'utf8', timeout: 15000 }).trim()
+  const sameComputer = inspect('{{.Id}} {{.State.StartedAt}}')
+  const { host } = await request(base + '/memory')
+  assert.ok(host >= 3072, 'This check gives a computer 3 GB, and Docker has ' + host + ' MB')
+
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await visit(page, origin + '/?agent=' + agent.id)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByText(/^Processor (\d+%|…) · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor()
+  const more = page.getByRole('button', { name: 'More memory', exact: true })
+  assert.equal(await more.count(), 0, 'A computer with room offers nothing')
+
+  // Programs fill the computer and keep using what they hold, as a large page does. A computer that has just started
+  // gives up some of what it held when memory gets tight, so a further program makes up for what the first one freed.
+  await waitFor(async () => {
+    const { usage: now } = await request(base + '/computer')
+    if (now.memory >= now.memoryLimit * 0.92) return true
+    execFileSync('docker', ['exec', '-d', '-u', 'borgdesk', guest, 'node', '-e',
+      `const hold = Buffer.alloc(${Math.round(now.memoryLimit * 0.95 - now.memory)}, 1); setInterval(() => hold.fill(1), 300); setTimeout(() => process.exit(), 200000)`], { timeout: 15000 })
+    await sleep(5000)
+  }, 'the computer to fill', 60000)
+  const holding = () => execFileSync('docker', ['exec', '-u', 'borgdesk', guest, 'pgrep', '-f', 'hold = Buffer'], { encoding: 'utf8', timeout: 15000 }).trim()
+  await page.getByText(/ of 1\.5 GB · almost full$/).waitFor({ timeout: 30000 })
+  const program = holding()
+
+  // The warning leads to the choice. It offers what every computer gets and the larger amounts Docker has.
+  await more.click()
+  const dialog = page.getByRole('dialog', { name: 'Computer memory' })
+  const choice = dialog.getByRole('combobox', { name: agent.name })
+  assert.equal(await choice.inputValue(), '')
+  assert.deepEqual(await choice.locator('option').allInnerTexts(),
+    ['Server default (1.5 GB)', ...[2048, 3072, 4096, 6144, 8192, 12288, 16384].filter(amount => amount <= host).map(amount => (amount / 1024).toFixed(1) + ' GB')])
+  await dialog.getByText(/^More memory reaches a running computer at once\. Less applies when the computer next starts\. Docker has [\d.]+ GB for everything OpenBorg runs/).waitFor()
+  await page.setViewportSize({ width: 380, height: 720 })
+  assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), 'The choice fits a narrow screen')
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await choice.selectOption({ label: '3.0 GB' })
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+
+  // The same computer has room at once. It did not start again, and the program that filled it still runs.
+  await page.getByText(/^Processor \d+% · Memory (\d+ MB|[\d.]+ GB) of 3\.0 GB$/).waitFor({ timeout: 15000 })
+  assert.equal(await more.count(), 0)
+  assert.deepEqual([inspect('{{.Id}} {{.State.StartedAt}}'), inspect('{{.HostConfig.Memory}}'), holding()], [sameComputer, String(3072 * 2 ** 20), program])
+  assert.equal((await request(base + '/memory')).megabytes, 3072)
+
+  // Agent settings shows the choice. Escape leaves it as it is.
+  await openAgentSetting(page, 'Computer memory')
+  assert.equal(await choice.inputValue(), '3072')
+  await choice.selectOption({ label: '2.0 GB' })
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal((await request(base + '/memory')).megabytes, 3072)
+  // Going back to what every computer gets is saved, and waits until the computer is stopped: it keeps its pages.
+  await openAgentSetting(page, 'Computer memory')
+  await choice.selectOption({ label: 'Server default (1.5 GB)' })
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal((await request(base + '/memory')).megabytes, null)
+  assert.deepEqual([inspect('{{.Id}} {{.State.StartedAt}}'), inspect('{{.HostConfig.Memory}}'), holding()], [sameComputer, String(3072 * 2 ** 20), program])
+  await request(base + '/computer', { action: 'restart' })
+  await page.getByText(/^Processor (\d+%|…) · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor({ timeout: 90000 })
+  assert.equal(inspect('{{.HostConfig.Memory}}'), String(1536 * 2 ** 20))
 })
 
 test('delete an agent by confirming its name in workspace settings', { timeout: 60000 }, async t => {

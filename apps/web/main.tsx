@@ -18,6 +18,7 @@ import { SlackWorkspaces } from './slack-workspaces.tsx'
 import { Vault } from './vault.tsx'
 import { AgentActivity, Automations } from './automations.tsx'
 import { Files } from './files.tsx'
+import { ComputerMemory } from './computer-memory.tsx'
 import { SharedFolder, SharedFolderSwitch } from './shared-folder.tsx'
 import { DownloadDesktop } from './desktop-downloads.tsx'
 import { TeamInbox, TeamSettings, type Team } from './teamwork.tsx'
@@ -601,6 +602,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
   const [editingSlack, setEditingSlack] = useState(false)
   const [editingLimits, setEditingLimits] = useState(false)
   const [sharing, setSharing] = useState(false)
+  const [choosingMemory, setChoosingMemory] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
   // The dialog belongs to one takeover, so it closes when control is released or expires.
@@ -900,6 +902,9 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
         <button aria-labelledby="agent-shared" aria-describedby="agent-shared-help" onClick={() => { agentSettings.current?.close(); setSharing(true) }}>
           <strong id="agent-shared">Shared folder</strong><small id="agent-shared-help">Choose what this agent may do in the folder that agents share.</small>
         </button>
+        <button aria-labelledby="agent-memory" aria-describedby="agent-memory-help" onClick={() => { agentSettings.current?.close(); setChoosingMemory(true) }}>
+          <strong id="agent-memory">Computer memory</strong><small id="agent-memory-help">Choose how much memory this agent’s computer gets.</small>
+        </button>
         <button aria-labelledby="agent-export" aria-describedby="agent-export-help" onClick={() => { agentSettings.current?.close(); setExporting(true) }}>
           <strong id="agent-export">Export</strong><small id="agent-export-help">Download a copy of the agent’s workspace and state.</small>
         </button>
@@ -920,6 +925,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
     {editingSlack && <SlackChannelSettings agent={agent} close={() => setEditingSlack(false)} />}
     {editingLimits && <TaskLimits agent={agent} close={() => setEditingLimits(false)} />}
     {sharing && <SharedFolder agent={agent} canChange={computer.status === 'stopped' && !running} close={() => setSharing(false)} request={api} />}
+    {choosingMemory && <ComputerMemory agent={agent} close={() => setChoosingMemory(false)} request={api} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
       <section className="panel conversation" aria-label="Conversation">
@@ -1067,6 +1073,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
           {computer.usage && <span className={nearlyFull(computer.usage) ? 'error' : undefined}
             title={nearlyFull(computer.usage) ? 'Memory is almost full. A page that needs more makes the computer start again.' : undefined}>
             Processor {processorText(computer.usage.cpu)} · Memory {memoryText(computer.usage)}{nearlyFull(computer.usage) && ' · almost full'}</span>}
+          {computer.usage && nearlyFull(computer.usage) && !expanded && <button onClick={() => setChoosingMemory(true)}>More memory</button>}
           {lease && tab === 'desktop' && <button onClick={() => setClipboardLease(lease.key)}>Clipboard</button>}
           {!expanded && <button onClick={() => setProfiles(true)}>Browser profiles</button>}
           {(online || expanded) && <button className="mobile-only" onClick={() => setExpanded(value => !value)}>{expanded ? 'Exit expanded view' : 'Expand desktop'}</button>}

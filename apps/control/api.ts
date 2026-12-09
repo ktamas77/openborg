@@ -12,7 +12,7 @@ import { openborgVersion } from './version.ts'
 import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
 import { continuePrompt, notStopped, stoppedTask, taskLimitDefaults, taskLimits } from './task-limits.ts'
-import { changeComputer, sharedFolderSwitch, systemLoad } from './computer.ts'
+import { agentMemory, changeComputer, memoryAmount, sharedFolderSwitch, systemLoad } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
 import { backupRoutes } from './backup.ts'
@@ -80,10 +80,10 @@ async function getAgent(value: string, client?: PoolClient) {
     id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string
     // shared_folder is what the agent's computer gets, which is nothing while the folder is off for all agents.
     // shared_setting is what the owner chose for this agent.
-    shared_folder: SharedAccess; shared_setting: SharedAccess; shared_enabled: boolean
+    shared_folder: SharedAccess; shared_setting: SharedAccess; shared_enabled: boolean; computer_memory_mb: number | null
     work_paused: boolean; halt_state: 'enabled' | 'stopping' | 'halted' | 'deleting'
   }>(`SELECT id, name, resolution, provider, model, browser_profile, ${sharedAccessSql} AS shared_folder, shared_folder AS shared_setting,
-    ${sharedFolderOn} AS shared_enabled, halt_state, work_paused FROM agents WHERE id = $1` + (client ? ' FOR UPDATE' : ''), [id])
+    ${sharedFolderOn} AS shared_enabled, computer_memory_mb, halt_state, work_paused FROM agents WHERE id = $1` + (client ? ' FOR UPDATE' : ''), [id])
   if (!rows[0]) throw new RuntimeError(404, 'Agent not found')
   return rows[0]
 }
@@ -372,6 +372,13 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/shared-folder', async requ
     await client.query('UPDATE agents SET shared_folder = $2 WHERE id = $1', [id, access])
     return { access }
   })
+})
+// An agent's computer gets the installation's amount of memory unless the owner chooses one for it. The owner who
+// sees a computer almost full gives it more, and the computer has it without starting again.
+app.get<{ Params: { id: string } }>('/api/agents/:id/memory', async request => agentMemory((await getAgent(request.params.id)).id))
+app.post<{ Params: { id: string } }>('/api/agents/:id/memory', async request => {
+  const change = z.object({ megabytes: memoryAmount }).parse(request.body)
+  return lockAgent(request.params.id, ({ id }, client) => agentMemory(id, change, client))
 })
 app.get('/api/shared-folder', () => sharedFolderSwitch())
 app.post('/api/shared-folder', request => sharedFolderSwitch(z.object({ enabled: z.boolean() }).parse(request.body).enabled))

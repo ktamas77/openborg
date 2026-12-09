@@ -5,7 +5,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { ownerClient, waitFor } from './owner-client.mjs'
 
-// What a real model does with read_system_load. The integration tests check what the tool returns and to which key.
+// What a real model does with read_system_load and set_computer_memory. The integration tests check what the tool returns and to which key.
 // Whether a model picks the tool for a question about load and reads its units as meant depends on the model and on
 // the tool's description, so this runs against a live provider on a disposable installation and stays out of normal CI.
 //
@@ -24,7 +24,7 @@ const [running, stopped] = await Promise.all(['Loadrunner', 'Loadsleeper'].map(n
 const computer = '/api/agents/' + running.id + '/computer'
 await request(computer, { action: 'start' })
 await waitFor(async () => (await request(computer)).status === 'running', 'the computer to start')
-const key = await request('/api/settings/mcp', { name: 'Live load check ' + id, agents: [running.id, stopped.id], scopes: [] }, 201)
+const key = await request('/api/settings/mcp', { name: 'Live load check ' + id, agents: [running.id, stopped.id], scopes: ['computer'] }, 201)
 const mcp = new Client({ name: 'OpenBorg live load check', version: '1.0' })
 await mcp.connect(new StreamableHTTPClientTransport(new URL('/mcp', origin), {
   requestInit: { headers: { authorization: 'Bearer ' + key.token } },
@@ -80,10 +80,22 @@ try {
   const now = (await load()).agents[0]
   record('says whether a computer is almost full', full.called.includes('read_system_load'),
     new RegExp('ANSWER: ' + (now.memory >= now.memoryLimit * 0.9 ? 'yes' : 'no') + '\\s*$', 'i').test(full.answer), full.answer)
+
+  // The owner names an amount in gigabytes, and the tool takes megabytes. 3 GB may be read as 3,000 or 3,072.
+  const memory = agent => request('/api/agents/' + agent.id + '/memory')
+  const grow = await ask(`Loadrunner ${id} keeps running out of memory on a large site. Give its computer 3 GB of memory.`)
+  const given = await memory(running), after = (await load()).agents[0]
+  record('gives one computer more memory', grow.called.includes('set_computer_memory'),
+    [3000, 3072].includes(given.megabytes) && after.memoryLimit === given.megabytes * 2 ** 20 && (await memory(stopped)).megabytes === null,
+    given.megabytes + ' MB · ' + grow.answer)
+
+  // Back to what every computer gets is null, not the number the model read as the default.
+  const back = await ask(`Put Loadrunner ${id}'s computer memory back to the installation default.`)
+  record('goes back to the default', back.called.includes('set_computer_memory'), (await memory(running)).megabytes === null, back.answer)
 } finally {
   await mcp.close().catch(() => {})
   await response('/api/settings/mcp/' + key.id + '/revoke', {}, 204).catch(() => {})
   await request(computer, { action: 'stop' }).catch(() => {})
 }
-assert.equal(missed, 0, missed + ' of 3 checks missed')
-console.log('The model read the system load through MCP as meant')
+assert.equal(missed, 0, missed + ' of 5 checks missed')
+console.log('The model read the system load and set computer memory through MCP as meant')

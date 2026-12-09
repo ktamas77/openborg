@@ -11,7 +11,7 @@ import { fileFolder, maxWorkspaceBytes, maxWorkspaceRequest, sharedAccess, share
 import { clipboardLimit, clipboardRequest, clipboardText } from '../control/clipboard.ts'
 import { failureText, logChanged, logCleared, logService, sparing, systemLog } from '../control/system-log.ts'
 import { openborgVersion } from '../control/version.ts'
-import { computerLimits, stillFull, usageFrom, type Sample, type Usage } from '../control/computer-usage.ts'
+import { computerLimits, memoryRange, stillFull, usageFrom, withMemory, type Sample, type Usage } from '../control/computer-usage.ts'
 
 // Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
 logService('runtime', () => process.exit(0))
@@ -37,11 +37,14 @@ const lifecycle = new Set<string>()
 const halted = new Set<string>()
 const idSchema = z.uuid()
 const profileSchema = z.union([z.literal('default'), z.uuid()])
+// The megabytes the owner chose for this agent's computer. Without them it gets what every computer gets.
+const memorySchema = z.int().min(memoryRange.least).max(memoryRange.most).nullish()
 const startSchema = z.object({
   action: z.enum(['start', 'stop', 'restart']),
   resolution: z.enum(['1280x800', '1600x900', '1920x1080']),
   profile: profileSchema.default('default'),
   shared: sharedAccess.default('off'),
+  memory: memorySchema,
 })
 const tools = z.discriminatedUnion('name', [
   z.object({
@@ -308,7 +311,20 @@ function computerShared(mounts: { Destination: string; RW: boolean }[] | undefin
   return !mount ? 'off' : mount.RW ? 'write' : 'read'
 }
 
-async function start(id: string, resolution: string, profile: string, shared: SharedAccess) {
+// Docker changes these limits on a computer as it is, so a new setting needs no new computer. Less memory waits
+// until the computer is stopped: taken from a running one, it can end the browser and the pages open in it.
+// Answers whether the computer still waits for its setting.
+async function applyLimits(id: string, current: { State: { Running: boolean }; HostConfig: { Memory?: number; NanoCpus?: number } }, wanted: typeof limits) {
+  if (current.HostConfig.Memory === wanted.Memory && current.HostConfig.NanoCpus === wanted.NanoCpus) return false
+  if (current.State.Running && wanted.Memory < (current.HostConfig.Memory ?? 0)) return true
+  await computer(id).update(wanted)
+  // A reading from the moment before is shown with the new limit, so the workspace does not say almost full once more.
+  const last = readings.get('openborg-agent-' + id)
+  if (last) last.usage.memoryLimit = wanted.Memory
+  return false
+}
+
+async function start(id: string, resolution: string, profile: string, shared: SharedAccess, memory?: number | null) {
   await ensureNetwork(id)
   let current
   try {
@@ -316,10 +332,8 @@ async function start(id: string, resolution: string, profile: string, shared: Sh
   } catch (error) {
     if (!missing(error)) throw error
   }
-  // Docker changes these limits on a computer as it is, so a new setting needs no new computer. Less memory waits
-  // until the computer is stopped: taken from a running one, it can end the browser and the pages open in it.
-  if (current && (current.HostConfig.Memory !== limits.Memory || current.HostConfig.NanoCpus !== limits.NanoCpus)
-    && !(current.State.Running && limits.Memory < (current.HostConfig.Memory ?? 0))) await computer(id).update(limits)
+  const wanted = withMemory(limits, memory)
+  if (current) await applyLimits(id, current, wanted)
   const desired = await docker.getImage(image).inspect()
   // A running computer keeps its image through an upgrade, so open pages survive. One that never became ready
   // has nothing to keep and is replaced, so that a fix in the newer image reaches a computer that is stuck.
@@ -337,7 +351,7 @@ async function start(id: string, resolution: string, profile: string, shared: Sh
       HostConfig: {
         NetworkMode: agentNetwork(id), Init: false, ReadonlyRootfs: true,
         CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges', 'seccomp=' + seccomp],
-        ...limits, PidsLimit: 512, ShmSize: 256 * 1024 * 1024,
+        ...wanted, PidsLimit: 512, ShmSize: 256 * 1024 * 1024,
         Tmpfs: { '/tmp': 'rw,nosuid,nodev,size=256m', '/run': 'rw,nosuid,nodev,size=16m' },
         Mounts: [
           { Type: 'volume', Source: 'openborg-home-' + id, Target: '/home/borgdesk' },
@@ -410,6 +424,23 @@ app.post('/usage', async request => {
       name: item.Labels['com.docker.compose.service'] ?? item.Names[0].slice(1), ...await containerUsage(item.Names[0].slice(1)),
     })))).sort((a, b) => a.name.localeCompare(b.name)),
   }
+})
+// What every computer gets unless the owner chose an amount for its agent, and what Docker has for all of them.
+app.get('/memory', async () => ({ standard: limits.Memory / 2 ** 20, host: Math.floor((await docker.info()).MemTotal / 2 ** 20) }))
+// The owner chose how much memory this agent's computer gets, or went back to what every computer gets. A computer
+// that exists gets it now, so one that is almost full has room without starting again. One that is being started
+// or stopped at this moment gets it the next time it starts, as does a running one that is to get less.
+app.post<{ Params: { id: string } }>('/agents/:id/memory', async request => {
+  const id = idSchema.parse(request.params.id)
+  const { memory } = z.object({ memory: memorySchema }).parse(request.body)
+  if (lifecycle.has(id)) return { waits: true }
+  let current
+  try {
+    current = await computer(id).inspect()
+  } catch (error) {
+    if (!missing(error)) throw error
+  }
+  return { waits: current ? await applyLimits(id, current, withMemory(limits, memory)) : false }
 })
 // The owner has read why the computer started again.
 app.delete<{ Params: { id: string } }>('/agents/:id/restarted', async request => {
@@ -516,13 +547,13 @@ app.post<{ Params: { id: string; key: string } }>('/agents/:id/import/:key', { b
 })
 app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
-  const { action, resolution, profile, shared } = startSchema.parse(request.body)
+  const { action, resolution, profile, shared, memory } = startSchema.parse(request.body)
   if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'Release control or cancel the active run first' })
   lifecycle.add(id)
   restarted.delete(id)
   try {
     if (action !== 'start') await stop(id)
-    if (action !== 'stop') await start(id, resolution, profile, shared)
+    if (action !== 'stop') await start(id, resolution, profile, shared, memory)
     const status = await checkComputer(id)
     systemLog('info', 'computer.' + action, { agent: id, status })
     return { status, ownerControl: false }
@@ -564,7 +595,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/resume', async (request, reply
 })
 app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
-  const { resolution, profile, shared } = startSchema.omit({ action: true }).parse(request.body)
+  const { resolution, profile, shared, memory } = startSchema.omit({ action: true }).parse(request.body)
   if (halted.has(id) || lifecycle.has(id)) return reply.code(409).send({ error: 'Wait for the computer operation to finish' })
   const current = state(id)
   if (current) return reply.code(409).send({ error: current.mode === 'run'
@@ -572,7 +603,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, repl
     : 'Another session has keyboard and mouse control.' })
   lifecycle.add(id)
   try {
-    await start(id, resolution, profile, shared)
+    await start(id, resolution, profile, shared, memory)
     const running = await computer(id).inspect()
     if (computerProfile(running.Config.Env) !== profile) {
       return reply.code(409).send({ error: 'The computer is using another browser profile' })
@@ -584,7 +615,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, repl
     // folder was turned on, or through the upgrade that brought the folder.
     if (sharedExceeds(computerShared(running.Mounts), shared)) {
       await stop(id)
-      await start(id, resolution, profile, shared)
+      await start(id, resolution, profile, shared, memory)
       systemLog('info', 'computer.shared-folder-removed', { agent: id })
     }
     const deadline = Date.now() + 22000

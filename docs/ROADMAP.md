@@ -190,8 +190,8 @@ Shipped in 1.20.0: the workspace shows a running computer’s processor and memo
 Still open:
 
 - Keep processor and memory use over time, so that a slow hour can be looked at afterwards. 1.20.0 shows the use of the moment and writes `computer.memory` to the system log when a computer is almost full.
-- Decide whether a computer should get more than 1,536 MB by default. Two tabs of one large site filled it on the test machine. More memory for each computer lowers how many run on a small host.
-- Let one agent’s computer have its own limits. The two settings apply to every computer.
+- Decide whether a computer should get more than 1,536 MB by default. Two tabs of one large site filled it on the test machine. More memory for each computer lowers how many run on a small host. Since 1.21.0 the owner gives the agents that need it more, so the default can stay small. Live check: `claude-sonnet-4-6` set 3,072 MB and went back to the default over MCP, 5 of 5 with the load questions.
+- Let one agent’s computer have its own processors. 1.21.0 lets the owner choose one agent’s memory in **Agent settings → Computer memory** and over MCP. Processors still apply to every computer.
 - Show swap. A computer at its memory limit swaps before it runs out, and the figures do not say so.
 
 ## Architecture follow-ups

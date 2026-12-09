@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.21.0
+
+2026-12-09
+
+- Give one agent’s computer more memory. Open **Agent settings → Computer memory** and choose from 2 GB up to what Docker has, or **Server default** for what every computer gets. An agent that works on a large site gets room without making every computer bigger.
+- A computer that is almost full shows **More memory** below the desktop, which opens the same choice. More memory reaches a running computer at once: it does not start again, and its open pages and programs stay. Less memory applies when the computer next starts, so its browser is not ended for it.
+- An MCP key with **Start and stop computers and choose their memory** (until now **Start and stop computers**) sets an allowed agent’s memory with `set_computer_memory`, in megabytes or `null` for the default. The answer says what every computer gets, what Docker has, and whether the change waits for the next start.
+- The system log records each change as `computer.memory-set`. The choice is kept in an agent’s export and in backups.
+- An amount over what Docker has is refused, because a computer with all of Docker’s memory has no limit at all. `OPENBORG_COMPUTER_MEMORY_MB` still sets what every computer gets.
+- Known limits: processors are still set for every computer at once with `OPENBORG_COMPUTER_CPUS`. OpenBorg does not check that the computers running at once fit in what Docker has.
+
 ## 1.20.0
 
 - See what each agent’s computer uses. Below the desktop, the workspace shows a running computer’s processor use and its memory against its limit, and says when the memory is almost full.

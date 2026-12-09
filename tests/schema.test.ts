@@ -51,3 +51,10 @@ test('an upgrade lets the agents that exist read the shared folder, with a switc
   // The switch has no row until the owner sets it, and no row reads as on.
   assert.doesNotMatch(schema, /INSERT INTO shared_folder/)
 })
+
+test('an upgrade leaves every computer the memory it had until the owner chooses for an agent', async () => {
+  const schema = (await migrateWith([15])).map(({ text }) => text).join('\n')
+  // No default: the agents that exist keep what every computer gets. The range is the one the environment allows.
+  assert.match(schema, /ALTER TABLE agents ADD COLUMN IF NOT EXISTS computer_memory_mb int CHECK \(computer_memory_mb BETWEEN 1024 AND 262144\);/)
+  assert.doesNotMatch(schema, /computer_memory_mb int[^;]*(NOT NULL|DEFAULT)/)
+})

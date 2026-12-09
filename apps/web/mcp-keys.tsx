@@ -76,7 +76,7 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
           <label><input type="checkbox" name="permissions" value="delete" />Delete agents permanently</label>
           <label><input type="checkbox" name="permissions" value="rename" />Rename agents</label>
           <label><input type="checkbox" name="permissions" value="cancel" />Cancel runs</label>
-          <label><input type="checkbox" name="permissions" value="computer" />Start and stop computers</label>
+          <label><input type="checkbox" name="permissions" value="computer" />Start and stop computers and choose their memory</label>
           <label><input type="checkbox" name="permissions" value="clipboard" />Read and write desktop clipboards</label>
           <label><input type="checkbox" name="permissions" value="work" />Pause and resume work</label>
           <label><input type="checkbox" name="permissions" value="history" />Read routine history</label>
