@@ -7,6 +7,15 @@ const button = form.querySelector('button')
 address.value = localStorage.getItem('openborg-server') || 'http://localhost:4080'
 window.openborgLauncher.progress(text => { status.textContent = text })
 
+const update = document.querySelector('#update')
+window.openborgLauncher.updates(({ label, busy, version }) => {
+  document.querySelector('#version').textContent = 'Version ' + version
+  update.textContent = label
+  update.disabled = busy
+  update.hidden = false
+})
+update.addEventListener('click', () => { void window.openborgLauncher.update() })
+
 form.addEventListener('submit', async event => {
   event.preventDefault()
   button.disabled = true

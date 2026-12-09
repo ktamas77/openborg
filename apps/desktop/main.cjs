@@ -1,16 +1,56 @@
 'use strict'
 
-const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, session, shell } = require('electron')
+const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { answering, startLocal } = require('./local.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
+const { updateLabel, watchUpdates } = require('./update.cjs')
+const { checkDownload, releaseFolder } = require('./update-signature.cjs')
 
 app.enableSandbox()
 const securePreferences = { contextIsolation: true, nodeIntegration: false, sandbox: true }
 const launcherURL = pathToFileURL(join(__dirname, 'launcher.html')).href
+// Windows shows a notification only for the identity its Start menu shortcut carries, which is the installer's app ID.
+if (process.platform === 'win32') app.setAppUserModelId('com.openborg.desktop')
 let launcher
 let workspace
+let updates
+let notice // Held so that the notification is still there to click.
+
+const fromLauncher = event => launcher && event.sender === launcher.webContents
+  && event.senderFrame === event.sender.mainFrame && event.senderFrame.url === launcherURL
+
+// Shows the update state where the owner looks: the application menu and the launcher.
+function showUpdate(state) {
+  const update = { id: 'update', label: updateLabel(state), enabled: state.phase !== 'downloading', click: () => void updates.act() }
+  const mac = process.platform === 'darwin'
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(mac ? [{ label: 'OpenBorg', submenu: [
+      { role: 'about', label: 'About OpenBorg' }, update, { type: 'separator' }, { role: 'services' }, { type: 'separator' },
+      { role: 'hide', label: 'Hide OpenBorg' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
+      { role: 'quit', label: 'Quit OpenBorg' },
+    ] }] : []),
+    { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
+    ...(mac ? [] : [{ label: 'Help', submenu: [update] }]),
+  ]))
+  if (launcher && !launcher.isDestroyed()) {
+    launcher.webContents.send('openborg:update', { label: update.label, busy: !update.enabled, version: app.getVersion() })
+  }
+}
+
+function askAboutUpdate(options) {
+  const parent = [workspace, launcher].find(window => window && !window.isDestroyed() && window.isVisible())
+  return parent ? dialog.showMessageBox(parent, { noLink: true, ...options }) : dialog.showMessageBox({ noLink: true, ...options })
+}
+
+function notifyAboutUpdate({ title, body }, click) {
+  if (!Notification.isSupported()) return
+  notice = new Notification({ title, body })
+  notice.once('click', click)
+  notice.show()
+}
 
 function restrictNavigation(contents, allowed = () => false, origin) {
   // Nothing opens another window here. A workspace link to another site opens in the system browser instead.
@@ -34,14 +74,17 @@ function openLauncher() {
   })
   restrictNavigation(launcher.webContents)
   launcher.once('closed', () => { launcher = undefined })
+  launcher.webContents.on('did-finish-load', () => showUpdate(updates.state()))
   void launcher.loadURL(launcherURL)
 }
 
+ipcMain.handle('openborg:update', event => {
+  if (!fromLauncher(event)) throw new Error('Update from the OpenBorg launcher.')
+  void updates.act()
+})
+
 ipcMain.handle('openborg:connect', async (event, input) => {
-  if (!launcher || event.sender !== launcher.webContents || event.senderFrame !== event.sender.mainFrame
-      || event.senderFrame.url !== launcherURL || typeof input !== 'string') {
-    throw new Error('Connect from the OpenBorg launcher.')
-  }
+  if (!fromLauncher(event) || typeof input !== 'string') throw new Error('Connect from the OpenBorg launcher.')
   let url
   try { url = parseServer(input) } catch (error) {
     throw new Error(error instanceof TypeError ? 'Enter a complete server address.' : error.message)
@@ -103,6 +146,20 @@ ipcMain.handle('openborg:connect', async (event, input) => {
   }
 })
 
-app.whenReady().then(openLauncher)
+app.whenReady().then(() => {
+  // A copy that runs from source has no release to compare with, and its updater answers that it does not update.
+  updates = watchUpdates({
+    updater: require('electron-updater').autoUpdater, version: app.getVersion(),
+    dialog: askAboutUpdate, notify: notifyAboutUpdate, open: address => shell.openExternal(address), show: showUpdate,
+    verify: ({ downloadedFile, version }) => checkDownload({
+      file: downloadedFile, version, fetch: net.fetch, publicKey: readFileSync(join(__dirname, 'update-key.pem')),
+      folder: releaseFolder(readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8'), version),
+    }),
+  })
+  showUpdate(updates.state())
+  openLauncher()
+  void updates.check()
+  setInterval(() => void updates.check(), 6 * 60 * 60 * 1000)
+})
 app.on('activate', () => { if (!launcher && !workspace) openLauncher() })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

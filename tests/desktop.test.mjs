@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
@@ -13,8 +13,8 @@ const requireDesktop = createRequire(new URL('../apps/desktop/package.json', imp
 const desktop = new URL('../apps/desktop', import.meta.url)
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 
-// Starts the desktop app with its own profile, connects to the server, and signs in.
-async function openWorkspace(t) {
+// Starts the desktop app with its own profile.
+async function openLauncher(t) {
   const profile = await mkdtemp(join(tmpdir(), 'openborg-desktop-'))
   let electron
   t.after(async () => {
@@ -27,7 +27,12 @@ async function openWorkspace(t) {
     args: [...(installer ? [] : [fileURLToPath(desktop)]), '--user-data-dir=' + profile],
     chromiumSandbox: true,
   })
-  const launcher = await electron.firstWindow()
+  return { electron, launcher: await electron.firstWindow() }
+}
+
+// Starts the desktop app, connects to the server, and signs in.
+async function openWorkspace(t) {
+  const { electron, launcher } = await openLauncher(t)
   await launcher.getByLabel('Server address').fill(origin)
   const opening = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
@@ -64,6 +69,62 @@ test('the desktop client opens links to other sites in the system browser', { ti
   // The workspace stays where it was, and no extra window opened.
   assert.equal(electron.windows().length, windows)
   assert.equal(new URL(page.url()).origin, new URL(origin).origin)
+})
+
+test('the desktop client offers a newer version and updates only when the owner chooses', { timeout: 60_000 }, async t => {
+  const { electron, launcher } = await openLauncher(t)
+  // An installed app asks the real releases when it starts. Let that finish, then play the release's part here.
+  const supported = await electron.evaluate(async ({ app, dialog, Notification }) => {
+    // The updater the app itself loaded, found from the app's own folder.
+    const { autoUpdater } = process.mainModule.require('node:module').createRequire(app.getAppPath() + '/')('electron-updater')
+    while (autoUpdater.checkForUpdatesPromise) await new Promise(resolve => setTimeout(resolve, 200))
+    const seen = globalThis.updateTest = { asked: [], answers: [], calls: [], notices: [], updater: autoUpdater }
+    autoUpdater.checkForUpdates = async () => { seen.calls.push('check'); return {} }
+    autoUpdater.downloadUpdate = async () => { seen.calls.push('download'); return [] }
+    autoUpdater.quitAndInstall = () => { seen.calls.push('install') }
+    dialog.showMessageBox = async (...given) => {
+      const options = given.at(-1)
+      seen.asked.push(options.message)
+      return { response: options.buttons.indexOf(seen.answers.shift()) }
+    }
+    Notification.prototype.show = function () { seen.notices.push(this.title) }
+    return Notification.isSupported()
+  })
+  const release = (event, detail) => electron.evaluate((_electron, given) => { globalThis.updateTest.updater.emit(...given) }, [event, detail])
+  const answer = (...answers) => electron.evaluate((_electron, given) => { globalThis.updateTest.answers = given }, answers)
+  const seen = () => electron.evaluate(() => ({ ...globalThis.updateTest, updater: undefined }))
+  const update = launcher.locator('#update')
+  const offers = label => waitFor(async () => (await update.textContent()) === label, 'the launcher to offer ' + label, 15_000)
+
+  // An installed app knows where its releases are, and on Linux that it came from a .deb, which is how it updates.
+  if (process.env.OPENBORG_TEST_DESKTOP_PATH) {
+    const resources = await electron.evaluate(() => process.resourcesPath)
+    assert.match(await readFile(join(resources, 'app-update.yml'), 'utf8'), /^provider: github$/m)
+    if (process.platform === 'linux') assert.equal((await readFile(join(resources, 'package-type'), 'utf8')).trim(), 'deb')
+  }
+  await launcher.getByText('Version ' + requireDesktop('./package.json').version, { exact: true }).waitFor()
+  await release('update-available', { version: '99.0.0' })
+  await offers('Update to 99.0.0…')
+  assert.equal(await electron.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('update').label), 'Update to 99.0.0…')
+  assert.deepEqual((await seen()).notices, supported ? ['OpenBorg 99.0.0 is available'] : [])
+  // Finding a newer version downloads nothing.
+  assert.deepEqual((await seen()).calls, [])
+
+  await answer('Update')
+  await update.click()
+  await offers('Downloading 99.0.0… 0%')
+  assert.ok(await update.isDisabled())
+  await release('download-progress', { percent: 50 })
+  await offers('Downloading 99.0.0… 50%')
+  assert.deepEqual((await seen()).calls, ['download'])
+
+  // A download that does not carry OpenBorg's signature is never installed, and the owner hears why. A signed update
+  // installing is rehearsed in desktop-update.test.mjs with a key of its own.
+  await answer('Close')
+  await release('update-downloaded', { version: '99.0.0', downloadedFile: join(tmpdir(), 'OpenBorg-99.0.0-not-an-installer.exe') })
+  await offers('Update to 99.0.0…')
+  assert.deepEqual((await seen()).asked, ['OpenBorg 99.0.0 is available', 'Could not update OpenBorg'])
+  assert.deepEqual((await seen()).calls, ['download'])
 })
 
 // Needs Docker and the Compose deployment on the computer that runs the test, so the run has to ask for it.

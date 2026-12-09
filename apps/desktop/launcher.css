@@ -13,5 +13,7 @@ input, button { font: inherit; border-radius: 8px; padding: 11px 12px; }
 input { box-sizing: border-box; width: 100%; border: 1px solid #39545a; background: #182328; color: inherit; }
 button { background: #5bdbcd; color: #122322; border: 0; font-weight: 650; cursor: pointer; }
 button:disabled { opacity: .6; cursor: wait; }
+footer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: 20px; color: #b4c5c7; font-size: .875rem; }
+footer button { background: none; color: #5bdbcd; padding: 0; border-radius: 2px; font-weight: 400; text-decoration: underline; }
 p { color: #b4c5c7; line-height: 1.45; font-size: .875rem; }
 :focus-visible { outline: 2px solid #5bdbcd; outline-offset: 3px; }
