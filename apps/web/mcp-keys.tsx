@@ -71,6 +71,7 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
         <fieldset>
           <legend>Permissions</legend>
           <label><input type="checkbox" checked disabled />Read conversation</label>
+          <label><input type="checkbox" checked disabled />Read system load</label>
           <label><input type="checkbox" name="permissions" value="chat" />Send messages</label>
           <label><input type="checkbox" name="permissions" value="delete" />Delete agents permanently</label>
           <label><input type="checkbox" name="permissions" value="rename" />Rename agents</label>
@@ -79,6 +80,7 @@ export function McpKeys({ agents, close, request }: { agents: Agent[]; close: ()
           <label><input type="checkbox" name="permissions" value="clipboard" />Read and write desktop clipboards</label>
           <label><input type="checkbox" name="permissions" value="work" />Pause and resume work</label>
           <label><input type="checkbox" name="permissions" value="history" />Read routine history</label>
+          {scope === 'all' && <label><input type="checkbox" name="permissions" value="shared" />Turn the shared folder on and off</label>}
         </fieldset>
         {scope === 'all' && !!settings?.templates.length && <fieldset>
           <legend>Create agents from templates</legend>

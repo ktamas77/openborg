@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto'
+import { connect } from 'node:net'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, devices, webkit } from 'playwright-core'
@@ -7,6 +9,25 @@ import { ownerClient, waitFor } from './owner-client.mjs'
 
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const ownerPassword = process.env.OPENBORG_PASSWORD
+
+// What an agent's computer and its browser look like from the host, for a failure that the phone's page cannot
+// explain: whether the computer was replaced, which window has the keyboard, and where the browser is.
+function guestState(id) {
+  const guest = 'openborg-agent-' + id
+  const docker = (...args) => {
+    try { return execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000 }).trim() }
+    catch (failure) { return 'unavailable: ' + String(failure.stderr || failure.message).trim().slice(0, 300) }
+  }
+  const desktop = (...command) => docker('exec', '-u', 'borgdesk', '-e', 'DISPLAY=:1', '-e', 'XAUTHORITY=/tmp/openborg-xauth', guest, ...command)
+  return '\nComputer: ' + docker('inspect', '-f',
+    '{{.State.Status}}, created {{.Created}}, started {{.State.StartedAt}}, restarts {{.RestartCount}}, image {{.Image}}, created from {{.Config.Image}}', guest)
+    + '\nWindow with the keyboard: ' + desktop('xdotool', 'getactivewindow', 'getwindowname')
+    + '\nBrowser: ' + desktop('sh', '-c', "printf '{}' | socat -T 2 - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down").slice(0, 1200)
+}
+const withGuestState = id => failure => {
+  failure.message += guestState(id)
+  throw failure
+}
 
 async function drivePhone(phone, computer, useClipboard = false) {
   await phone.getByRole('button', { name: 'Start computer' }).tap()
@@ -44,9 +65,13 @@ async function drivePhone(phone, computer, useClipboard = false) {
   await mobileTerminal.locator('.xterm-helper-textarea').focus()
   // The remote Chromium navigation can finish after the terminal tab opens.
   const browserState = "state=$(printf '{}' | socat -T 1 - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down)"
-  await phone.keyboard.type(`for attempt in {1..40}; do ${browserState}; if [[ "$state" == *"OpenBorg Fixture"* ]]; then printf '%s\\n' "$state"; break; fi; sleep 0.5; done`)
+  // When the page never shows up, the last thing the browser reported goes to the terminal, where the failure below reads it.
+  await phone.keyboard.type(`for attempt in {1..40}; do ${browserState}; if [[ "$state" == *"OpenBorg Fixture"* ]]; then printf '%s\\n' "$state"; break; fi; sleep 0.5; done; [[ "$state" == *"OpenBorg Fixture"* ]] || printf 'Not loaded: %s\\n' "$state"`)
   await phone.keyboard.press('Enter')
-  await mobileTerminal.getByText(/"title":"OpenBorg Fixture"/).waitFor()
+  await mobileTerminal.getByText(/"title":"OpenBorg Fixture"/).waitFor().catch(async failure => {
+    // A Playwright error prints the stack it was made with, so what the terminal showed goes into a new error.
+    throw new Error(failure.message + '\nTerminal: ' + (await mobileTerminal.innerText().catch(() => 'unreadable')).replace(/\s+/g, ' ').slice(-700), { cause: failure })
+  })
   await computer.getByRole('button', { name: 'Release control' }).tap()
   await computer.getByRole('button', { name: 'Exit expanded view' }).tap()
   await phone.getByRole('button', { name: 'Stop', exact: true }).tap()
@@ -54,12 +79,14 @@ async function drivePhone(phone, computer, useClipboard = false) {
 }
 
 // Chromium abandons a page load when the machine's network interfaces change, and Docker adds or removes one whenever
-// an agent computer starts or stops. Nothing has reached the page by then, so the load can be repeated.
+// an agent computer starts or stops. Nothing has reached the page by then, so the load can be repeated. Playwright
+// reports it under the error's name, or as a load that Chromium's own error page interrupted.
+const networkChanged = /net::ERR_NETWORK_CHANGED|interrupted by another navigation to "chrome-error:/
 async function visit(page, url) {
   for (let attempt = 1; ; attempt++) {
     try { return await page.goto(url) }
     catch (failure) {
-      if (attempt === 3 || !String(failure?.message).includes('net::ERR_NETWORK_CHANGED')) throw failure
+      if (attempt === 3 || !networkChanged.test(String(failure?.message))) throw failure
     }
   }
 }
@@ -71,6 +98,10 @@ test('a page load interrupted by a network change is repeated, and any other fai
   assert.equal(interrupted.loads, 3)
   const offline = page(['page.goto: net::ERR_NETWORK_CHANGED', 'page.goto: net::ERR_NETWORK_CHANGED', 'page.goto: net::ERR_NETWORK_CHANGED'])
   await assert.rejects(visit(offline, origin), /ERR_NETWORK_CHANGED/)
+  // A computer that stops a moment before the load makes Chromium show its error page, which Playwright reports this way.
+  const errorPage = page(['page.goto: Navigation to "' + origin + '/" is interrupted by another navigation to "chrome-error://chromewebdata/"'])
+  await visit(errorPage, origin)
+  assert.equal(errorPage.loads, 2)
   const refused = page(['page.goto: net::ERR_CONNECTION_REFUSED'])
   await assert.rejects(visit(refused, origin), /ERR_CONNECTION_REFUSED/)
   assert.equal(refused.loads, 1)
@@ -581,7 +612,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   }))
   assert.ok(layout.desktop < layout.conversation, 'The computer should come first on phones')
   assert.equal(layout.scroll, 0, 'Loading conversation history should keep the phone workspace at the top')
-  await drivePhone(phone, computer, true)
+  await drivePhone(phone, computer, true).catch(withGuestState(firstId))
   await mobile.close()
 })
 
@@ -590,7 +621,7 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
   const { login, request } = ownerClient(origin)
   await login()
   const name = 'WebKit phone ' + Date.now()
-  await request('/api/agents', { name }, 201)
+  const agent = await request('/api/agents', { name }, 201)
   const browser = await webkit.launch()
   t.after(() => browser.close())
   const phone = await browser.newPage(devices['iPhone 13'])
@@ -609,7 +640,7 @@ test('WebKit phone viewport can watch, take over, and use the live Linux compute
   await computer.getByRole('button', { name: 'Activity', exact: true }).tap()
   await computer.getByRole('region', { name: 'Agent activity' }).getByText('No routines for this agent.').waitFor()
   await computer.getByRole('button', { name: 'Live desktop', exact: true }).tap()
-  await drivePhone(phone, computer)
+  await drivePhone(phone, computer).catch(withGuestState(agent.id))
 })
 
 test('the owner can download agent state and global settings from the workspace', { timeout: 60000 }, async t => {
@@ -1096,6 +1127,341 @@ test('a task that ends with a question offers its answers, and choosing one send
   assert.equal(await page.getByText('Needs answer', { exact: true }).count(), 0)
   assert.deepEqual((await request(base + '/runs')).map(run => [run.prompt, run.status, run.question?.options.length ?? null]),
     [['Run the question fixture.', 'completed', 2], ['The April report', 'completed', null]])
+})
+
+test('the system log records sign-ins, requests, computers and tasks, and the owner can read and search it', { timeout: 150000 }, async t => {
+  assert.equal((await fetch(origin + '/api/system-log')).status, 401, 'Only the owner reads the log')
+  const signIn = password => fetch(origin + '/api/login', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ password }),
+  })
+  const wrong = 'not the password ' + randomUUID()
+  // Anyone can fail to sign in, so a burst of failures must not take the log over.
+  assert.deepEqual([...new Set((await Promise.all(Array.from({ length: 20 }, () => signIn(wrong)))).map(response => response.status))], [401])
+  assert.equal((await fetch(origin + '/api/agents', {
+    method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Not signed in' }),
+  })).status, 401)
+
+  const { login, request, response } = ownerClient(origin)
+  const started = new Date(Date.now() - 1000).toISOString()
+  await login()
+  const agent = await request('/api/agents', { name: 'System log ' + Date.now() }, 201)
+  const base = '/api/agents/' + agent.id
+  t.after(() => request(base + '/halt', {}))
+  await request(base + '/computer', { action: 'start' })
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'system log desktop')
+  const run = await request(base + '/runs', { prompt: 'Stream a reply in two parts.' }, 201)
+  await (await response('/api/settings/export')).body.cancel()
+  // Entries from before this test belong to the other tests, so everything below looks at this test's own.
+  const mine = async (query = '') => (await request('/api/system-log?' + query)).entries.filter(entry => entry.time >= started)
+  await waitFor(async () => (await mine('agent=' + agent.id)).some(entry => entry.event === 'task.ended'), 'the task in the system log')
+
+  // A change is recorded when it is carried out, not when its reply has been read. Halting a running computer takes
+  // a moment, and a client that hangs up meanwhile must not get the change past the log.
+  const session = (await signIn(ownerPassword)).headers.get('set-cookie').split(';')[0]
+  await new Promise((resolve, reject) => {
+    const { hostname, port } = new URL(origin)
+    const socket = connect(Number(port), hostname, () => socket.write(
+      `POST ${base}/halt HTTP/1.1\r\nHost: ${hostname}:${port}\r\nOrigin: ${origin}\r\nCookie: ${session}\r\n` +
+      'Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}',
+      () => setTimeout(() => { socket.destroy(); resolve() }, 100)))
+    socket.on('error', reject)
+  })
+  await waitFor(async () => (await request(base + '/computer')).haltState === 'halted', 'the halt sent on a connection that hung up')
+  await waitFor(async () => (await mine('agent=' + agent.id)).some(entry => entry.route === '/api/agents/:id/halt'),
+    'the halt nobody waited for in the system log', 10000)
+
+  const entries = await mine()
+  const find = (event, match = {}) => entries.find(entry => entry.event === event && Object.entries(match).every(([key, value]) => entry[key] === value))
+  assert.ok(find('owner.signed-in', { service: 'api', level: 'info', method: 'password' }))
+  assert.ok(find('api.request', { method: 'POST', route: '/api/agents', status: 201 }))
+  assert.ok(find('api.request', { method: 'POST', route: '/api/agents/:id/computer', agent: agent.id, status: 200 }))
+  assert.ok(find('api.request', { method: 'GET', route: '/api/settings/export', status: 200 }), 'Taking the settings out is recorded')
+  assert.ok(find('computer.start', { service: 'runtime', agent: agent.id }))
+  assert.ok(find('task.started', { service: 'dispatcher', agent: agent.id, run: run.id, source: 'owner' }))
+  assert.ok(find('task.ended', { agent: agent.id, run: run.id, status: 'completed', level: 'info' }))
+  assert.ok(!entries.some(entry => entry.event === 'api.request' && entry.method === 'GET' && !String(entry.route).endsWith('/export')), 'Reading is not recorded')
+  assert.ok(!entries.some(entry => entry.event === 'api.request' && entry.status === 401), 'Nor is a request from someone who is not signed in')
+  const failed = entries.filter(entry => entry.event === 'owner.sign-in-failed')
+  assert.ok(failed.length >= 6 && failed.length <= 12, failed.length + ' of 20 failed sign-ins were written')
+  assert.ok(failed.some(entry => /not written one by one/.test(entry.message)))
+  const text = JSON.stringify(entries)
+  for (const secret of [ownerPassword, wrong, 'Stream a reply', 'System log ']) assert.ok(!text.includes(secret), 'The log must not hold ' + secret.slice(0, 12))
+
+  assert.deepEqual((await mine('problems=1')).filter(entry => entry.level === 'info'), [])
+  assert.ok((await mine('agent=' + agent.id)).every(entry => entry.agent === agent.id))
+  assert.deepEqual([...new Set((await mine('query=COMPUTER.START')).map(entry => entry.event))], ['computer.start'])
+  const older = await request('/api/system-log?before=' + encodeURIComponent(entries.at(2).time))
+  assert.ok(older.entries.length && older.entries.every(entry => entry.time < entries.at(2).time), 'Older entries follow from a time')
+  await response('/api/system-log?agent=not-an-id', undefined, 400)
+  await response('/api/system-log?before=yesterday', undefined, 400)
+
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await visit(page, origin)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await openSetting(page, 'System log')
+  const dialog = page.getByRole('dialog', { name: 'System log' })
+  const list = dialog.getByRole('list', { name: 'Log entries, newest first' })
+  await list.getByText('owner.signed-in').first().waitFor()
+  assert.match(await list.getByRole('listitem').first().innerText(), /owner\.signed-in/, 'The newest entry is this sign-in')
+
+  await dialog.getByLabel('Agent').selectOption({ label: agent.name })
+  await dialog.getByRole('button', { name: 'Search', exact: true }).click()
+  // The entries shown before stay until the answer arrives, and other tests have tasks of their own in them.
+  const rows = await waitFor(async () => {
+    const shown = await list.getByRole('listitem').allInnerTexts()
+    return shown.length >= 4 && shown.every(row => row.includes('agent ' + agent.name)) && shown
+  }, 'this agent’s entries, with the agent shown by name')
+  assert.ok(rows.some(row => row.includes('task.ended')))
+  assert.ok(!rows.some(row => row.includes('owner.signed-in')))
+
+  await dialog.getByLabel('Agent').selectOption('')
+  await dialog.getByLabel('Problems only').check()
+  await dialog.getByRole('searchbox', { name: 'Search', exact: true }).fill('sign-in')
+  await dialog.getByRole('searchbox', { name: 'Search', exact: true }).press('Enter')
+  await list.getByText('Warning · owner.sign-in-failed').first().waitFor()
+  assert.ok((await list.getByRole('listitem').allInnerTexts()).every(row => row.includes('owner.sign-in-failed')))
+
+  await dialog.getByRole('searchbox', { name: 'Search', exact: true }).fill('nothing says ' + randomUUID())
+  await dialog.getByRole('button', { name: 'Search', exact: true }).click()
+  await dialog.getByText('No entries match.').waitFor()
+  await page.setViewportSize({ width: 380, height: 720 })
+  await dialog.getByRole('searchbox', { name: 'Search', exact: true }).fill('')
+  await dialog.getByLabel('Problems only').uncheck()
+  await dialog.getByRole('button', { name: 'Search', exact: true }).click()
+  await list.getByRole('listitem').first().waitFor()
+  assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), 'The log fits a narrow screen')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+})
+
+test('every agent reads the shared folder, the owner lets one change it or turns it off for all, and Files uploads to it', { timeout: 180000 }, async t => {
+  const { login, request } = ownerClient(origin)
+  await login()
+  const stamp = Date.now()
+  const [agent, other] = await Promise.all(['Shared folder ', 'Shared reader '].map(name => request('/api/agents', { name: name + stamp }, 201)))
+  const base = '/api/agents/' + agent.id
+  t.after(() => Promise.all([agent, other].map(item => request('/api/agents/' + item.id + '/halt', {}))))
+  t.after(() => request('/api/shared-folder', { enabled: true }))
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await visit(page, origin + '/?agent=' + agent.id)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+
+  // A new agent reads the folder. Its settings say where the folder is, and the owner lets this agent change it.
+  assert.deepEqual(await request('/api/agents/' + other.id + '/shared-folder'), { access: 'read', enabled: true })
+  await openAgentSetting(page, 'Shared folder')
+  const dialog = page.getByRole('dialog', { name: 'Shared folder' })
+  const access = dialog.getByLabel(agent.name)
+  assert.equal(await access.locator('option:checked').textContent(), 'Can read')
+  await dialog.getByText('/shared', { exact: true }).waitFor()
+  assert.equal(await dialog.getByText('turned off for all agents').count(), 0)
+  await access.selectOption({ label: 'Can read and change' })
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await request(base + '/shared-folder'), { access: 'write', enabled: true })
+
+  // While the computer runs, the setting cannot change, and the dialog says what to do.
+  await request(base + '/computer', { action: 'start' })
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'shared folder desktop')
+  await page.getByRole('button', { name: 'Files', exact: true }).waitFor()
+  await openAgentSetting(page, 'Shared folder')
+  await dialog.getByText('Stop the computer and wait for its tasks to finish before changing this.').waitFor()
+  assert.equal(await dialog.getByLabel(agent.name).isDisabled(), true)
+  assert.equal(await dialog.getByRole('button', { name: 'Save', exact: true }).isDisabled(), true)
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+
+  // Files offers the shared folder to an agent that has it, and a file uploaded there is not in the workspace.
+  const filesButton = page.getByRole('button', { name: 'Files', exact: true })
+  await waitFor(() => filesButton.isEnabled(), 'the Files button')
+  await filesButton.click()
+  const files = page.getByRole('dialog', { name: 'Workspace files' })
+  const name = 'shared-' + stamp + '.txt'
+  await files.getByLabel('Folder').selectOption({ label: 'Shared folder' })
+  await files.getByLabel('File to upload').setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('One upload for every agent') })
+  await files.getByRole('button', { name: 'Upload file' }).click()
+  await files.getByText(name + ' uploaded.').waitFor()
+  const downloadStarted = page.waitForEvent('download')
+  await files.getByRole('link', { name: 'Download ' + name }).click()
+  assert.equal((await downloadStarted).suggestedFilename(), name)
+  await files.getByLabel('Folder').selectOption({ label: 'This agent’s workspace' })
+  await files.getByLabel('File to upload').waitFor()
+  await waitFor(async () => !await files.getByRole('link', { name: 'Download ' + name }).count(), 'the workspace listing')
+  await page.setViewportSize({ width: 380, height: 720 })
+  assert.ok(await files.evaluate(node => node.scrollWidth <= node.clientWidth), 'Files fits a narrow screen')
+  await files.getByRole('button', { name: 'Close', exact: true }).click()
+  await page.setViewportSize({ width: 1280, height: 720 })
+
+  // An agent that may only read sees the file and is offered no upload.
+  await request('/api/agents/' + other.id + '/computer', { action: 'start' })
+  await waitFor(async () => (await request('/api/agents/' + other.id + '/computer')).status === 'running', 'shared reader desktop')
+  await visit(page, origin + '/?agent=' + other.id)
+  await waitFor(() => filesButton.isEnabled(), 'the reader’s Files button')
+  await filesButton.click()
+  await files.getByLabel('Folder').selectOption({ label: 'Shared folder' })
+  await files.getByRole('link', { name: 'Download ' + name }).waitFor()
+  await files.getByText('This agent can read the shared folder but not change it.').waitFor()
+  await files.getByText('To upload here, let an agent change the folder under Agent settings → Shared folder.').waitFor()
+  assert.equal(await files.getByLabel('File to upload').count(), 0)
+  await files.getByRole('button', { name: 'Close', exact: true }).click()
+
+  // The owner turns the folder off for all agents under Settings, with the keyboard alone.
+  await openSetting(page, 'Shared folder')
+  const everyone = dialog.getByRole('checkbox', { name: 'Agents can use the shared folder' })
+  await everyone.waitFor()
+  assert.equal(await everyone.isChecked(), true)
+  await waitFor(() => everyone.evaluate(node => node === document.activeElement), 'the switch has the focus')
+  await dialog.getByText('A computer that is running keeps the folder until it restarts').waitFor()
+  await page.setViewportSize({ width: 380, height: 720 })
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'The switch fits a narrow screen')
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await page.keyboard.press('Space')
+  assert.equal(await everyone.isChecked(), false)
+  await page.keyboard.press('Enter')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await request('/api/shared-folder'), { enabled: false })
+
+  // The agent's own setting stays and says why the agent has no folder now. Files no longer offers the folder.
+  await openAgentSetting(page, 'Shared folder')
+  await dialog.getByText('The shared folder is turned off for all agents, so this agent does not have it.').waitFor()
+  assert.equal(await dialog.getByLabel(other.name).locator('option:checked').textContent(), 'Can read')
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  const answered = page.waitForResponse(response => response.url().endsWith('/api/agents/' + other.id + '/shared-folder'))
+  await filesButton.click()
+  await answered
+  await files.getByLabel('File to upload').waitFor()
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  assert.equal(await files.getByLabel('Folder').count(), 0)
+  await files.getByRole('button', { name: 'Close', exact: true }).click()
+
+  // Cancel leaves the switch as it was, and Save turns the folder on again.
+  await openSetting(page, 'Shared folder')
+  await everyone.waitFor()
+  assert.equal(await everyone.isChecked(), false)
+  await everyone.check()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.deepEqual(await request('/api/shared-folder'), { enabled: false })
+  await openSetting(page, 'Shared folder')
+  await everyone.check()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await request('/api/shared-folder'), { enabled: true })
+})
+
+test('the workspace shows what a computer uses, when it is almost full and why it started again, and Settings lists the whole installation', { timeout: 240000 }, async t => {
+  assert.equal((await fetch(origin + '/api/usage')).status, 401, 'Only the owner reads what the installation uses')
+  const { login, request, response } = ownerClient(origin)
+  await login()
+  const agent = await request('/api/agents', { name: 'System load ' + Date.now() }, 201)
+  const base = '/api/agents/' + agent.id
+  t.after(() => request(base + '/halt', {}))
+  assert.equal((await request(base + '/computer')).usage, undefined, 'A stopped computer uses nothing')
+  await request(base + '/computer', { action: 'start' })
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'system load desktop')
+
+  // Processor use is the time used since the reading before, so the first reading has none.
+  const usage = await waitFor(async () => {
+    const computer = await request(base + '/computer')
+    return Number.isInteger(computer.usage?.cpu) && computer.usage
+  }, 'the computer’s processor and memory use')
+  assert.equal(usage.memoryLimit, 1536 * 2 ** 20)
+  assert.ok(usage.memory > 100 * 2 ** 20 && usage.memory < usage.memoryLimit, 'A desktop with Chromium holds memory within its limit: ' + usage.memory)
+  assert.ok(usage.cpu >= 0 && usage.cpu <= 250, 'A computer has two processors: ' + usage.cpu)
+
+  const load = await request('/api/usage')
+  assert.ok(load.host.cpus >= 1 && load.host.memory > usage.memoryLimit)
+  const listed = load.agents.find(item => item.id === agent.id)
+  assert.deepEqual([listed.name, listed.memoryLimit], [agent.name, usage.memoryLimit])
+  const services = load.services.map(service => service.name)
+  for (const service of ['api', 'db', 'dispatcher', 'egress', 'runtime']) assert.ok(services.includes(service), service + ' is missing from ' + services)
+  // An image that Compose built gives a computer the project's label, which must not make it a service.
+  assert.equal(load.services.length, new Set(services).size, 'Each service is listed once: ' + services)
+  assert.ok(!services.includes('agent-image') && load.services.every(service => service.memory > 0))
+
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await visit(page, origin + '/?agent=' + agent.id)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByText(/^Processor \d+% · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor()
+
+  await openSetting(page, 'System load')
+  const dialog = page.getByRole('dialog', { name: 'System load' })
+  const row = dialog.getByRole('table', { name: 'Agent computers that are running' }).getByRole('row').filter({ hasText: agent.name })
+  await waitFor(async () => /^\d+%$/.test(await row.getByRole('cell').first().innerText()), 'this computer’s processor use in the list')
+  assert.match(await row.getByRole('cell').last().innerText(), /^(\d+ MB|[\d.]+ GB) of 1\.5 GB$/)
+  const runtimeRow = dialog.getByRole('table', { name: 'OpenBorg’s own services' }).getByRole('row').filter({ hasText: 'runtime' })
+  assert.match(await runtimeRow.getByRole('cell').last().innerText(), /^\d+ MB$/, 'A service has no limit of its own')
+  await dialog.getByText(/^OpenBorg is using \d+\.\d of \d+ processors and [\d.]+ (MB|GB) of [\d.]+ GB of the memory Docker has\.$/).waitFor()
+  await page.setViewportSize({ width: 380, height: 720 })
+  assert.ok(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth), 'The list fits a narrow screen')
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+
+  // A program in the computer takes memory until the computer holds more than nine tenths of its limit, and keeps
+  // using it. Memory that is only held is swapped out at the limit, and the reading then stays below nine tenths.
+  const guest = 'openborg-agent-' + agent.id
+  const fill = async () => {
+    const { usage: now } = await request(base + '/computer')
+    execFileSync('docker', ['exec', '-d', '-u', 'borgdesk', guest, 'node', '-e',
+      `const hold = Buffer.alloc(${Math.round(now.memoryLimit * 0.94 - now.memory)}, 1); setInterval(() => hold.fill(1), 300); setTimeout(() => process.exit(), 200000)`], { timeout: 15000 })
+    await waitFor(async () => { const { usage: filled } = await request(base + '/computer'); return filled.memory >= filled.memoryLimit * 0.9 }, 'the computer to fill', 30000)
+  }
+  const release = () => execFileSync('docker', ['exec', '-u', 'borgdesk', guest, 'pkill', '-f', 'hold = Buffer'], { timeout: 15000 })
+  const warnings = async () => (await request('/api/system-log?agent=' + agent.id)).entries.filter(entry => entry.event === 'computer.memory')
+  const figure = page.getByText(/^Processor \d+% · Memory /)
+  await fill()
+  await page.getByText(/^Processor \d+% · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB · almost full$/).waitFor({ timeout: 15000 })
+  assert.equal(await figure.getAttribute('class'), 'error')
+  assert.equal(await figure.getAttribute('title'), 'Memory is almost full. A page that needs more makes the computer start again.')
+  await openSetting(page, 'System load')
+  await waitFor(async () => /^(\d+ MB|[\d.]+ GB) of 1\.5 GB · almost full$/.test(await row.getByRole('cell').last().innerText()), 'the full computer in the list')
+  assert.equal(await row.getByRole('cell').last().getAttribute('class'), 'error')
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  // The system log says it once, however many readings follow, with what the computer held and its limit.
+  const [warning, ...more] = await waitFor(async () => { const found = await warnings(); return found.length && found }, 'the full computer in the system log')
+  assert.deepEqual([more.length, warning.service, warning.level, warning.limit], [0, 'runtime', 'warn', 1536])
+  assert.ok(warning.megabytes >= 1536 * 0.9 && warning.megabytes <= 1536, 'megabytes: ' + warning.megabytes)
+  await sleep(2500)
+  assert.equal((await warnings()).length, 1, 'One entry while the computer stays full')
+  // With room again the figure loses its warning. A computer that fills again is logged again.
+  release()
+  await page.getByText(/^Processor \d+% · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor({ timeout: 15000 })
+  assert.equal(await figure.getAttribute('class'), null)
+  await fill()
+  await waitFor(async () => (await warnings()).length === 2, 'a second entry for a computer that filled again')
+  release()
+  await page.getByText(/^Processor \d+% · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor({ timeout: 15000 })
+
+  // The browser ends by itself, as it does when the computer runs out of memory. Docker starts the computer again
+  // within seconds, and the workspace says that it happened and what the computer gave as the reason.
+  execFileSync('docker', ['exec', '-u', 'borgdesk', 'openborg-agent-' + agent.id, 'pkill', '-o', 'chromium'], { timeout: 15000 })
+  const notice = page.getByRole('status').filter({ hasText: 'This computer started again by itself' })
+  await notice.waitFor({ timeout: 30000 })
+  assert.match(await notice.innerText(), /started again by itself at \d{1,2}:\d{2}( [AP]M)?, and its open pages are gone\. It said: “The browser closed\.”/)
+  assert.equal((await request(base + '/computer')).restarted.message, 'The browser closed.')
+  // The page was watching the desktop when the computer went, and the system log says which side ended that.
+  const closed = await waitFor(async () => (await request('/api/system-log?agent=' + agent.id)).entries.find(entry => entry.event === 'desktop.closed'),
+    'the desktop session that the computer ended in the system log', 20000)
+  assert.deepEqual([closed.service, closed.level, closed.mode, closed.reason], ['runtime', 'warn', 'watch', 'The computer closed the session.'])
+  await notice.getByRole('button', { name: 'Dismiss' }).click()
+  await notice.waitFor({ state: 'hidden' })
+  await waitFor(async () => !(await request(base + '/computer')).restarted, 'the notice dismissed for every device')
+  await visit(page, origin + '/?agent=' + agent.id)
+  await page.getByText(/^Processor (\d+%|…) · Memory (\d+ MB|[\d.]+ GB) of 1\.5 GB$/).waitFor({ timeout: 60000 })
+  assert.equal(await notice.count(), 0, 'A dismissed notice does not come back with the page')
+
+  // A restart the owner asks for is not one to explain.
+  await waitFor(async () => (await request(base + '/computer')).status === 'running', 'the computer after it started again', 60000)
+  await request(base + '/computer', { action: 'restart' })
+  assert.equal((await request(base + '/computer')).restarted, undefined)
+  await response('/api/agents/' + randomUUID() + '/computer/restarted', {}, 404, 'DELETE')
 })
 
 test('delete an agent by confirming its name in workspace settings', { timeout: 60000 }, async t => {

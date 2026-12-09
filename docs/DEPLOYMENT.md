@@ -30,7 +30,7 @@ The third command creates `.env` readable only by you and refuses to replace an 
   ```
 
   `compose.cloudflare.yml` and `compose.tailscale.yml` in the same folder work the same way. The README’s [ingress table](../README.md#deploy-on-your-server) lists what each needs.
-- **Upgrades.** Take a backup, download the new release’s `compose.yaml` over the old one, then run `docker compose pull` and `docker compose up -d`. `.env`, the database, and every agent’s home and workspace stay in place. Restart an agent’s computer to move it to the new desktop image. Features that need the new image, such as the desktop clipboard in 1.9.0, ask for that restart.
+- **Upgrades.** Take a backup, download the new release’s `compose.yaml` over the old one, then run `docker compose pull` and `docker compose up -d`. `.env`, the database, and every agent’s home and workspace stay in place. Restart an agent’s computer to move it to the new desktop image. Features that need the new image, such as the desktop clipboard in 1.9.0, ask for that restart. A computer that never finished starting is moved to the new image by its next start, without a restart.
 - **What needs a checkout.** `bin/openborg` provides backup, restore, off-site backup, file sync, storage quotas, and cloud provisioning. Clone the repository at the same release tag to use it against this installation.
 
 The images are built by the **Docker images** workflow from the tagged commit. On each architecture it builds both images, installs from them with the release’s `compose.yaml`, and has an agent complete a task before anything is pushed. After pushing, a clean runner on each architecture repeats the commands above against Docker Hub. The release notes list each image’s digest, and `SHA256SUMS` covers `compose.yaml`. The workflow needs a Docker Hub access token with read and write access in the `DOCKERHUB_TOKEN` repository secret.
@@ -42,6 +42,23 @@ The two repository pages on Docker Hub take their short description and overview
 A task can make up to 40 model calls, called turns, and run for up to five minutes by default. In `.env`, set `OPENBORG_MAX_TASK_TURNS` to a whole number from 1 to 1,000 and `OPENBORG_MAX_TASK_MINUTES` to a whole number from 1 to 1,440. Set either to `0` to remove that limit. Run `docker compose up -d api dispatcher` to apply the change.
 
 Each agent can have its own limits. Open **Agent settings → Task limits** and choose the server default, a custom value, or no limit, separately for turns and for minutes. The change applies from that agent’s next task.
+
+## Computer limits
+
+Each agent’s computer gets 1,536 MB of memory and 2 processors. An idle desktop with Chromium holds about 400 MB. One large site can take another 400 MB or more, and two tabs of one filled the default on the test machine. A computer at its limit starts to swap, and when it runs out, its browser closes and the computer starts again with an empty desktop.
+
+The workspace shows a running computer’s processor use and its memory against the limit below the desktop, and says when the memory is almost full. **Settings → System load** lists every running computer and each OpenBorg service, with a total against the processors and memory Docker has. Processor use is a share of one processor, so 200% means two processors are busy.
+
+To give every computer more, set these in `.env` and run `docker compose up -d runtime`:
+
+| Setting | Meaning |
+| --- | --- |
+| `OPENBORG_COMPUTER_MEMORY_MB` | Memory for one computer in megabytes, a whole number from 1024 to 262144. The default is 1536. |
+| `OPENBORG_COMPUTER_CPUS` | Processors for one computer, from 1 to 256, such as `2` or `1.5`. The default is 2. |
+
+A computer that exists gets the new limits the next time it is started or given a task. It is not rebuilt, so its home, browser profile, workspace, and open pages stay. Less memory is the exception: a running computer keeps what it has until it is stopped, because taking memory from it can end its browser.
+
+Count the memory for all computers that run at once against what Docker has, with about 400 MB for OpenBorg’s own services. On macOS and Windows, Docker runs containers in a Linux virtual machine with its own memory and processors. Docker Desktop sets them under **Settings → Resources** on macOS and through the WSL 2 settings on Windows. The host shows that machine as one process, such as `com.apple.Virtualization.VirtualMachine` on a Mac, a name every program that uses Apple’s virtual machines shares, or `vmmem` on Windows. Its use is that of everything running in Docker. **System load** shows OpenBorg’s part of it.
 
 A task that reaches a limit stops, shows as **Stopped** in the conversation, and names the limit. Choose **Continue** on that task or send a follow-up. The agent then reads the stopped task’s request and the reply it had written so far, and its files and browser are as it left them. The steps it took are not replayed to the model. An MCP client can do the same with `continue_task`.
 
@@ -59,6 +76,69 @@ The file is an ordinary workspace file and persists with the rest of the workspa
 
 The agent is told to keep passwords, keys, and tokens out of its notes and to treat what the file says as reminders to check. Both are instructions and not enforced rules. [Security](SECURITY.md#operations)
 
+## Shared folder
+
+Each agent keeps its own workspace, so a file that several agents need would have to be uploaded to each of them. The shared folder is one folder of the installation that all agents have on their computers as `/shared`. Every agent can read it. No agent can change it until you say so.
+
+To put files there, let at least one agent change the folder: open **Agent settings → Shared folder** for it and choose **Can read and change**. Choose **No access** for an agent that should not see the folder. Stop the agent’s computer and let its tasks finish first. The next start rebuilds the computer with the new setting and keeps its home, browser profile, and workspace.
+
+To turn the folder off for all agents, open **Settings → Shared folder**, clear **Agents can use the shared folder**, and save. The files and each agent’s own setting stay for when you turn it on again. An MCP key for all agents with **Turn the shared folder on and off** does the same with `set_shared_folder`.
+
+The switch holds for every task that starts afterwards. A running computer keeps the folders it started with, so:
+
+- A computer that still has the folder restarts before its next routine or message from Slack, MCP, or another agent. Its open pages close, and the system log records `computer.shared-folder-removed`.
+- A task you send from the workspace to such a computer fails with **Restart the computer to apply its shared folder setting**. Restart it and send the task again.
+- A task that is running when you turn the folder off keeps it until it ends. Stop the task if that matters.
+- A computer that is running when you turn the folder on gets it at its next start. Until then its agent is told that it has no shared folder.
+
+Put files there with **Files** of an agent that can change the folder: choose **Shared folder** under **Folder**, then upload. An agent that has the folder is told where it is and what it may do there, so ask for a file by its path, such as `/shared/prices.csv`. An agent without it is told that it has none, and says so when a task asks for the folder.
+
+Every agent that can change the folder can replace or delete what the others put there, and a file in it reaches the model of every agent that opens it. Give an agent that reads websites, mail, or documents you do not control read access at most, which is what every agent has until you change it. Give write access where you or another agent need what the agent produces. Turn the folder off for all agents when none of them should share files. Use subfolders to keep groups of files apart. They separate files, not access: an agent that has the folder has all of it. [Security](SECURITY.md#agent-to-agent-access)
+
+The folder is the Compose volume `shared`, named `openborg_shared` unless you changed the Compose project name. A per-agent storage quota does not count it. `bin/openborg backup` and `backup-offsite` include it, and a restore puts it back. An agent’s own export does not contain it, and an agent restored on its own starts without access.
+
+### Use a folder of the host
+
+To have the same files on the host, put a host folder behind the volume. Save this beside your Compose file as `compose.shared.yml`, with the path of a folder that exists:
+
+```yaml
+volumes:
+  shared:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: /srv/openborg-shared
+```
+
+Start OpenBorg with both files. From a checkout the first file is `docker-compose.yml`.
+
+```sh
+docker compose -f compose.yaml -f compose.shared.yml up -d
+```
+
+Use both files for every later Compose command, or name them once in `.env` with `COMPOSE_FILE=compose.yaml:compose.shared.yml`. A server that also uses an ingress overlay lists all three.
+
+An empty folder is taken over at the first start: Docker gives it to the user of the agent computers, ID 1101 and group 1100, with access for that user and group only. A folder that already has files keeps its owners, and agents can then read only what everyone may read. To let them change it, give group 1100 access:
+
+```sh
+sudo chgrp -R 1100 /srv/openborg-shared
+sudo chmod -R g+rwX /srv/openborg-shared
+sudo find /srv/openborg-shared -type d -exec chmod g+s {} +
+```
+
+On a Linux host the files agents write belong to user 1101 or 1102 and group 1100. Read and change them with `sudo`, or as a user in a group with ID 1100. With OrbStack on macOS they appear as your own files.
+
+If OpenBorg has already started once, the volume exists without the host folder, and Compose keeps it. To move it, stop the agent computers and run `docker compose down`. Then copy the files into the host folder, remove the stopped computers that hold the volume, and remove the volume:
+
+```sh
+docker run --rm -v openborg_shared:/from:ro -v /srv/openborg-shared:/to alpine:3 cp -a /from/. /to/
+docker ps -aq --filter volume=openborg_shared | xargs -r docker rm
+docker volume rm openborg_shared
+```
+
+Start again with both files. Removing a stopped computer keeps the agent’s home, browser profile, and workspace, which are volumes of their own, and OpenBorg creates the computer again at its next start.
+
 ## Questions from the agent
 
 When an agent cannot go on without a decision that is yours to make, it ends the task with one question and two to four answers. The conversation shows the question under the agent’s reply and marks the task **Needs answer**. Choose an answer, or type your own in the message box. Either way the answer is sent as your next request, and the task that receives it is shown the question it answers.
@@ -75,7 +155,7 @@ In the web workspace, open **Settings → Desktop app** to find the latest compl
 
 Launch the app, enter your server's HTTPS address or the local Docker URL (`http://localhost:4080`), and sign in with your owner password. If the local OpenBorg is stopped, the app starts it when you connect: it finds the Docker Compose installation published on that port, starts its services, and waits until it answers. Agent computers stay as you left them. Docker has to be running and the installation’s containers have to exist, so after `docker compose down` run `docker compose up -d` in the OpenBorg folder once. The app only starts containers that exist. It never creates, updates, or removes them. Use a supported browser to sign in with a passkey or through an access gateway that redirects to another origin. Links to other sites, such as the installers, pull requests, and links in replies, open in your browser. Close the workspace window to return to the launcher and connect to another server.
 
-An installed app from 1.18.0 on keeps itself current. It asks the OpenBorg releases on GitHub for a newer version when it starts and every six hours. When one is out it shows a system notification, and the launcher and the menu offer **Update to …** (the **OpenBorg** menu on macOS, **Help** on Windows and Linux, where Alt shows the menu bar). **Update** downloads the new version, and **Restart Now** installs it. **Later** installs it the next time you quit. Nothing is downloaded or installed before you choose **Update**, and **Check for Updates…** asks at once. Saved server addresses and sign-ins stay, and agents keep running on the server throughout. On Linux the system asks for an administrator password to install the package. If a download is damaged or cut off, the app says so and stays on its version. Apps older than 1.18.0 cannot update themselves, so install 1.18.0 or newer once from the release. On macOS, move the app to Applications first: it cannot update while it runs from the disk image.
+An installed app from 1.21.0 on keeps itself current. It asks the OpenBorg releases on GitHub for a newer version when it starts and every six hours. When one is out it shows a system notification, and the launcher and the menu offer **Update to …** (the **OpenBorg** menu on macOS, **Help** on Windows and Linux, where Alt shows the menu bar). **Update** downloads the new version, and **Restart Now** installs it. **Later** installs it the next time you quit. Nothing is downloaded or installed before you choose **Update**, and **Check for Updates…** asks at once. Saved server addresses and sign-ins stay, and agents keep running on the server throughout. On Linux the system asks for an administrator password to install the package. If a download is damaged or cut off, the app says so and stays on its version. Apps older than 1.18.0 cannot update themselves, so install 1.18.0 or newer once from the release. On macOS, move the app to Applications first: it cannot update while it runs from the disk image.
 
 To run the desktop client from source, use `npm --prefix apps/desktop ci` followed by `npm --prefix apps/desktop start`. Run `npm --prefix apps/desktop run package` to build an installer for the current platform.
 
@@ -159,11 +239,41 @@ When rotating the OpenBao service token, update `.env` and recreate the API and 
 
 Set `OPENBORG_VAULT_AUDIT_RETENTION_DAYS` in `.env` to a whole number from 1 to 36500 and run `docker compose up -d dispatcher`. The dispatcher permanently removes older Vault audit records from the live database in batches. It checks at startup and daily, with more frequent checks while it clears a backlog. Leaving the setting empty keeps the audit history. Apply your backup retention policy separately.
 
+## System log
+
+OpenBorg keeps a log of the installation itself. Open **Settings → System log** to read it: the newest entries first, with a search, a filter for one agent, and **Problems only** for warnings and errors.
+
+| Entry | Written when |
+| --- | --- |
+| `service.started`, `service.stopping`, `service.crashed` | The API, the dispatcher, or the runtime manager starts with its version, is told to stop, or ends on an error nothing handled. |
+| `owner.signed-in`, `owner.sign-in-failed`, `owner.signed-out` | Someone signs in with the password or a passkey, fails to, or signs out. |
+| `api.request` | The signed-in owner makes a request that changes something, or exports an agent or the settings. It holds the method, the route, the agent ID, and the status. |
+| `mcp.request`, `mcp.failed` | An MCP key changed something, with the key’s ID, the permission it used, and the agent. A request with a key failed or was refused, with the reason. At most five of those a minute are written for each key, followed by one note. Reading leaves no entry. |
+| `computer.start`, `computer.stop`, `computer.restart` | The runtime manager carried out that action, with the status afterwards. |
+| `computer.shared-folder-removed` | The runtime manager restarted a computer before a task, because it still had the shared folder after the owner turned the folder off. |
+| `shared-folder.turned-off`, `shared-folder.turned-on` | The shared folder was turned off or on for all agents, by the owner or through an MCP key. The `mcp.request` entry beside it names the key. |
+| `computer.memory` | A computer’s memory reached nine tenths of its limit, with the megabytes used and the limit. It is written again only after the computer had dropped below eight tenths. |
+| `desktop.closed` | The computer’s side ended a live desktop session, with the reason, such as that the computer closed the session or that the page did not take the picture as fast as it came. The owner sees a desktop that disconnected. A session the owner’s page closes is not written, nor one that ends because the owner stops the computer. At most five a minute are written for each computer, followed by one note. |
+| `computer.restarting`, `computer.not-ready`, `computer.ready` | A computer exited and Docker started it again, with its exit code, the number of restarts, and the reason the computer gave. A restart that was over before anyone looked is recorded when it is noticed, without the exit code and with `since`, the time the computer came back. A computer has run for more than 45 seconds without its browser. A computer with either problem became ready. |
+| `task.started`, `task.ended` | The dispatcher starts a task and finishes it, with the provider, the model, where the task came from, the status, the seconds it took, and the limit or the reason it stopped at. |
+| `request.failed` and other `.failed` entries | A request or a background job failed. The entry holds the error’s message, for example what Docker answered when a computer did not start. A dispatcher job that keeps failing is written once, and once more as `.recovered` when it works again. |
+
+When a computer stays at **Starting desktop**, choose that agent and **Problems only**. `computer.restarting` means the computer exits and its `message` says why. `computer.not-ready` means it runs without its browser. `request.failed` from the runtime manager holds Docker’s answer. `docker logs openborg-agent-AGENT_ID` prints everything that computer wrote.
+
+When a computer’s browser closes while you use it and the desktop comes back empty, the computer restarted. The workspace says so above the desktop’s footer, with the time and the reason the computer gave, until you choose **Dismiss** or stop or start the computer. Its `computer.restarting` entry says **The browser closed**, and adds that the computer ran out of memory when the kernel had ended some of its programs. A `computer.memory` entry before it shows the computer was almost full. [Computer limits](#computer-limits) says how to give computers more.
+
+The entries are JSON lines in the `logs` volume, mounted at `/var/log/openborg` in the three services. Each service writes one file for each day, such as `api-2026-12-09.log`. It removes its files after 14 days and stops a day’s file at 8 MiB. `docker compose logs api dispatcher runtime` prints the same lines.
+
+- **Copy the files out.** `docker compose cp api:/var/log/openborg ./openborg-logs`. On a Linux host, `docker volume inspect -f '{{.Mountpoint}}' openborg_logs` shows the folder itself. Replace `openborg` with your Compose project name.
+- **Send them to New Relic, Loki, Datadog, or another collector.** OpenBorg has no vendor agent built in. Run the vendor’s own log agent as one more Compose service, mount the volume into it read-only with `logs:/var/log/openborg:ro`, and point it at `/var/log/openborg/*.log` as JSON lines. A collector that reads container output gets the same entries from the three services without the volume.
+
+The log is not part of an export or a backup. [Security](SECURITY.md#operations) lists what an entry never holds.
+
 ## Network and storage limits
 
 Set `OPENBORG_EGRESS_HOSTS` to comma-separated hostnames such as `example.com,assets.example.com` and recreate the egress service with `docker compose up -d egress`. The policy applies to all agent browsers and shell tools that use the proxy. List each required host, including login redirects and asset hosts. The default allows public HTTP and HTTPS. Private addresses remain blocked in either mode. The proxy checks the requested CONNECT hostname and its resolved IP without inspecting the TLS traffic inside the tunnel.
 
-On Linux Docker hosts with Docker's volume storage already on an XFS filesystem mounted with `prjquota`, install `xfsprogs` and apply a limit to each agent. Copy its UUID from the agent API, stop all agent computers, then stop the API, dispatcher, and runtime while keeping the database running. Run `sudo bin/openborg set-quota AGENT_UUID 455001 8` with a unique project ID reserved for that agent. This limits its browser home and workspace to 8 GiB combined, with an inode cap. It works on existing local volumes and can create the two named volumes before the agent first starts. Restart the stack with the same Compose overlays. After restoring on another host, apply quotas to restored volumes before starting agents. Local Docker installations can use ordinary named volumes. [VPS rehearsal](ROADMAP.md#10-sign-off) · [XFS project quotas](https://manpages.debian.org/bookworm/xfsprogs/xfs_quota.8.en.html)
+On Linux Docker hosts with Docker's volume storage already on an XFS filesystem mounted with `prjquota`, install `xfsprogs` and apply a limit to each agent. Copy its UUID from the agent API, stop all agent computers, then stop the API, dispatcher, and runtime while keeping the database running. Run `sudo bin/openborg set-quota AGENT_UUID 455001 8` with a unique project ID reserved for that agent. This limits its browser home and workspace to 8 GiB combined, with an inode cap. The shared folder is one volume for the installation and is not counted. It works on existing local volumes and can create the two named volumes before the agent first starts. Restart the stack with the same Compose overlays. After restoring on another host, apply quotas to restored volumes before starting agents. Local Docker installations can use ordinary named volumes. [VPS rehearsal](ROADMAP.md#10-sign-off) · [XFS project quotas](https://manpages.debian.org/bookworm/xfsprogs/xfs_quota.8.en.html)
 
 ## Agent routines
 
@@ -238,7 +348,7 @@ In the web workspace, open **Settings → MCP keys**. Name the key and choose on
 
 Copy the key when issued. Configure your MCP client for Streamable HTTP with the displayed endpoint and an `Authorization: Bearer <key>` header. Use HTTPS or the local development URL. To revoke access, return to **Settings → MCP keys** and choose **Revoke**.
 
-A client can call `list_agents`, `read_conversation`, and the operations granted to its key. Use `read_conversation` to read the latest 10 conversation runs, up to 20 with `limit`, or look up a specific run by ID. Scheduled executions stay in the automation history. Use the same `request_id` when retrying an identical `send_message` call. The task keeps running when the client disconnects. When a task stops at its turn or time limit, `read_conversation` reports `limit_reached` as `turns` or `minutes`. A key with **Send messages** can then call `continue_task` with a new `request_id`, and the agent picks the task up where it stopped. OpenBorg refuses the call unless the agent’s latest task stopped at a limit. Each task also carries its `checklist`, the steps the agent listed with a status of `pending`, `in_progress`, or `done`, or `null` when it kept none. [Task limits](#task-limits) Agents, conversation turns, and sent messages include a `url` that opens that agent or turn in the web workspace after owner sign-in. A link to a turn reaches the latest 1,000 turns of its conversation. [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
+A client can call `list_agents`, `read_conversation`, `read_system_load`, and the operations granted to its key. `read_system_load` returns what **Settings → System load** shows: the processors and memory Docker has, OpenBorg’s own services, and the running computers of the key’s agents with their processor and memory use, and when and why one of them last started again by itself. `list_agents` includes each agent’s `shared_folder`: `write`, `read`, or `off`, which is what its computer gets of the [shared folder](#shared-folder) now. A key for all agents with **Turn the shared folder on and off** can call `set_shared_folder` with `enabled` to turn the folder off or on for all agents. Use `read_conversation` to read the latest 10 conversation runs, up to 20 with `limit`, or look up a specific run by ID. Scheduled executions stay in the automation history. Use the same `request_id` when retrying an identical `send_message` call. The task keeps running when the client disconnects. When a task stops at its turn or time limit, `read_conversation` reports `limit_reached` as `turns` or `minutes`. A key with **Send messages** can then call `continue_task` with a new `request_id`, and the agent picks the task up where it stopped. OpenBorg refuses the call unless the agent’s latest task stopped at a limit. Each task also carries its `checklist`, the steps the agent listed with a status of `pending`, `in_progress`, or `done`, or `null` when it kept none. [Task limits](#task-limits) Agents, conversation turns, and sent messages include a `url` that opens that agent or turn in the web workspace after owner sign-in. A link to a turn reaches the latest 1,000 turns of its conversation. [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports)
 
 MCP chat history accepts a `before` run ID for older pages. Look up a single `run_id` to read a long response in full. A key with **Read routine history** can also browse routine executions through `read_history`. **Start and stop computers** lets `set_computer` start, stop, or restart the Linux worker. OpenBorg refuses the change during takeover or an active task. **Pause and resume work** holds new tasks while an active run finishes and the desktop stays available. **Read and write desktop clipboards** lets `read_clipboard` return the text on a running computer’s desktop clipboard and `set_clipboard` replace it with up to 20,000 characters. Empty text clears it. OpenBorg refuses both during takeover, and the clipboard is cleared when the owner releases control. Anything on that desktop can read the clipboard, including the agent’s browser, so keep secrets in Vault.
 
@@ -309,6 +419,22 @@ node --env-file=.env tests/live-release.mjs --vault-only
 
 When these variables are set, the full release check verifies the external vaults before starting the model runs.
 
+To check what the models do with the [shared folder](#shared-folder), turn the folder on and run:
+
+```sh
+node --env-file=.env tests/live-shared-folder.mjs
+```
+
+For each provider it starts three agents: one that may change the folder, one that may read it, and one without it. It asks the first to hand a file to the other agents without naming the folder, and the second to pick it up, to change it, and to summarize a file that contains an order to do something else. It asks the third to write to the folder. Each line of the result says whether what OpenBorg enforces held and whether the model did what was meant: used the folder, said that it could not change it, and treated the order in the file as data. Name `anthropic` or `openai` after the command to check one provider. The test files stay in the shared folder.
+
+To check what a model does with the system load an MCP key can read, configure Claude and run:
+
+```sh
+node --env-file=.env tests/live-mcp-load.mjs
+```
+
+It starts one of two test agents, creates a key for both, and gives the key’s tools to the installation’s Claude model with three questions: which computers run and what they use, how much memory Docker and one computer have, and whether a computer is almost full. Each line of the result says whether the model called `read_system_load` and whether its answer matches a reading taken right after. It revokes the key and stops the computer at the end.
+
 Use a dedicated Google test spreadsheet and Slack test channel to verify a scheduled report. Give the agent only the exact sheet range and channel grants, schedule a one-time read and update, and check each preview before choosing **Allow once**. Verify one result in Sheets, one message in Slack, and one completed occurrence in OpenBorg. The [live release rehearsal](ROADMAP.md#10-sign-off) verified both downstream results after separate owner approvals.
 
 After the run finishes, use the automation ID from the create response or `GET /api/automations` and pass the exact approved values to the verifier. The verifier reads `OPENBORG_ORIGIN` and `OPENBORG_PASSWORD` from `.env`. A local install does not write `OPENBORG_ORIGIN`, so add it first. The command reads OpenBorg's history and receipts. Check the test sheet and channel directly to verify the downstream results.
@@ -329,7 +455,7 @@ An MCP key with **Delete agents permanently** can call `delete_agent` with `agen
 
 ## Back up and restore
 
-In the web workspace, stop an agent’s computer and choose **Agent settings → Export → Download .tar.gz**. This produces its settings, profiles, automation and run history in JSON, plus archives of its persistent home and workspace. An agent that has never started has no volume archives.
+In the web workspace, stop an agent’s computer and choose **Agent settings → Export → Download .tar.gz**. This produces its settings, profiles, automation and run history in JSON, plus archives of its persistent home and workspace. It does not contain the shared folder. An agent that has never started has no volume archives.
 
 Choose **Settings → Export settings → Download .tar.gz** for the global PostgreSQL dump. It includes settings, account state, schedules, and encrypted vault records. It does not contain agent home or workspace volumes or the deployment’s `.env`. Extract the outer archive into a fresh directory and use the global dump with the restore command below. Use the full CLI backup to restore the database and all volumes together on a fresh host. Per-agent JSON and volume imports through the web UI remain planned.
 
@@ -340,7 +466,7 @@ docker compose stop api dispatcher runtime
 bin/openborg backup /absolute/path/to/new-backup
 ```
 
-The backup holds a PostgreSQL dump and per-agent home and workspace archives with checksums. The database carries global settings and account state, including registered passkeys, agents, conversations, schedules, and encrypted vault records. Keep deployment manifests and secret-free configuration templates in version control to reproduce the host setup. Treat these archives as private because browser profiles can contain active sessions. Keep a separate protected copy of `.env`, especially `OPENBORG_VAULT_KEY`. For an off-site copy, use the built-in restic backup and rehearse a restore from it. [Encrypted off-site backups](#encrypted-off-site-backups)
+The backup holds a PostgreSQL dump, per-agent home and workspace archives, and an archive of the [shared folder](#shared-folder), with checksums. The database carries global settings and account state, including registered passkeys, agents, conversations, schedules, and encrypted vault records. Keep deployment manifests and secret-free configuration templates in version control to reproduce the host setup. Treat these archives as private because browser profiles can contain active sessions. Keep a separate protected copy of `.env`, especially `OPENBORG_VAULT_KEY`. For an off-site copy, use the built-in restic backup and rehearse a restore from it. [Encrypted off-site backups](#encrypted-off-site-backups)
 
 On a fresh host, configure the original vault key and database credentials in the new `.env`. Start only PostgreSQL and wait for it to be healthy, then restore.
 
@@ -352,11 +478,15 @@ docker compose up -d --build
 
 Backup, restore, and quota changes take an exclusive lock on the Docker daemon. If a host crash leaves the stopped `openborg-maintenance-lock` container behind, confirm that no maintenance command is active before removing the lock with `docker rm -v openborg-maintenance-lock` and trying again. An interrupted restore may also leave partially restored volumes. Restart the restore on a clean target with the original backup.
 
-Backup requires Docker to confirm that agents are stopped and list their volumes. Restore validates checksums before writing and requires an empty application database and absent agent volumes. If Docker reports a volume creation or extraction failure, OpenBorg removes the volumes it confirmed creating in that attempt. Set the intended HTTPS origin and use the relevant ingress Compose overlay when restarting a server deployment. The Linux CI job exercises this flow on a disposable stack and starts the restored agent to verify an existing Chromium session, workspace file, and an encrypted vault credential.
+Backup requires Docker to confirm that agents are stopped and list their volumes. Restore validates checksums before writing and requires an empty application database and absent agent volumes. A backup that holds the shared folder also requires the installation’s shared folder to be empty, and a restore that fails later takes the restored files back out. A backup from before 1.19.0 has no shared folder and leaves the installation’s folder as it is. If Docker reports a volume creation or extraction failure, OpenBorg removes the volumes it confirmed creating in that attempt. Set the intended HTTPS origin and use the relevant ingress Compose overlay when restarting a server deployment. The Linux CI job exercises this flow on a disposable stack and starts the restored agent to verify an existing Chromium session, workspace file, and an encrypted vault credential.
 
 ## Upgrade a VM
 
-Record the current commit and take a backup before deploying. Fetch and check out the published commit you intend to run, then rebuild the same Compose services with the same ingress configuration. Existing `.env`, database, home, and workspace volumes remain in place. Agents pick up a new guest image when restarted.
+Record the current commit and take a backup before deploying. Fetch and check out the published commit you intend to run, then rebuild the same Compose services with the same ingress configuration. Existing `.env`, database, home, and workspace volumes remain in place. Agents pick up a new guest image when restarted. A computer that never finished starting picks it up at its next start.
+
+If you upgraded from 1.6.0 through 1.9.0 to a release from 1.10.0 through 1.17.0 and the workspace answers every message with **Request failed**, upgrade to 1.17.1. Those releases skipped the database columns added since 1.9.0, and 1.17.1 adds them when it starts. No data was lost.
+
+Upgrading to 1.19.0 or later creates the volume of the [shared folder](#shared-folder). Every agent can read it from then on, and none can change it until you choose so in its settings. A computer that runs through the upgrade gets the folder at its next start. To keep the folder from all agents, turn it off under **Settings → Shared folder** after the upgrade. No computer has it before that, because none was started with it.
 
 If you upgrade from a version without **Files**, restart each running agent to install the workspace transfer helper. The existing workspace and Chromium profile remain attached.
 

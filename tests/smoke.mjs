@@ -246,6 +246,61 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   const connectionBlocked = error => [7, 28].includes(error.status)
   assert.throws(() => direct(firstGuest, 'http://' + ipOf(secondGuest) + ':18080'), connectionBlocked)
   assert.throws(() => direct(firstGuest, 'http://' + ipOf(apiContainer) + ':4080/health'), connectionBlocked)
+
+  // A computer that is killed and then created anew, as after an upgrade, finds the lock its old browser left in
+  // the profile. Chromium refuses a profile locked under another host name, and the computer stayed at starting.
+  const secondRunning = async () => (await call(secondPath + '/computer')).status === 'running'
+  docker('kill', secondGuest)
+  const olderImage = docker('commit', secondGuest)
+  docker('rm', secondGuest)
+  await call(secondPath + '/computer', { action: 'start' })
+  // Only a computer on an older image is replaced. A second request to start leaves one that is still coming up
+  // on the current image alone.
+  const created = docker('inspect', '--format', '{{.Id}}', secondGuest)
+  await call(secondPath + '/computer', { action: 'start' })
+  await until(secondRunning, 'a new computer over a locked browser profile', 75000)
+  assert.equal(docker('inspect', '--format', '{{.Id}}', secondGuest), created, 'A second start replaced a computer that was still starting')
+  // A computer stuck on an older image has nothing to keep, so the next start replaces it. That is how a fix in a
+  // newer image reaches a computer that is already stuck.
+  docker('rm', '-f', secondGuest)
+  docker('run', '-d', '--name', secondGuest, '--label', 'org.openborg.agent=' + second.id, '--network', 'none',
+    '--entrypoint', 'sleep', olderImage, 'infinity')
+  assert.equal((await call(secondPath + '/computer')).status, 'starting')
+  await call(secondPath + '/computer', { action: 'start' })
+  await until(secondRunning, 'a stuck computer replaced by the current image', 75000)
+
+  // A computer that keeps exiting stays at starting too. The system log says so, with the exit code and the reason
+  // the computer gave on its way out, and says when a later start brought it back.
+  docker('rm', '-f', secondGuest)
+  docker('run', '-d', '--restart', 'unless-stopped', '--name', secondGuest, '--label', 'org.openborg.agent=' + second.id, '--network', 'none',
+    '--entrypoint', 'sh', olderImage, '-c', 'echo "openborg-reason: The test browser did not start." >&2; exit 3')
+  const restarting = await until(async () => {
+    // Asking for the status is what makes the runtime manager look. The answer can fail while the computer is mid-exit.
+    await fetch(origin + secondPath + '/computer', { headers: { cookie } })
+    return (await call('/api/system-log?problems=1&agent=' + second.id)).entries.find(entry => entry.event === 'computer.restarting')
+  }, 'the restart loop in the system log', 60000)
+  assert.partialDeepStrictEqual(restarting, { service: 'runtime', level: 'warn', agent: second.id, exitCode: 3, message: 'The test browser did not start.' })
+  assert.ok(restarting.restarts >= 1)
+  await call(secondPath + '/computer', { action: 'start' })
+  await until(secondRunning, 'a computer that kept exiting replaced by the current image', 75000)
+  assert.equal((await call('/api/system-log?agent=' + second.id)).entries.find(entry => entry.event.startsWith('computer.')).event, 'computer.ready')
+  docker('rmi', olderImage)
+
+  // One exit is over within seconds: the browser closes, as it does when memory runs out, and Docker brings the
+  // computer back with an empty desktop. Nobody sees it restarting, so the log keeps the reason.
+  docker('exec', '-u', 'borgdesk', secondGuest, 'pkill', '-o', 'chromium')
+  const restarted = await until(async () => {
+    await fetch(origin + secondPath + '/computer', { headers: { cookie } })
+    return (await call('/api/system-log?problems=1&agent=' + second.id)).entries
+      .find(entry => entry.event === 'computer.restarting' && entry.message === 'The browser closed.')
+  }, 'a restart that was over in seconds in the system log', 60000)
+  assert.partialDeepStrictEqual(restarted, { service: 'runtime', level: 'warn', agent: second.id, restarts: 1 })
+  await until(secondRunning, 'the computer back after its browser closed', 75000)
+
+  // A service that cannot start says why in the log before it ends.
+  assert.throws(() => compose('run', '--rm', '--no-deps', '-T', '-e', 'OPENBORG_PASSWORD=too-short', 'api'))
+  const crashed = (await call('/api/system-log?problems=1&query=service.crashed')).entries[0]
+  assert.partialDeepStrictEqual(crashed, { service: 'api', level: 'error', event: 'service.crashed', message: 'Set OPENBORG_PASSWORD to at least 16 characters' })
 }
 
 const upload = { name: 'lease-check.bin', data: Buffer.from([0, 65, 0xff, 10]).toString('base64') }
@@ -327,7 +382,12 @@ const work = await call(base + '/profiles', { name: 'Work' }, { status: 201 })
 await call(base + '/profiles', { name: 'work' }, { status: 409 })
 await call(secondPath + '/profile', { profile: work.id }, { status: 404 })
 await call(base + '/profile', { profile: work.id }, { status: 409 })
+// A computer leaves when it is told to stop. One that does not is killed by Docker after ten seconds.
+const stopping = performance.now()
 await call(base + '/computer', { action: 'stop' })
+assert.ok(performance.now() - stopping < 6000, 'Stopping the computer took ' + Math.round(performance.now() - stopping) + ' ms')
+assert.equal(execFileSync('docker', ['inspect', '--format', '{{.State.ExitCode}}', 'openborg-agent-' + agent.id], { encoding: 'utf8', timeout: 12000 }).trim(),
+  '0', 'A computer that is told to stop ends by itself. 137 would mean that Docker killed it.')
 assert.equal((await call(base + '/profile', { profile: work.id })).active, work.id)
 await call(base + '/computer', { action: 'start' })
 await until(async () => (await call(base + '/computer')).status === 'running', 'named profile readiness', 75000)
@@ -555,6 +615,32 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   assert.ok(guestRunning(second.id), 'The other guest should continue running')
   await call(base + '/resume', {})
   console.log('Emergency stop recovered across API and runtime manager restarts')
+
+  // A new limit reaches a computer that exists when it is next started, without a new computer. More memory also
+  // reaches one that is running. Less waits until that computer is stopped, so that its browser is not ended for it.
+  const limits = id => execFileSync('docker', [
+    'inspect', '--format', '{{.Id}} {{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}', 'openborg-agent-' + id,
+  ], { encoding: 'utf8', timeout: 12000 }).trim()
+  const [firstComputer] = limits(agent.id).split(' '), [secondComputer] = limits(second.id).split(' ')
+  const standard = ' ' + 1536 * 2 ** 20 + ' 2000000000', larger = ' ' + 2048 * 2 ** 20 + ' 1500000000'
+  assert.equal(limits(second.id), secondComputer + standard)
+  execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', 'up', '-d', '--wait', 'runtime'], {
+    encoding: 'utf8', timeout: 90000, env: { ...process.env, OPENBORG_COMPUTER_MEMORY_MB: '2048', OPENBORG_COMPUTER_CPUS: '1.5' },
+  })
+  await call(base + '/computer', { action: 'start' })
+  await call(secondPath + '/computer', { action: 'start' })
+  assert.equal(limits(agent.id), firstComputer + larger)
+  assert.equal(limits(second.id), secondComputer + larger, 'A running computer gets more memory as it is')
+  assert.ok(guestRunning(second.id))
+  await until(async () => (await call(base + '/computer')).status === 'running', 'the computer with its new limits', 75000)
+  assert.equal((await call(base + '/computer')).usage.memoryLimit, 2048 * 2 ** 20)
+  compose('up', '-d', '--wait', 'runtime')
+  await call(secondPath + '/computer', { action: 'start' })
+  assert.equal(limits(second.id), secondComputer + larger, 'A running computer keeps its memory until it is stopped')
+  await call(base + '/computer', { action: 'restart' })
+  assert.equal(limits(agent.id), firstComputer + standard)
+  await call(base + '/computer', { action: 'stop' })
+  console.log('Computer memory and processor limits follow the setting')
 
   const restartDispatcher = () => compose('up', '-d', 'dispatcher')
   compose('stop', 'dispatcher')

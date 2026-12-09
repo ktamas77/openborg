@@ -35,7 +35,10 @@ extract_offsite_bundle() {
     [[ "$digest" =~ ^[0-9a-f]{64}$ && -z "$extra" ]] || fail 'Invalid backup manifest.'
     [[ " $seen " != *" $file "* ]] || fail 'Duplicate backup file.'
     if [[ "$file" != "$required" ]]; then
-      if [[ "$file" != *.tar.gz ]] || ! volume_name "${file%.tar.gz}"; then fail 'Invalid backup filename.'; fi
+      # An installation's backup also holds the shared folder.
+      if [[ -n "$id" || "$file" != "$shared_archive" ]] && { [[ "$file" != *.tar.gz ]] || ! volume_name "${file%.tar.gz}"; }; then
+        fail 'Invalid backup filename.'
+      fi
       if [[ -n "$id" ]]; then
         [[ "$file" == "openborg-home-$id.tar.gz" || "$file" == "openborg-workspace-$id.tar.gz" ]] || fail 'Archive belongs to a different agent.'
       fi

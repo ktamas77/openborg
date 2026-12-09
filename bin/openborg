@@ -173,10 +173,32 @@ checksum() {
   else shasum -a 256 "$@"; fi
 }
 
+# The shared folder is the Compose volume `shared`. Creating the agent image's container makes Compose create the
+# volume as the first start would, with whatever an overlay says about it, and the container's mount names it.
+shared_archive='shared-folder.tar.gz'
+shared_volume() {
+  local container volume
+  docker compose create agent-image >/dev/null || fail 'Could not prepare the shared folder.'
+  # A container left by `docker compose run` is listed too. Any one of them names the volume.
+  container=$(docker compose ps -aq agent-image | head -n 1) || fail 'Could not find the shared folder.'
+  volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/shared"}}{{.Name}}{{end}}{{end}}' "$container") ||
+    fail 'Could not find the shared folder.'
+  [[ -n "$volume" ]] || fail 'Could not find the shared folder.'
+  printf '%s\n' "$volume"
+}
+# Runs a command of the maintenance image on the shared folder, mounted at /volume.
+in_shared() {
+  local volume=$1 access=$2
+  shift 2
+  docker run --rm -i --network none --read-only --entrypoint "$1" \
+    --mount "type=volume,src=$volume,dst=/volume$access" "$maintenance_image" "${@:2}"
+}
+
 backup() {
   [[ $# == 1 ]] || fail 'Specify a new backup directory.'
   maintenance
-  local dest=$1 volume archive volumes agents
+  local dest=$1 volume archive volumes agents shared
+  shared=$(shared_volume)
   volumes=$(docker volume ls --format '{{.Name}}') || fail 'Could not list agent volumes for backup.'
   agents=$(docker compose exec -T db psql -U openborg -d openborg -tAc 'SELECT id::text FROM agents') ||
     fail 'Could not list installation agents for backup.'
@@ -192,6 +214,8 @@ backup() {
       --mount "type=volume,src=$volume,dst=/volume,readonly" "$maintenance_image" -czf - -C /volume . > "$dest/$archive"
     files+=("$archive")
   done <<< "$volumes"
+  in_shared "$shared" ,readonly tar -czf - -C /volume . < /dev/null > "$dest/$shared_archive"
+  files+=("$shared_archive")
   (cd "$dest" && checksum "${files[@]}" > SHA256SUMS)
   printf 'Backup saved in %s. Store your .env and vault key separately.\n' "$dest"
 }
@@ -203,11 +227,13 @@ restore() {
   [[ -f "$dest/SHA256SUMS" && ! -L "$dest/SHA256SUMS" ]] || fail 'This backup is missing a checksum manifest.'
   report=$(docker compose exec -T db psql -U openborg -d openborg -tAc "SELECT count(*) FROM pg_tables WHERE schemaname='public'")
   [[ "$report" == 0 ]] || fail 'Restore requires a fresh database with no OpenBorg tables.'
-  local volumes=() seen_db=false
+  local volumes=() seen_db=false seen_shared=false shared
   while read -r digest file; do
     [[ "$digest" =~ ^[a-f0-9]{64}$ && -f "$dest/$file" && ! -L "$dest/$file" ]] || fail 'Invalid backup manifest.'
     if [[ "$file" == database.dump && "$seen_db" == false ]]; then
       seen_db=true
+    elif [[ "$file" == "$shared_archive" && "$seen_shared" == false ]]; then
+      seen_shared=true
     elif [[ "$file" == *.tar.gz ]] && volume_name "${file%.tar.gz}"; then
       volume=${file%.tar.gz}
       [[ " ${volumes[*]} " != *" $volume "* ]] || fail "Duplicate volume: $volume"
@@ -219,6 +245,13 @@ restore() {
   done < "$dest/SHA256SUMS"
   [[ "$seen_db" == true ]] || fail 'Backup contains no database dump.'
   (cd "$dest" && checksum -c SHA256SUMS)
+  # A backup made before 1.19.0 has no shared folder. One that has it is restored only into an empty folder, so that
+  # nothing already there is replaced and a failed restore can take out exactly what it put in.
+  if [[ "$seen_shared" == true ]]; then
+    shared=$(shared_volume)
+    [[ "$(in_shared "$shared" ,readonly ls -A /volume < /dev/null)" =~ ^(\.keep)?$ ]] ||
+      fail 'The shared folder already has files. Restore needs an empty one.'
+  fi
   local restored=()
   for volume in "${volumes[@]}"; do
     if docker volume create "$volume" >/dev/null; then
@@ -231,7 +264,13 @@ restore() {
     if (("${#restored[@]}")); then docker volume rm "${restored[@]}" >/dev/null; fi
     fail "Failed to restore volume: $volume"
   done
+  if [[ "$seen_shared" == true ]] && ! in_shared "$shared" '' tar -xzf - -C /volume < "$dest/$shared_archive"; then
+    in_shared "$shared" '' find /volume -mindepth 1 -delete < /dev/null || true
+    if (("${#restored[@]}")); then docker volume rm "${restored[@]}" >/dev/null; fi
+    fail 'Failed to restore the shared folder.'
+  fi
   if ! docker compose exec -T db pg_restore -U openborg -d openborg --exit-on-error --single-transaction --no-owner --no-privileges < "$dest/database.dump"; then
+    if [[ "$seen_shared" == true ]]; then in_shared "$shared" '' find /volume -mindepth 1 -delete < /dev/null || true; fi
     if (("${#restored[@]}")); then docker volume rm "${restored[@]}" >/dev/null; fi
     fail 'Failed to restore the database.'
   fi

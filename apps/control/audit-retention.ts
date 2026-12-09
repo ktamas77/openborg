@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises'
 import { db } from './db.ts'
+import { failureText, logChanged, logCleared, systemLog } from './system-log.ts'
 
 export function vaultAuditRetentionDays(value?: string) {
   if (!value) return undefined
@@ -18,8 +19,11 @@ export async function maintainVaultAudit(days: number, signal: AbortSignal) {
         SELECT id FROM vault_audit WHERE created_at < now() - ($1::integer * interval '1 day')
         ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED
       )
-    `, [days, batch]).then(({ rowCount }) => rowCount === batch ? 1000 : 86400000).catch(() => {
-      console.error('Vault audit expiration unavailable')
+    `, [days, batch]).then(({ rowCount }) => {
+      logCleared('vault-audit')
+      return rowCount === batch ? 1000 : 86400000
+    }).catch(failure => {
+      if (logChanged('vault-audit', 'failed')) systemLog('error', 'vault-audit.expiration-failed', { message: failureText(failure) })
       return 60000
     })
     await sleep(delay, undefined, { signal, ref: false }).catch(() => {})

@@ -7,9 +7,14 @@ import Fastify, { type FastifyReply } from 'fastify'
 import Docker from 'dockerode'
 import { databaseArchive, volumeArchive } from './archive.ts'
 import { WebSocket, WebSocketServer } from 'ws'
-import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from '../control/workspace-files.ts'
+import { fileFolder, maxWorkspaceBytes, maxWorkspaceRequest, sharedAccess, sharedExceeds, workspaceName, workspaceUpload, type SharedAccess } from '../control/workspace-files.ts'
 import { clipboardLimit, clipboardRequest, clipboardText } from '../control/clipboard.ts'
+import { failureText, logChanged, logCleared, logService, sparing, systemLog } from '../control/system-log.ts'
+import { openborgVersion } from '../control/version.ts'
+import { computerLimits, stillFull, usageFrom, type Sample, type Usage } from '../control/computer-usage.ts'
 
+// Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
+logService('runtime', () => process.exit(0))
 const app = Fastify({ bodyLimit: 128 * 1024 })
 const docker = new Docker({ socketPath: '/var/run/docker.sock' })
 const ws = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 })
@@ -19,6 +24,7 @@ if (Object.values(tokens).some(value => !value || value.length < 32) || tokens.o
 }
 const egress = process.env.EGRESS_CONTAINER ?? 'openborg-egress'
 const image = process.env.AGENT_IMAGE ?? 'openborg-agent:local'
+const limits = computerLimits(process.env)
 const seccomp = JSON.stringify(JSON.parse(readFileSync(new URL('../../infrastructure/agent-image/chromium-seccomp.json', import.meta.url), 'utf8')))
 const workspace = '/workspace'
 const desk = 'borgdesk'
@@ -35,6 +41,7 @@ const startSchema = z.object({
   action: z.enum(['start', 'stop', 'restart']),
   resolution: z.enum(['1280x800', '1600x900', '1920x1080']),
   profile: profileSchema.default('default'),
+  shared: sharedAccess.default('off'),
 })
 const tools = z.discriminatedUnion('name', [
   z.object({
@@ -151,13 +158,99 @@ const clipboardCleared = async (id: string) => !uncleared.has(id) || await uncle
 // A restart gives the computer a new desktop. One that kept running through an upgrade also gets the image that has xsel.
 const needsRestart = (reply: FastifyReply) => reply.code(409).send({ error: 'Restart the computer to use its clipboard' })
 
+// A computer that gives up says why on a line of its output that starts this way. It is the computer's own
+// account, so it is kept as untrusted text: one line, cleaned and cut short like every other message.
+async function lastWords(id: string) {
+  const marker = 'openborg-reason: '
+  try {
+    const output = String(await computer(id).logs({ stdout: true, stderr: true, tail: 80 }))
+    return output.split('\n').findLast(line => line.includes(marker))?.split(marker)[1]
+  } catch {
+    return undefined
+  }
+}
+
+// The number of restarts each computer was last seen with. Docker starts a computer again a moment after it exits,
+// so the count is often the only sign left of an exit.
+const restartsSeen = new Map<string, number>()
+// The last restart of each computer that nobody asked for, until the owner stops or starts it. The reason is the
+// computer's own account of itself, so it is passed on as one short line of plain text.
+const restarted = new Map<string, { at: string; message?: string }>()
+const ownWords = (text?: string) => text?.replace(/\s+/g, ' ').trim().slice(0, 300) || undefined
+
+// The last reading of each container, which tells how much processor time it has used since. A reading less than a
+// second old is given again, so several pages asking about one computer do not have Docker read it each time.
+const readings = new Map<string, { sample: Sample; usage: Usage }>()
+async function containerUsage(name: string) {
+  const last = readings.get(name)
+  if (last && Date.now() - last.sample.at < 1000) return last.usage
+  try {
+    const next = usageFrom(await docker.getContainer(name).stats({ stream: false, 'one-shot': true }), last?.sample, Date.now())
+    readings.set(name, next)
+    return next.usage
+  } catch {
+    readings.delete(name)
+    return undefined
+  }
+}
+// A computer that is almost out of memory is written down when it gets there, and again only after it had room.
+// It is read when its page is open and after each thing a task does on it, which is when its memory changes.
+const full = new Set<string>()
+async function computerUsage(id: string) {
+  const usage = await containerUsage('openborg-agent-' + id)
+  if (!usage) return usage
+  if (!stillFull(full.has(id), usage)) full.delete(id)
+  else if (!full.has(id)) {
+    full.add(id)
+    systemLog('warn', 'computer.memory', { agent: id, megabytes: Math.round(usage.memory / 2 ** 20), limit: Math.round(usage.memoryLimit / 2 ** 20) })
+  }
+  return usage
+}
+
 async function checkComputer(id: string) {
   try {
     const details = await computer(id).inspect()
-    if (details.State.Restarting) return 'starting'
-    if (!details.State.Running) return 'stopped'
-    return (await capture(id, ['test', '-f', '/tmp/openborg-xdg/ready'])).exitCode === 0
-      ? 'running' : 'starting'
+    const trouble = 'computer:' + id
+    // Docker starts a computer again when it exits, so one that keeps exiting stays at starting. Say why, once for each exit.
+    if (details.State.Restarting) {
+      restartsSeen.set(id, details.RestartCount)
+      if (logChanged(trouble, 'exit ' + details.RestartCount)) {
+        const message = details.State.Error || await lastWords(id)
+        systemLog('warn', 'computer.restarting', {
+          agent: id, exitCode: details.State.ExitCode, restarts: details.RestartCount,
+          outOfMemory: details.State.OOMKilled || undefined, message,
+        })
+        restarted.set(id, { at: details.State.FinishedAt, message: ownWords(message) })
+      }
+      return 'starting'
+    }
+    if (!details.State.Running) {
+      logCleared(trouble)
+      restartsSeen.delete(id)
+      restarted.delete(id)
+      readings.delete('openborg-agent-' + id)
+      full.delete(id)
+      return 'stopped'
+    }
+    // One exit is over before anyone looks: the browser closes, as when memory runs out, and seconds later the
+    // computer is up again with an empty desktop. Docker no longer has the exit code by then.
+    const seen = restartsSeen.get(id)
+    restartsSeen.set(id, details.RestartCount)
+    if (seen !== undefined && details.RestartCount > seen) {
+      const message = await lastWords(id)
+      systemLog('warn', 'computer.restarting', { agent: id, restarts: details.RestartCount, since: details.State.StartedAt, message })
+      restarted.set(id, { at: details.State.StartedAt, message: ownWords(message) })
+    }
+    if ((await capture(id, ['test', '-f', '/tmp/openborg-xdg/ready'])).exitCode === 0) {
+      if (logCleared(trouble)) systemLog('info', 'computer.ready', { agent: id })
+      return 'running'
+    }
+    // A desktop is ready within seconds. One that runs this long without its browser is stuck.
+    const seconds = Math.round((Date.now() - Date.parse(details.State.StartedAt)) / 1000)
+    if (seconds > 45 && logChanged(trouble, 'waiting ' + details.State.StartedAt)) {
+      systemLog('warn', 'computer.not-ready', { agent: id, seconds, restarts: details.RestartCount })
+    }
+    return 'starting'
   } catch (error) {
     if (missing(error)) return 'stopped'
     throw error
@@ -205,7 +298,17 @@ function computerProfile(env: string[] | undefined) {
   return env?.find(value => value.startsWith('OPENBORG_PROFILE='))?.split('=', 2)[1] ?? 'default'
 }
 
-async function start(id: string, resolution: string, profile: string) {
+// The owner can give an agent's computer the installation's shared folder, to read or to change. It is one Docker
+// volume, named as Compose names the volume `shared` of this installation, so that two installations on a host
+// share nothing.
+const sharedVolume = (process.env.OPENBORG_COMPOSE_PROJECT ?? 'openborg') + '_shared'
+const sharedFolder = '/shared'
+function computerShared(mounts: { Destination: string; RW: boolean }[] | undefined): SharedAccess {
+  const mount = mounts?.find(item => item.Destination === sharedFolder)
+  return !mount ? 'off' : mount.RW ? 'write' : 'read'
+}
+
+async function start(id: string, resolution: string, profile: string, shared: SharedAccess) {
   await ensureNetwork(id)
   let current
   try {
@@ -213,10 +316,16 @@ async function start(id: string, resolution: string, profile: string) {
   } catch (error) {
     if (!missing(error)) throw error
   }
-  if (current?.State.Running) return
+  // Docker changes these limits on a computer as it is, so a new setting needs no new computer. Less memory waits
+  // until the computer is stopped: taken from a running one, it can end the browser and the pages open in it.
+  if (current && (current.HostConfig.Memory !== limits.Memory || current.HostConfig.NanoCpus !== limits.NanoCpus)
+    && !(current.State.Running && limits.Memory < (current.HostConfig.Memory ?? 0))) await computer(id).update(limits)
   const desired = await docker.getImage(image).inspect()
-  if (current && (current.Image !== desired.Id || computerProfile(current.Config.Env) !== profile)) {
-    await computer(id).remove()
+  // A running computer keeps its image through an upgrade, so open pages survive. One that never became ready
+  // has nothing to keep and is replaced, so that a fix in the newer image reaches a computer that is stuck.
+  if (current?.State.Running && (current.Image === desired.Id || await checkComputer(id) === 'running')) return
+  if (current && (current.Image !== desired.Id || computerProfile(current.Config.Env) !== profile || computerShared(current.Mounts) !== shared)) {
+    await computer(id).remove({ force: true })
     current = undefined
   }
   if (!current) {
@@ -228,11 +337,12 @@ async function start(id: string, resolution: string, profile: string) {
       HostConfig: {
         NetworkMode: agentNetwork(id), Init: false, ReadonlyRootfs: true,
         CapDrop: ['ALL'], SecurityOpt: ['no-new-privileges', 'seccomp=' + seccomp],
-        Memory: 1536 * 1024 * 1024, NanoCpus: 2_000_000_000, PidsLimit: 512, ShmSize: 256 * 1024 * 1024,
+        ...limits, PidsLimit: 512, ShmSize: 256 * 1024 * 1024,
         Tmpfs: { '/tmp': 'rw,nosuid,nodev,size=256m', '/run': 'rw,nosuid,nodev,size=16m' },
         Mounts: [
           { Type: 'volume', Source: 'openborg-home-' + id, Target: '/home/borgdesk' },
           { Type: 'volume', Source: 'openborg-workspace-' + id, Target: workspace },
+          ...(shared === 'off' ? [] : [{ Type: 'volume' as const, Source: sharedVolume, Target: sharedFolder, ReadOnly: shared === 'read' }]),
         ],
         RestartPolicy: { Name: 'unless-stopped' },
         LogConfig: { Type: 'local', Config: { 'max-size': '2m', 'max-file': '2' } },
@@ -253,9 +363,20 @@ app.addHook('onRequest', async (request, reply) => {
     return reply.code(401).send({ error: 'Unauthorized' })
   }
 })
+class FolderRefused extends Error {
+  status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
 app.setErrorHandler((error, request, reply) => {
   if (error instanceof z.ZodError) return reply.code(400).send({ error: 'Invalid runtime request' })
-  request.log.error({ code: (error as { statusCode?: number }).statusCode }, 'Runtime operation failed')
+  if (error instanceof FolderRefused) return reply.code(error.status).send({ error: error.message })
+  // What Docker said is the reason a computer did not start or stop. The owner's page only learns that it failed.
+  systemLog('error', 'request.failed', {
+    method: request.method, route: request.routeOptions.url, agent: (request.params as { id?: string }).id, message: failureText(error),
+  })
   return reply.code(503).send({ error: 'Runtime operation failed' })
 })
 app.get('/health', async () => {
@@ -264,7 +385,36 @@ app.get('/health', async () => {
 })
 app.get<{ Params: { id: string } }>('/agents/:id', async request => {
   const id = idSchema.parse(request.params.id)
-  return { status: await checkComputer(id), ownerControl: state(id)?.mode === 'owner' }
+  const status = await checkComputer(id)
+  return {
+    status, ownerControl: state(id)?.mode === 'owner', restarted: restarted.get(id),
+    usage: status === 'stopped' ? undefined : await computerUsage(id),
+  }
+})
+// What the given agents' computers and this installation's services use, and what Docker has to give. The control
+// plane names the agents, because computers of another installation on the same host carry the same label.
+app.post('/usage', async request => {
+  const { agents } = z.object({ agents: z.array(idSchema).max(1000) }).parse(request.body)
+  const project = process.env.OPENBORG_COMPOSE_PROJECT ?? 'openborg'
+  const [info, computers, services] = await Promise.all([
+    docker.info(),
+    docker.listContainers({ filters: { label: ['org.openborg.agent'] } }),
+    docker.listContainers({ filters: { label: ['com.docker.compose.project=' + project] } }),
+  ])
+  const running = new Set(computers.map(item => item.Labels['org.openborg.agent']))
+  return {
+    host: { cpus: info.NCPU, memory: info.MemTotal },
+    agents: await Promise.all(agents.filter(id => running.has(id)).map(async id => ({ id, ...await computerUsage(id), restarted: restarted.get(id) }))),
+    // A computer made from an image that Compose built carries the project's label too, and is not a service.
+    services: (await Promise.all(services.filter(item => !item.Labels['org.openborg.agent']).map(async item => ({
+      name: item.Labels['com.docker.compose.service'] ?? item.Names[0].slice(1), ...await containerUsage(item.Names[0].slice(1)),
+    })))).sort((a, b) => a.name.localeCompare(b.name)),
+  }
+})
+// The owner has read why the computer started again.
+app.delete<{ Params: { id: string } }>('/agents/:id/restarted', async request => {
+  restarted.delete(idSchema.parse(request.params.id))
+  return {}
 })
 app.delete<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
@@ -284,6 +434,9 @@ app.delete<{ Params: { id: string } }>('/agents/:id', async (request, reply) => 
     }
     halted.delete(id)
     uncleared.delete(id)
+    restarted.delete(id)
+    readings.delete('openborg-agent-' + id)
+    full.delete(id)
     return reply.code(204).send()
   } finally { lifecycle.delete(id) }
 })
@@ -309,10 +462,22 @@ app.get<{ Params: { id: string; kind: string } }>('/agents/:id/archives/:kind', 
   return reply.type('application/gzip').send(payload)
 })
 const fileCommand = '/opt/openborg/workspace-files.mjs'
+// The folder a file request names, as the computer knows it. The shared folder is there only in a computer that was
+// created with it, and can be written only where it was given to change. What the computer has decides, not what
+// the request says the agent may do.
+async function folderPath(id: string, query: unknown, writing = false) {
+  const { folder } = z.object({ folder: fileFolder }).parse(query)
+  if (folder === 'workspace') return workspace
+  const access = computerShared((await computer(id).inspect()).Mounts)
+  // The agent may have the folder, or the API would not have asked. Its computer was started without it.
+  if (access === 'off') throw new FolderRefused(409, 'Restart the computer to give it the shared folder')
+  if (writing && access !== 'write') throw new FolderRefused(403, 'This agent can read the shared folder but not change it')
+  return sharedFolder
+}
 app.get<{ Params: { id: string } }>('/agents/:id/files', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
   if (await checkComputer(id) !== 'running') return reply.code(409).send({ error: 'Start the computer to open its files' })
-  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'list'])
+  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'list', '', await folderPath(id, request.query)])
   if (result.exitCode !== 0 || result.truncated) throw new Error('Workspace listing failed')
   return { files: z.array(workspaceName).max(100).parse(JSON.parse(result.output.toString())) }
 })
@@ -320,16 +485,16 @@ app.get<{ Params: { id: string; name: string } }>('/agents/:id/files/:name', asy
   const id = idSchema.parse(request.params.id)
   const name = workspaceName.parse(request.params.name)
   if (await checkComputer(id) !== 'running') return reply.code(409).send({ error: 'Start the computer to open its files' })
-  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'read', name], desk, maxWorkspaceBytes)
+  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'read', name, await folderPath(id, request.query)], desk, maxWorkspaceBytes)
   if (result.exitCode === 3 || result.truncated) return reply.code(413).send({ error: 'This file is larger than 4 MiB' })
   if (result.exitCode !== 0) return reply.code(404).send({ error: 'Workspace file unavailable' })
   return { data: result.output.toString('base64') }
 })
-async function writeWorkspaceFile(id: string, data: unknown, reply: FastifyReply) {
+async function writeWorkspaceFile(id: string, data: unknown, reply: FastifyReply, folder = workspace) {
   const upload = workspaceUpload.parse(data)
   const bytes = Buffer.from(upload.data, 'base64')
   if (bytes.byteLength > maxWorkspaceBytes) return reply.code(413).send({ error: 'This file is larger than 4 MiB' })
-  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'write', upload.name], desk, 1024, bytes)
+  const result = await capture(id, ['timeout', '12', 'node', fileCommand, 'write', upload.name, folder], desk, 1024, bytes)
   if (result.exitCode === 4) return reply.code(409).send({ error: 'A file with that name already exists' })
   if (result.exitCode !== 0) throw new Error('Workspace upload failed')
   return reply.code(201).send({ name: upload.name })
@@ -337,7 +502,7 @@ async function writeWorkspaceFile(id: string, data: unknown, reply: FastifyReply
 app.post<{ Params: { id: string } }>('/agents/:id/files', { bodyLimit: maxWorkspaceRequest }, async (request, reply) => {
   const id = idSchema.parse(request.params.id)
   if (await checkComputer(id) !== 'running') return reply.code(409).send({ error: 'Start the computer before uploading' })
-  return writeWorkspaceFile(id, request.body, reply)
+  return writeWorkspaceFile(id, request.body, reply, await folderPath(id, request.body, true))
 })
 app.post<{ Params: { id: string; key: string } }>('/agents/:id/import/:key', { bodyLimit: maxWorkspaceRequest }, async (request, reply) => {
   const id = idSchema.parse(request.params.id)
@@ -351,13 +516,16 @@ app.post<{ Params: { id: string; key: string } }>('/agents/:id/import/:key', { b
 })
 app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
-  const { action, resolution, profile } = startSchema.parse(request.body)
+  const { action, resolution, profile, shared } = startSchema.parse(request.body)
   if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'Release control or cancel the active run first' })
   lifecycle.add(id)
+  restarted.delete(id)
   try {
     if (action !== 'start') await stop(id)
-    if (action !== 'stop') await start(id, resolution, profile)
-    return { status: await checkComputer(id), ownerControl: false }
+    if (action !== 'stop') await start(id, resolution, profile, shared)
+    const status = await checkComputer(id)
+    systemLog('info', 'computer.' + action, { agent: id, status })
+    return { status, ownerControl: false }
   } finally {
     lifecycle.delete(id)
   }
@@ -396,7 +564,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/resume', async (request, reply
 })
 app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
-  const { resolution, profile } = startSchema.omit({ action: true }).parse(request.body)
+  const { resolution, profile, shared } = startSchema.omit({ action: true }).parse(request.body)
   if (halted.has(id) || lifecycle.has(id)) return reply.code(409).send({ error: 'Wait for the computer operation to finish' })
   const current = state(id)
   if (current) return reply.code(409).send({ error: current.mode === 'run'
@@ -404,9 +572,20 @@ app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, repl
     : 'Another session has keyboard and mouse control.' })
   lifecycle.add(id)
   try {
-    await start(id, resolution, profile)
-    if (computerProfile((await computer(id).inspect()).Config.Env) !== profile) {
+    await start(id, resolution, profile, shared)
+    const running = await computer(id).inspect()
+    if (computerProfile(running.Config.Env) !== profile) {
       return reply.code(409).send({ error: 'The computer is using another browser profile' })
+    }
+    // A task must not run with a shared folder that the owner has since taken away or made read-only. Docker cannot
+    // take a folder out of a running computer, and nobody is there to restart it for a routine or a message from
+    // elsewhere, so the computer starts again without the folder. One that has less than its setting keeps running
+    // and gets the rest when it next starts, so that its open pages survive: that is a computer that ran while the
+    // folder was turned on, or through the upgrade that brought the folder.
+    if (sharedExceeds(computerShared(running.Mounts), shared)) {
+      await stop(id)
+      await start(id, resolution, profile, shared)
+      systemLog('info', 'computer.shared-folder-removed', { agent: id })
     }
     const deadline = Date.now() + 22000
     while (!halted.has(id) && Date.now() < deadline) {
@@ -420,7 +599,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/prepare', async (request, repl
 })
 app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
-  const { mode, profile } = z.object({ mode: z.enum(['run', 'owner']), profile: profileSchema.optional() }).parse(request.body)
+  const { mode, profile, shared } = z.object({ mode: z.enum(['run', 'owner']), profile: profileSchema.optional(), shared: sharedAccess.optional() }).parse(request.body)
   if (!authorized(mode, request.headers.authorization)) return reply.code(403).send({ error: 'Invalid lease role' })
   if (halted.has(id) || lifecycle.has(id) || state(id)) return reply.code(409).send({ error: 'The computer is already in use' })
   const lease = { mode, key: randomUUID(), until: Date.now() + (mode === 'owner' ? 10 * 60_000 : runLease), clients: new Set<WebSocket>(), busy: false }
@@ -430,8 +609,15 @@ app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply)
     if (await checkComputer(id) !== 'running') {
       return reply.code(409).send({ error: 'Start the computer and wait for its desktop' })
     }
-    if (mode === 'run' && profile && computerProfile((await computer(id).inspect()).Config.Env) !== profile) {
+    const guest = mode === 'run' ? await computer(id).inspect() : undefined
+    if (guest && profile && computerProfile(guest.Config.Env) !== profile) {
       return reply.code(409).send({ error: 'Start the browser profile selected for this run' })
+    }
+    // No task gets a shared folder that the owner has since taken away or made read-only. The owner is there for a
+    // task sent from the workspace, and restarts the computer.
+    const has = guest && computerShared(guest.Mounts)
+    if (has && shared && sharedExceeds(has, shared)) {
+      return reply.code(409).send({ error: 'Restart the computer to apply its shared folder setting' })
     }
     // Nobody gets the desktop while an earlier takeover's clipboard is still being cleared.
     // The agent does not get it back at all until that has worked. The owner may, because the text is the owner's.
@@ -440,7 +626,7 @@ app.post<{ Params: { id: string } }>('/agents/:id/lease', async (request, reply)
     }
     if (leases.get(id) !== lease || halted.has(id)) return reply.code(409).send({ error: 'The lease was revoked' })
     acquired = true
-    return { key: lease.key, until: lease.until }
+    return { key: lease.key, until: lease.until, shared: has }
   } finally {
     if (!acquired && leases.get(id) === lease) leases.delete(id)
   }
@@ -577,6 +763,8 @@ app.post<{ Params: { id: string; key: string } }>('/agents/:id/tools/:key', asyn
     }
   } finally {
     lease.busy = false
+    // A page the task opened is what fills a computer, so its memory is looked at here, with nobody watching.
+    void computerUsage(id)
   }
 })
 
@@ -619,6 +807,16 @@ app.server.on('upgrade', (req, socket, head) => {
       client.on('message', () => client.close(1008, 'Pointer stream is read only'))
       return
     }
+    // Why this side ended a desktop session, which the owner sees as a desktop that disconnected. A session the
+    // owner's page closed first is not written, nor one that ends because the owner stops the computer.
+    const dropped = (reason: string) => {
+      if (mode === 'terminal' || client.readyState !== WebSocket.OPEN || lifecycle.has(id) || halted.has(id)) return
+      const written = sparing('desktop:' + id)
+      if (written) {
+        systemLog('warn', 'desktop.closed', { agent: id, mode, reason: written === true ? reason
+          : 'More desktop sessions of this computer ended in this minute. They are not written one by one.' })
+      }
+    }
     let forward: ((data: Buffer) => void) | undefined
     const pending: Buffer[] = []
     let pendingSize = 0
@@ -635,21 +833,35 @@ app.server.on('upgrade', (req, socket, head) => {
       const process = await exec(id, argv, desk, mode === 'terminal', true)
       const stream = await process.start({ Tty: mode === 'terminal', hijack: true, stdin: true })
       if (client.readyState !== WebSocket.OPEN) return stream.destroy()
-      stream.on('error', () => client.terminate())
-      stream.on('end', () => client.close())
+      stream.on('error', failure => {
+        dropped(failureText(failure))
+        client.terminate()
+      })
+      stream.on('end', () => {
+        dropped('The computer closed the session.')
+        client.close()
+      })
       client.on('close', () => stream.destroy())
       if (mode === 'terminal') await process.resize({ h: 25, w: 90 }).catch(() => {})
       const output = new Writable({ write(chunk: Buffer, _encoding, done) {
-        if (client.readyState !== WebSocket.OPEN || client.bufferedAmount > 4 * 1024 * 1024) client.terminate()
-        else client.send(chunk)
+        if (client.readyState !== WebSocket.OPEN) client.terminate()
+        else if (client.bufferedAmount > 4 * 1024 * 1024) {
+          dropped('The page did not take the desktop’s picture as fast as it came.')
+          client.terminate()
+        } else client.send(chunk)
         done()
       } })
       if (mode === 'terminal') stream.pipe(output)
       else docker.modem.demuxStream(stream, output, new Writable({ write(_chunk, _encoding, done) { done() } }))
-      forward = data => { if (!stream.write(data)) client.terminate() }
+      forward = data => {
+        if (stream.write(data)) return
+        dropped('The computer did not take the keyboard and mouse as fast as they came.')
+        client.terminate()
+      }
       for (const data of pending) forward(data)
       pending.length = 0
-    } catch {
+    } catch (failure) {
+      dropped(failureText(failure))
       client.close(1011, 'Desktop computer unavailable')
     }
   })
@@ -671,3 +883,4 @@ for (const network of networks) {
   if (id && network.Name === agentNetwork(id) && idSchema.safeParse(id).success) await ensureNetwork(id)
 }
 await app.listen({ host: '0.0.0.0', port: 3091 })
+systemLog('info', 'service.started', { version: openborgVersion })

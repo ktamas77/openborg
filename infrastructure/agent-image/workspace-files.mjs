@@ -5,19 +5,21 @@ import { pipeline } from 'node:stream/promises'
 
 const maxBytes = 4 * 1024 * 1024
 const filename = /^[a-zA-Z0-9][a-zA-Z0-9_. -]{0,127}$/
-const [operation, name] = process.argv.slice(2)
+// The folder is the agent's own workspace, or the folder that the owner shares between agent computers.
+const [operation, name, folder = '/workspace'] = process.argv.slice(2)
 
 try {
+  if (folder !== '/workspace' && folder !== '/shared') throw new Error('invalid folder')
   if (operation === 'list') {
     const files = []
-    for await (const item of await opendir('/workspace')) {
+    for await (const item of await opendir(folder)) {
       if (item.isFile() && filename.test(item.name)) files.push(item.name)
       if (files.length === 100) break
     }
     process.stdout.write(JSON.stringify(files.sort()))
   } else {
     if (!name || !filename.test(name)) throw new Error('invalid filename')
-    const path = '/workspace/' + name
+    const path = folder + '/' + name
     if (operation === 'read') {
       const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
       try {
@@ -27,7 +29,7 @@ try {
         else if (stat.size > 0) await pipeline(file.createReadStream({ end: maxBytes, autoClose: false }), process.stdout)
       } finally { await file.close() }
     } else if (operation === 'write') {
-      const temporary = '/workspace/.openborg-upload-' + randomUUID()
+      const temporary = folder + '/.openborg-upload-' + randomUUID()
       const file = await open(temporary, 'wx', 0o600)
       try {
         let received = 0

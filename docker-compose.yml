@@ -22,6 +22,9 @@ services:
     image: openborg-agent:local
     entrypoint: ["/bin/true"]
     restart: "no"
+    # Mounting the shared folder here creates its volume, owned by the users of the agent image.
+    volumes:
+      - shared:/shared
 
   egress:
     <<: &application
@@ -40,10 +43,13 @@ services:
     command: ["node", "apps/runtime-manager/manager.ts"]
     environment:
       OPENBORG_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-openborg}
+      OPENBORG_COMPUTER_MEMORY_MB: ${OPENBORG_COMPUTER_MEMORY_MB:-}
+      OPENBORG_COMPUTER_CPUS: ${OPENBORG_COMPUTER_CPUS:-}
       RUNTIME_OWNER_TOKEN: ${RUNTIME_OWNER_TOKEN:?Generate an owner runtime token}
       RUNTIME_RUN_TOKEN: ${RUNTIME_RUN_TOKEN:?Generate a dispatcher runtime token}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - logs:/var/log/openborg
     depends_on:
       agent-image:
         condition: service_completed_successfully
@@ -81,6 +87,8 @@ services:
       OPENBAO_TOKEN: ${OPENBAO_TOKEN:-}
     ports:
       - "127.0.0.1:${OPENBORG_PORT:-4080}:4080"
+    volumes:
+      - logs:/var/log/openborg
     depends_on: &ready
       db:
         condition: service_healthy
@@ -96,6 +104,8 @@ services:
     <<: *application
     command: ["node", "apps/control/dispatcher.ts"]
     stop_grace_period: 40s
+    volumes:
+      - logs:/var/log/openborg
     environment:
       DATABASE_URL: *database
       RUNTIME_TOKEN: ${RUNTIME_RUN_TOKEN}
@@ -122,3 +132,8 @@ networks:
   outbound: {}
 volumes:
   postgres:
+  # The system log of the API, the dispatcher and the runtime manager. docs/DEPLOYMENT.md says how to read and ship it.
+  logs:
+  # One folder that the owner can give to agent computers, mounted there at /shared. docs/DEPLOYMENT.md says how to
+  # make it a folder of the host.
+  shared:

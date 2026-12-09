@@ -47,7 +47,7 @@ The Compose smoke test verifies that private takeover disconnects existing viewe
 - Pilot managed deployments against the same isolation acceptance checks. App Platform needs a remote worker VM and persistent database. An ECS Fargate worker pilot needs sandboxed Chromium under the supported task options and per-agent EFS paths. A native Cloudflare pilot needs browser and workspace recovery across both container sleep and replacement. [App Platform limits](https://docs.digitalocean.com/products/app-platform/details/limits/) · [Fargate task limits](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/fargate-tasks-services.html) · [Cloudflare Container lifecycle](https://developers.cloudflare.com/containers/concepts/architecture/)
 - Keep the current Electron desktop client for macOS, Linux, and Windows. The web workspace links to the latest published installers. The native Linux test verifies desktop and terminal reconnect after a dropped connection. Desktop package CI opens the workspace and signs in against a test server using the generated macOS DMG on both architectures and the installed Windows package. It also rehearses Linux detached signing and Windows Authenticode on installer copies with temporary keys, then checks that both platforms reject modified bytes. Verify scaling and reconnect on each platform and with remote servers. Stable releases include notarized macOS installers, a Linux package with a detached signature, and an unsigned Windows installer that passes install and launch checks. The hosted signing rehearsals passed for macOS and Linux. Tauri is an optional later migration once it passes the desktop [compatibility checks](ARCHITECTURE.md#desktop-clients).
 - Exercise XFS project quotas on the supported Linux host. The OpenBao check uses a disposable TLS server and a read-only KV token, and checks that rotation takes effect on the next read. Compose CI checks quota behavior on a temporary filesystem and probes direct reachability from a worker to a peer and the API. It also checks provider-key redaction across streamed chunks and the omission of unapproved resource IDs in Vault audits. The 1.0 VPS rehearsal below verifies quota enforcement while a second worker remains available. Sustained load testing with concurrent workers and standardized latency and resource measurements on a VPS remain open. Compose CI records an emergency stop with the runtime manager offline, restarts the API, and checks the recovered stop against the Docker guest and a second agent.
-- Base, database, and ingress images use pinned digests. The release rehearsal checks a native Linux ARM64 install, sandboxed Chromium, and migrations during an upgrade from 0.20.0. Keep dependency and image attribution current. Document HTTPS, health checks, structured logs, backup/restore, upgrades and rollback. CI exercises backup and restore of the database and agent volumes, then uses the restored browser login, workspace file, and OAuth credential. The cloud rehearsals below also checked restore with the original vault key.
+- Base, database, and ingress images use pinned digests. The release rehearsal checks a native Linux ARM64 install, sandboxed Chromium, and migrations during an upgrade from 0.20.0. Also rehearse the upgrade from the previous stable release: an upgrade from 1.6.0 through 1.9.0 skipped later columns until 1.17.1, and the rehearsal from 0.20.0 could not catch it. Keep dependency and image attribution current. Document HTTPS, health checks, structured logs, backup/restore, upgrades and rollback. CI exercises backup and restore of the database and agent volumes, then uses the restored browser login, workspace file, and OAuth credential. The cloud rehearsals below also checked restore with the original vault key.
 - Vault audit expiration is opt-in. Compose CI verifies which audit records survive a dispatcher and database restart under a configured retention period.
 
 
@@ -133,7 +133,7 @@ The desktop packages workflow can sign the Windows installer through Azure Artif
 
 Add native desktop passkey sign-in once the signed apps can use platform authenticators on owner-supplied server URLs. Verify macOS Touch ID with the required signing entitlement and provisioning profile, Windows Hello on Windows, and the available authenticators on Linux. Browser passkeys are available in 1.0.
 
-Since 1.18.0 the installed macOS, Windows, and Linux clients check the official OpenBorg releases, show the newer version with a link to its release notes, download and install it only when the user chooses **Update**, and ask before restarting. Each download is checked against the release’s SHA-512 digest, and each platform installs through its own mechanism. Saved server addresses and sessions stay, and remote agents keep running.
+Since 1.21.0 the installed macOS, Windows, and Linux clients check the official OpenBorg releases, show the newer version with a link to its release notes, download and install it only when the user chooses **Update**, and ask before restarting. Each download is checked against the release’s SHA-512 digest, and each platform installs through its own mechanism. Saved server addresses and sessions stay, and remote agents keep running.
 
 Still open:
 
@@ -142,7 +142,7 @@ Still open:
 
 **Acceptance:** Start from a prior release on each supported platform. Verify that the app detects a newer compatible version, waits for user approval, and updates successfully. Exercise interrupted downloads and invalid packages and confirm that the current app remains usable.
 
-**Evidence so far:** CI rehearses all of this on Apple Silicon and Intel Macs with unsigned builds and a local release. No platform has updated from one published release to the next yet, because 1.18.0 is the first version that can. Record the first update from 1.18.0 on macOS, Windows, and Linux here.
+**Evidence so far:** CI rehearses all of this on Apple Silicon and Intel Macs with unsigned builds and a local release. No platform has updated from one published release to the next yet, because 1.21.0 is the first version that can. Record the first update from 1.18.0 on macOS, Windows, and Linux here.
 
 ## Native iOS and Android apps
 
@@ -165,6 +165,39 @@ Add agent email sends through SepiaSend and Resend. Verify their shared send con
 ## Coordinating and organizing agents
 
 Owners can create and reorder sidebar sections, assign agents to sections, and designate one coordinator. Explicit sender-to-recipient grants gate informational messages and task delegation. Team inboxes show the sender, recipient, message, task status, and result. Delegation uses the existing run queue, with at most two handoffs and two sub-tasks per task. The coordinator uses the same grants and audit trail as other agents. The owner can share new conversation turns across the web workspace, Slack, and MCP.
+
+## Shared folder
+
+Shipped in 1.19.0: one folder of the installation that every agent reads at `/shared`, a setting that lets one agent change it or takes it from that agent, a switch under Settings and in MCP that turns the folder off for all agents, **Files** access, and a place in installation backups. Owner decision: the folder is on for all agents by default, and one switch turns it off. Write access stays a choice for each agent, because an agent that writes there reaches every agent that reads. Compose CI checks each access level, the read-only mount, the switch with a running computer for a workspace task and for a routine, the MCP permission, and backup and restore. A host folder behind the volume was checked by hand on a Linux file system. A live check with `claude-sonnet-4-6` and `gpt-6.2-sol` on a disposable installation passed all five cases for each model: handing a file over through the folder without being told where, picking one up, saying that a read-only folder cannot be changed, treating an order inside a shared file as data, and saying that there is no folder when the agent has none. Its first run is why an agent without the folder is told so: told nothing, a model made a folder named `shared` in its workspace and reported success.
+
+Still open:
+
+- Several shared folders, each with its own list of agents. Subfolders separate files today, not access.
+- Upload to the shared folder from **Files** without giving an agent write access. Uploads go through the computer of an agent that may change the folder today.
+- Set one agent’s access through MCP. MCP sets the switch for all agents today.
+- Browse subfolders in **Files**. It lists and transfers the top level, as it does for a workspace.
+- A size limit for the folder. Per-agent quotas do not count it.
+
+## System log
+
+Shipped in 1.18.0: the three services record starts, stops, crashes, sign-ins, the owner’s requests, changes through MCP keys, computer and task activity, and errors to rotated files, and **Settings → System log** reads and searches them. Compose CI checks the entries of a sign-in, a task, and a computer that keeps exiting.
+
+Still open:
+
+- Record where a sign-in came from. This needs a setting that names the trusted proxy, because behind one OpenBorg sees only the proxy’s address.
+- Let the operator set the days kept and the size limit.
+- Show the reason from the log in the workspace when a computer does not start, instead of **Starting desktop** without an end.
+
+## Computer load
+
+Shipped in 1.20.0: the workspace shows a running computer’s processor and memory use against its limit and says when a computer started again by itself and why. **Settings → System load** lists the running computers and OpenBorg’s own services. `OPENBORG_COMPUTER_MEMORY_MB` and `OPENBORG_COMPUTER_CPUS` set what every computer gets. Compose CI checks the figures, the notice, and that a new limit reaches a computer that exists without replacing it. The browser test fills a computer’s memory with a program that keeps using it and checks the warning in both views and the single log entry. A live check with `claude-sonnet-4-6` on a disposable installation passed all three cases: the model called `read_system_load` to say which computers run, read its byte figures as bytes, and said correctly that no computer was almost full.
+
+Still open:
+
+- Keep processor and memory use over time, so that a slow hour can be looked at afterwards. 1.20.0 shows the use of the moment and writes `computer.memory` to the system log when a computer is almost full.
+- Decide whether a computer should get more than 1,536 MB by default. Two tabs of one large site filled it on the test machine. More memory for each computer lowers how many run on a small host.
+- Let one agent’s computer have its own limits. The two settings apply to every computer.
+- Show swap. A computer at its memory limit swaps before it runs out, and the figures do not say so.
 
 ## Architecture follow-ups
 

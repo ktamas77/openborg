@@ -7,6 +7,7 @@ import { runClaude } from './claude.ts'
 import { runCompatible, runOpenAI, runOpenRouter, runXAI } from './openai.ts'
 import { TaskAsked, TaskTurnLimit, type ToolResult } from './model-tools.ts'
 import { limitMessage, stoppedNote, taskLimitDefaults, type TaskLimit } from './task-limits.ts'
+import { sharedAccessSql, type SharedAccess } from './workspace-files.ts'
 import { checklistItems, checklistText, type ChecklistItem } from './checklist.ts'
 import { questionText, taskQuestion, type TaskQuestion } from './question.ts'
 import { reserveCall } from './spending.ts'
@@ -27,6 +28,8 @@ import { runtime, RuntimeError } from './runtime.ts'
 import { managedRelay, relayRoute } from './managed-cloud.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
 import { maintainVaultAudit, vaultAuditRetentionDays } from './audit-retention.ts'
+import { failureText, logChanged, logCleared, logService, systemLog } from './system-log.ts'
+import { openborgVersion } from './version.ts'
 import { importSlackAttachments, queueSlackRun, reactToSlackTask, slackTaskAllowed, slackThreadReactions, updateSlackRunSession } from './slack-events.ts'
 
 type Run = {
@@ -34,6 +37,7 @@ type Run = {
   automation_id: string | null; mcp_key_id: string | null; ready_attempts: number; current_profile: string; resolution: string
   slack_binding: string | null; slack_thread: string | null; shared_conversation: string | null; team_path: string[]; sender_name: string | null
   teamwork_allowed: boolean; team_coordinator: boolean; max_task_turns: number | null; max_task_minutes: number | null; continues: string | null
+  shared_folder: SharedAccess
 }
 const active = new Map<string, Promise<void>>()
 const shutdown = new AbortController()
@@ -43,8 +47,12 @@ const auditRetentionDays = vaultAuditRetentionDays(process.env.OPENBORG_VAULT_AU
 const relay = managedRelay()
 const runModel = { anthropic: runClaude, openai: runOpenAI, xai: runXAI, gemini: runGemini, openrouter: runOpenRouter, compatible: runCompatible }
 const terminate = () => shutdown.abort()
-process.on('SIGTERM', terminate)
-process.on('SIGINT', terminate)
+logService('dispatcher', terminate)
+// A part of the loop that fails is written down once, and once more when it works again. A stop ends them all and is no failure.
+const watched = <T>(part: string, work: Promise<T>) => work.then(result => {
+  if (logCleared(part)) systemLog('info', part + '.recovered')
+  return result
+}, failure => { if (!shutdown.signal.aborted && logChanged(part, 'failed')) systemLog('error', part + '.failed', { message: failureText(failure) }) })
 
 async function execute(run: Run) {
   const base = '/agents/' + run.agent_id
@@ -75,6 +83,11 @@ async function execute(run: Run) {
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
+  const began = Date.now()
+  systemLog('info', 'task.started', {
+    run: run.id, agent: run.agent_id, provider: run.provider, model: run.model, attempt: run.ready_attempts,
+    source: run.automation_id ? 'automation' : run.mcp_key_id ? 'mcp' : run.slack_binding ? 'slack' : run.team_path.length ? 'agent' : 'owner',
+  })
   let preparing = !!(run.automation_id || run.mcp_key_id || run.slack_binding || run.team_path.length)
   // The runtime frees a run lease that stops being renewed, so a task of any length keeps renewing its own.
   const renewal = setInterval(() => {
@@ -109,10 +122,12 @@ async function execute(run: Run) {
         preparing = false
         throw new RuntimeError(409, 'Select the task’s browser profile before running it')
       }
-      await runtime(base + '/prepare', 'POST', { profile: run.browser_profile, resolution: run.resolution })
+      await runtime(base + '/prepare', 'POST', { profile: run.browser_profile, resolution: run.resolution, shared: run.shared_folder })
       signal.throwIfAborted()
     }
-    const lease = await runtime<{ key: string }>(base + '/lease', 'POST', { mode: 'run', profile: run.browser_profile })
+    // The lease says what the computer has of the shared folder. It is less than the setting for a computer that
+    // kept running while the folder was turned on, and the agent is told what is really there.
+    const lease = await runtime<{ key: string; shared?: SharedAccess }>(base + '/lease', 'POST', { mode: 'run', profile: run.browser_profile, shared: run.shared_folder })
     key = lease.key
     preparing = false
     // An agent has one conversation, whoever asked and from wherever: the workspace, an MCP client, a routine, another
@@ -133,7 +148,7 @@ async function execute(run: Run) {
     await runModel[run.provider]({
       cloud, model: run.model, maxTurns: limits.turns || Infinity, instructions: run.instructions, signal, githubConnections: await githubConnections(run.agent_id),
       slackThread: !!run.slack_thread, canAsk,
-      teamwork, teamCoordinator: teamwork && run.team_coordinator, teamRecipients: recipients,
+      teamwork, teamCoordinator: teamwork && run.team_coordinator, teamRecipients: recipients, sharedFolder: lease.shared ?? run.shared_folder,
       slackConnections: await slackConnections(run.agent_id),
       serviceConnections: await serviceConnections(run.agent_id),
       mcpConnections: await mcpConnections(run.agent_id),
@@ -257,7 +272,7 @@ async function execute(run: Run) {
         await runtime(leasePath, 'DELETE')
       } catch {
         await sleep(250)
-        await runtime(leasePath, 'DELETE').catch(() => console.error('Could not release agent computer lease'))
+        await runtime(leasePath, 'DELETE').catch(failure => systemLog('warn', 'computer.lease-kept', { agent: run.agent_id, message: failureText(failure) }))
       }
     }
     await recoverApprovals(run.id)
@@ -285,6 +300,11 @@ async function execute(run: Run) {
         AND ((a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL) OR b.id IS NOT NULL)
       ON CONFLICT DO NOTHING
     `, [run.id, output, status, error ? filter.redact(error) : null, run.ready_attempts, limitReached ?? null, question ? JSON.stringify(question) : null])
+    // The reason is one of the fixed sentences above, never what a provider or a tool sent back.
+    systemLog(status === 'completed' || status === 'cancelled' ? 'info' : 'warn', 'task.ended', {
+      run: run.id, agent: run.agent_id, status, seconds: Math.round((Date.now() - began) / 1000), limit: limitReached,
+      reason: error && filter.redact(error), asked: !!question || undefined,
+    })
   }
 }
 
@@ -294,6 +314,7 @@ try {
   const hold = await lock.query('SELECT pg_try_advisory_lock(4107201) AS held')
   if (!hold.rows[0].held) throw new Error('Another dispatcher is active')
   lock.on('error', terminate)
+  systemLog('info', 'service.started', { version: openborgVersion })
   await recoverApprovals()
   await db.query("UPDATE notification_outbox SET state='uncertain',error='Dispatcher stopped before delivery was confirmed' WHERE state='sending'")
   const orphans = await db.query<{ agent_id: string }>("SELECT DISTINCT agent_id FROM runs WHERE status='running'")
@@ -349,16 +370,14 @@ try {
       if (Date.now() >= nextScheduleCheck) {
         nextScheduleCheck = Date.now() + 1000
         if (!catalogRefresh) {
-          catalogRefresh = refreshDueCatalogs(shutdown.signal, catalogStartup)
-            .catch(() => console.error('Model catalog refresh unavailable'))
+          catalogRefresh = watched('model-catalog', refreshDueCatalogs(shutdown.signal, catalogStartup))
             .finally(() => { catalogRefresh = undefined })
           catalogStartup = false
         }
-        if (!notification) notification = deliverNotification(shutdown.signal)
-          .catch(() => console.error('Notification delivery unavailable'))
+        if (!notification) notification = watched('notifications', deliverNotification(shutdown.signal))
           .finally(() => { notification = undefined })
-        await scheduleDue().catch(() => console.error('Automation schedule unavailable'))
-        await queueSlackRun().catch(() => console.error('Slack queue unavailable'))
+        await watched('schedules', scheduleDue())
+        await watched('slack-queue', queueSlackRun())
       }
       while (active.size < concurrency && !shutdown.signal.aborted) {
         const next = await db.query<Run>(`
@@ -379,7 +398,7 @@ try {
             COALESCE(claimed.model, agents.model) AS model,
             COALESCE(claimed.browser_profile, agents.browser_profile) AS browser_profile, agents.instructions,
             claimed.automation_id, claimed.mcp_key_id, claimed.ready_attempts, agents.browser_profile AS current_profile, agents.resolution,
-            agents.max_task_turns, agents.max_task_minutes, claimed.continues,
+            agents.max_task_turns, agents.max_task_minutes, ${sharedAccessSql} AS shared_folder, claimed.continues,
             e.binding_id AS slack_binding,e.thread_ts AS slack_thread,claimed.shared_conversation,
             claimed.team_path, sender.name AS sender_name, COALESCE(g.delegate,false) AS teamwork_allowed,
             EXISTS (SELECT 1 FROM teamwork_coordinator WHERE agent_id=claimed.agent_id) AS team_coordinator
@@ -391,14 +410,15 @@ try {
         `)
         const run = next.rows[0]
         if (!run) break
-        active.set(run.id, execute(run).catch(() => {
-          console.error('Run state could not be saved')
+        active.set(run.id, execute(run).catch(failure => {
+          systemLog('error', 'task.not-saved', { run: run.id, agent: run.agent_id, message: failureText(failure) })
           terminate()
           process.exitCode = 1
         }).finally(() => active.delete(run.id)))
       }
-    } catch {
-      console.error('Run queue unavailable')
+      if (logCleared('task-queue')) systemLog('info', 'task-queue.recovered')
+    } catch (failure) {
+      if (!shutdown.signal.aborted && logChanged('task-queue', 'failed')) systemLog('error', 'task-queue.failed', { message: failureText(failure) })
     }
     await sleep(400, undefined, { signal: shutdown.signal }).catch(() => {})
   }

@@ -11,18 +11,30 @@ command -v jq >/dev/null || fail 'Install jq to verify the CodeMouse review.'
 pr=$1
 gate='CodeMouse approval'
 repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
-metadata=$(gh pr view "$pr" --repo "$repo" --json headRefOid,baseRefName,isDraft,state \
-  --jq '[.headRefOid,.baseRefName,.state,.isDraft] | @tsv')
-IFS=$'\t' read -r head branch state draft <<< "$metadata"
-[[ "$head" =~ ^[a-f0-9]{40}$ && "$branch" == main && "$state" == OPEN && "$draft" == false ]] ||
+# The repository is in its owner's account. Only the owner's own pull requests merge without the owner's review.
+owner=${repo%%/*}
+metadata=$(gh pr view "$pr" --repo "$repo" --json headRefOid,baseRefName,isDraft,state,author \
+  --jq '[.headRefOid,.baseRefName,.state,.isDraft,.author.login] | @tsv')
+IFS=$'\t' read -r head branch state draft author <<< "$metadata"
+[[ "$head" =~ ^[a-f0-9]{40}$ && "$branch" == main && "$state" == OPEN && "$draft" == false && -n "$author" ]] ||
   fail 'Select a ready, open pull request targeting main.'
 
-approval=$(gh api --paginate --slurp "repos/$repo/pulls/$pr/reviews?per_page=100" \
-  | jq -r '[.[][] | select(.user.login == "codemouseai[bot]" and .user.type == "Bot" and .submitted_at != null)] |
-    sort_by(.submitted_at, .id) | last | select(.state == "APPROVED") | [.commit_id,.html_url] | @tsv')
+reviews=$(gh api --paginate --slurp "repos/$repo/pulls/$pr/reviews?per_page=100")
+approval=$(jq -r '[.[][] | select(.user.login == "codemouseai[bot]" and .user.type == "Bot" and .submitted_at != null)] |
+    sort_by(.submitted_at, .id) | last | select(.state == "APPROVED") | [.commit_id,.html_url] | @tsv' <<< "$reviews")
 IFS=$'\t' read -r approved_head review_url <<< "$approval"
 [[ "$approved_head" == "$head" && "$review_url" == "https://github.com/$repo/pull/$pr#pullrequestreview-"* ]] ||
   fail 'Waiting for CodeMouse approval of the current commit.'
+
+# A pull request by anyone else also needs the owner's approval of the commit that would merge. A comment the owner
+# adds afterwards leaves the approval standing. A request for changes, a dismissal, or a new commit does not.
+if [[ "$author" != "$owner" ]]; then
+  owner_head=$(jq -r --arg owner "$owner" '[.[][] | select(.user.login == $owner and .user.type == "User"
+      and .submitted_at != null and .state != "COMMENTED" and .state != "PENDING")] |
+    sort_by(.submitted_at, .id) | last | select(.state == "APPROVED") | .commit_id' <<< "$reviews")
+  [[ "$owner_head" == "$head" ]] ||
+    fail "Waiting for $owner to approve the current commit. A pull request by $author does not merge on CodeMouse's approval alone."
+fi
 
 rules=$(gh api "repos/$repo/branches/main/protection")
 required=$(jq -ce --arg gate "$gate" '

@@ -1,13 +1,58 @@
 # Changelog
 
-## 1.18.0
+## 1.21.0
 
 - Update the desktop app from inside the app. An installed app asks the OpenBorg releases for a newer version when it starts and every six hours. When one is out, it shows a system notification, and the launcher and the menu offer **Update to …** (the **OpenBorg** menu on macOS, **Help** on Windows and Linux). **Update** downloads it and **Restart Now** installs it. **Later** installs it the next time you quit. Nothing is downloaded or installed until you choose **Update**. **Check for Updates…** in the same places asks at once.
 - The launcher shows the installed version.
 - Each download is checked against the SHA-512 digest the release publishes, and macOS installs an update only when it carries the same Developer ID signature as the installed app. If a download is damaged or cut off, the app says so and keeps running on its version. Saved server addresses and sign-ins stay, and agents keep running on the server.
 - Releases now also carry a `.zip` of the macOS app for each CPU type and the `latest-mac.yml`, `latest.yml` and `latest-linux.yml` files that installed apps read.
-- Apps older than 1.18.0 cannot update themselves. Install 1.18.0 or newer once from the release page.
+- Apps older than 1.21.0 cannot update themselves. Install 1.21.0 or newer once from the release page.
 - Known limits: the Windows installer is unsigned, so a Windows update is checked against the digest only. A Linux update is checked against the digest, not the OpenPGP signature, and the system asks for an administrator password to install it. CI rehearses a whole update on Apple Silicon and Intel Macs. Windows and Linux updates have not run against a published release yet.
+
+## 1.20.0
+
+- See what each agent’s computer uses. Below the desktop, the workspace shows a running computer’s processor use and its memory against its limit, and says when the memory is almost full.
+- **Settings → System load** lists every running computer and each of OpenBorg’s own services with its processor and memory use, and adds them up against the processors and memory Docker has.
+- The workspace says when a computer started again by itself, at what time, and the reason the computer gave, such as that its browser closed because the computer ran out of memory. Until now the desktop came back empty without a word. **Dismiss** removes the notice on every device.
+- Set what each computer gets with `OPENBORG_COMPUTER_MEMORY_MB` and `OPENBORG_COMPUTER_CPUS` in `.env`. The defaults stay 1,536 MB and 2 processors. A computer that exists gets the new limits the next time it is started or given a task, and keeps its home, browser profile, and workspace. Less memory reaches a running computer only after it is stopped. See [Computer limits](docs/DEPLOYMENT.md#computer-limits).
+- An MCP client reads the same figures with `read_system_load`. Every key has it, and a key for selected agents gets the computers of those agents.
+- The system log has two new entries. `computer.memory` is written when a computer’s memory is almost full. `desktop.closed` is written when the computer’s side ended a live desktop session, with the reason.
+- Known limits: the figures are read while a workspace or **System load** is open and after each step of a task, and are not kept over time. Swap is not shown. A computer’s use is not broken down by program.
+
+## 1.19.0
+
+- Share one folder between agent computers. Every agent has it on its computer as `/shared` and can read it. A file you put there once is on every agent, so you no longer upload it to each of them.
+- Choose under **Agent settings → Shared folder** which agents may also change the folder, and which have no access. No agent changes the folder until you say so, and you upload through one that may.
+- Turn the folder off for all agents under **Settings → Shared folder**, and on again there. Off takes the folder from every agent and keeps its files and each agent’s own setting. It is on after an installation or an upgrade.
+- An MCP key for all agents can turn the folder off and on with `set_shared_folder` when you give it **Turn the shared folder on and off**. `list_agents` shows every key what each of its agents has.
+- **Files** reaches the shared folder for an agent that has it. Choose **Shared folder** under **Folder** to list, upload, and download there. An agent that can only read the folder shows its files without the upload.
+- An agent that has the folder is told so at the start of a task: where it is, whether it may change it, to keep its own working files in `/workspace`, and to treat what others put there as untrusted data. It is told what its computer has at that moment. An agent without the folder is told that it has none, so that it says so when a task asks for the folder.
+- An agent’s own setting changes while its computer is stopped and no task is waiting or running. The next start rebuilds the computer with the new setting and keeps its home, browser profile, and workspace.
+- The switch for all agents holds for every task that starts afterwards. Docker cannot take a folder out of a running computer, so a computer that still has the folder restarts before its next routine or message from Slack, MCP, or another agent, and a task you send from the workspace asks you to restart it first. A task that is running when you turn the folder off keeps it until it ends. A computer that is running when the folder comes on, or through the upgrade, gets it at its next start.
+- The system log records `shared-folder.turned-off` and `shared-folder.turned-on`, and `computer.shared-folder-removed` when OpenBorg restarted a computer to take the folder from it.
+- `bin/openborg backup` and `backup-offsite` include the shared folder. `restore` and `restore-offsite` put it back into an installation whose shared folder is empty. Backups from earlier versions still restore.
+- The folder is the new Compose volume `shared`, which `docker compose up -d` creates after the upgrade. [Shared folder](docs/DEPLOYMENT.md#shared-folder) says how to put a folder of the host behind it, so the same files are on the host too.
+- Known limits: the installation has one shared folder, and subfolders separate files but not access. **Files** lists and transfers its top level, as it does for a workspace. A per-agent storage quota does not count it. An agent’s export does not contain the folder’s files. It contains the agent’s own setting, which comes back when the agent is restored on its own. MCP sets the switch for all agents and not one agent’s own setting.
+
+## 1.18.0
+
+- Keep a system log of the installation. The API, the dispatcher, and the runtime manager record when they start, stop, and crash, every sign-in and failed sign-in, each request of the signed-in owner that changes something or exports data, what an MCP key changed or was refused, when a computer is started, stopped, or restarted, each task’s start and end with its outcome, and errors with the message that was until now discarded.
+- Read it under **Settings → System log**: the newest entries first, a search, a filter for one agent, **Problems only** for warnings and errors, and **Show older**.
+- The log says why a computer stays at **Starting desktop**. A computer that keeps exiting is recorded with its exit code, how often Docker restarted it, whether it ran out of memory, and the reason the computer itself gave. One that runs for more than 45 seconds without its browser is recorded too. So is a computer whose browser closed and that Docker brought back within seconds with an empty desktop, which is what happens when a large site fills the computer’s memory: the entry says the browser closed and that memory ran out. A request that failed in the runtime manager is recorded with what Docker answered, where the page only says that it failed.
+- The entries are JSON lines in the new `logs` volume, one file for each service and day. OpenBorg keeps 14 days and at most 8 MiB for each service and day. `docker compose logs` prints the same lines, and [System log](docs/DEPLOYMENT.md#system-log) says how to copy the files out or hand them to a log collector such as New Relic, Loki, or Datadog. Upgrading needs the new release’s `compose.yaml`, as every upgrade does, because it adds the volume.
+- An entry holds no prompt, reply, request body, file, or screen content. An agent appears by its ID. The secrets the service was configured with and credentials of a known shape are masked in error messages. Requests from someone who is not signed in are not recorded, failed sign-ins and the failed requests of an MCP key are held to a few a minute, and the last quarter of a day’s file takes only sign-ins, the owner’s requests, what an MCP key changed, and service starts and stops, so that neither a repeating fault nor a stranger can crowd those out.
+- `docker compose stop`, `restart`, and upgrades no longer wait 10 seconds each for the API and the runtime manager. Both ignored the stop signal until Docker killed them. They now stop at once, in 0.3 seconds on the test machine.
+- Stopping, restarting, or halting an agent’s computer no longer takes 10 seconds. The computer closed Chromium when told to stop and then waited for a close that never finished, until Docker killed it. It now leaves by itself, in 0.3 seconds on the test machine. The browser profile was saved either way.
+- Known limits: a sign-in is recorded without the address it came from, because behind a proxy OpenBorg sees only the proxy. The days kept and the size limit are fixed. The log is not part of an export or a backup.
+
+## 1.17.2
+
+- Fix an agent’s computer that stayed at **Starting desktop** and never came up. When a computer is killed instead of stopped, as when Docker or the host goes down, Chromium leaves a lock in the agent’s browser profile. A computer that is then created anew has another host name, and Chromium refused the profile as “in use by another Chromium process on another computer”. OpenBorg creates a computer anew when it starts one after an upgrade or after a switch of browser profile, and when its container was removed. The computer exited and Docker started it again, without end. The computer now removes a leftover lock before it starts the browser. The profile’s sign-ins and data are kept.
+- A computer that is already stuck this way recovers by itself after the upgrade: the next time it is started, by a task, by taking over, or with **Start**, it is replaced with the new image. A running computer that works still keeps its image through an upgrade until you restart it.
+
+## 1.17.1
+
+- Fix chat failing with **Request failed** after an upgrade from 1.6.0 through 1.9.0 to 1.10.0 or later. Task limits, checklists, and questions added database columns without raising the schema version, so a database that 1.6.0 through 1.9.0 had marked as version 15 never got them and every task and conversation request failed. The schema version now follows the schema itself, and starting 1.17.1 adds the missing columns. A new installation was not affected.
 
 ## 1.17.0
 

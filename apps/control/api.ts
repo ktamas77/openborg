@@ -3,7 +3,7 @@ import type { Duplex } from 'node:stream'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import type { PoolClient } from 'pg'
-import Fastify, { type FastifyReply } from 'fastify'
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify'
 import staticFiles from '@fastify/static'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
@@ -12,7 +12,7 @@ import { openborgVersion } from './version.ts'
 import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
 import { continuePrompt, notStopped, stoppedTask, taskLimitDefaults, taskLimits } from './task-limits.ts'
-import { changeComputer } from './computer.ts'
+import { changeComputer, sharedFolderSwitch, systemLoad } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
 import { backupRoutes } from './backup.ts'
@@ -27,13 +27,16 @@ import { githubActivityRoutes } from './github-activity.ts'
 import { automations } from './automations.ts'
 import { defaultModel, providerIds, type Provider } from './providers.ts'
 import { runtime, RuntimeError, runtimeAuthorization, runtimeWs } from './runtime.ts'
-import { maxWorkspaceBytes, maxWorkspaceRequest, workspaceName, workspaceUpload } from './workspace-files.ts'
+import { fileFolder, maxWorkspaceBytes, maxWorkspaceRequest, sharedAccess, sharedAccessSql, sharedFolderOn, workspaceName, workspaceUpload, type SharedAccess } from './workspace-files.ts'
 import { readCatalog, requestCatalogRefresh } from './catalog-store.ts'
 import { desktopDownloads } from './desktop-downloads.ts'
 import { slackRoutes } from './slack-events.ts'
 import { slackWorkspaceRoutes } from './slack-workspaces.ts'
 import { managedSettings, sharedKeys, SharedKeysError } from './managed-cloud.ts'
+import { failureText, logChanged, logCleared, logFolder, logService, readSystemLog, sparing, systemLog } from './system-log.ts'
 
+// Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
+logService('api', () => process.exit(0))
 const app = Fastify({ bodyLimit: 32 * 1024 })
 const publicOrigin = new URL(process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080').origin
 const ownerPassword = process.env.OPENBORG_PASSWORD
@@ -74,8 +77,13 @@ function resolveModel(provider: Provider, model: string) {
 async function getAgent(value: string, client?: PoolClient) {
   const id = z.uuid().parse(value)
   const { rows } = await (client ?? db).query<{
-    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string; work_paused: boolean; halt_state: 'enabled' | 'stopping' | 'halted' | 'deleting'
-  }>('SELECT id, name, resolution, provider, model, browser_profile, halt_state, work_paused FROM agents WHERE id = $1' + (client ? ' FOR UPDATE' : ''), [id])
+    id: string; name: string; resolution: string; provider: Provider; model: string; browser_profile: string
+    // shared_folder is what the agent's computer gets, which is nothing while the folder is off for all agents.
+    // shared_setting is what the owner chose for this agent.
+    shared_folder: SharedAccess; shared_setting: SharedAccess; shared_enabled: boolean
+    work_paused: boolean; halt_state: 'enabled' | 'stopping' | 'halted' | 'deleting'
+  }>(`SELECT id, name, resolution, provider, model, browser_profile, ${sharedAccessSql} AS shared_folder, shared_folder AS shared_setting,
+    ${sharedFolderOn} AS shared_enabled, halt_state, work_paused FROM agents WHERE id = $1` + (client ? ' FOR UPDATE' : ''), [id])
   if (!rows[0]) throw new RuntimeError(404, 'Agent not found')
   return rows[0]
 }
@@ -106,10 +114,17 @@ async function recoverLifecycleChanges() {
         try {
           if (halt_state === 'deleting') await finishAgentDeletion(id)
           else await finishStop(id)
-        } catch { console.error('Will retry agent lifecycle operation', id, halt_state) }
+          logCleared('lifecycle:' + id)
+        } catch (failure) {
+          // The workspace shows this agent's computer as starting until the operation goes through.
+          if (logChanged('lifecycle:' + id, halt_state)) {
+            systemLog('warn', halt_state === 'deleting' ? 'agent.delete-delayed' : 'agent.stop-delayed', { agent: id, message: failureText(failure) })
+          }
+        }
       }))
-    } catch {
-      console.error('Could not check pending agent lifecycle operations')
+      logCleared('lifecycle')
+    } catch (failure) {
+      if (logChanged('lifecycle', 'failed')) systemLog('error', 'agent.lifecycle-check-failed', { message: failureText(failure) })
     }
   }
 }
@@ -119,9 +134,40 @@ app.setErrorHandler((err, request, reply) => {
   if (err instanceof RuntimeError) return reply.code(err.status).send({ error: err.message })
   const error = err as { code?: string; statusCode?: number }
   if (error.statusCode && error.statusCode < 500) return reply.code(error.statusCode).send({ error: 'Invalid request' })
-  request.log.error({ code: error.code }, 'Request failed')
+  systemLog('error', 'request.failed', { method: request.method, route: request.routeOptions.url, code: error.code, message: failureText(err) })
   return reply.code(500).send({ error: 'Request failed' })
 })
+// The owner's sign-ins and requests, by route. What a request carried is never written down.
+const signIns: Record<string, string> = { '/api/login': 'password', '/api/passkeys/auth/finish': 'passkey' }
+const signedIn = new WeakSet<object>()
+// Anyone who can reach the sign-in page can fail to sign in. A few failures a minute are written one by one and
+// the rest are not, so that they cannot use up the day's file and hide the owner's own sign-ins and requests.
+function signInFailed(method: string, status: number) {
+  const written = sparing('sign-in')
+  if (written) {
+    systemLog('warn', 'owner.sign-in-failed', written === true ? { method, status }
+      : { message: 'More sign-ins failed in this minute. They are not written one by one.' })
+  }
+}
+// Recorded when the answer is decided, not when it has been read. Fastify reports a finished response only after
+// the whole reply was written, so a client that hung up as soon as it had sent a change left no entry for it.
+app.addHook('onSend', async (request, reply, payload) => {
+  recordRequest(request, reply)
+  return payload
+})
+function recordRequest(request: FastifyRequest, reply: FastifyReply) {
+  const route = request.routeOptions.url
+  const status = reply.statusCode
+  if (route && signIns[route]) return status < 400 ? systemLog('info', 'owner.signed-in', { method: signIns[route] }) : signInFailed(signIns[route], status)
+  // Requests from someone who is not signed in change nothing and are not the owner's, so they are not written.
+  if (!route || !signedIn.has(request)) return
+  if (route === '/api/logout') return systemLog('info', 'owner.signed-out')
+  // Reading is not recorded, except taking a copy of an agent or of the settings out of the installation.
+  if ((request.method === 'GET' || request.method === 'HEAD') && !route.endsWith('/export')) return
+  systemLog(status < 400 ? 'info' : 'warn', 'api.request', {
+    method: request.method, route, status, agent: route.startsWith('/api/agents/:id') ? (request.params as { id?: string }).id : undefined,
+  })
+}
 app.addHook('onRequest', async (request, reply) => {
   reply.header('X-Content-Type-Options', 'nosniff').header('X-Frame-Options', 'DENY')
     .header('X-Robots-Tag', 'noindex, nofollow')
@@ -139,9 +185,9 @@ app.addHook('onRequest', async (request, reply) => {
   if (request.method !== 'GET' && request.headers.origin !== publicOrigin) {
     return reply.code(403).send({ error: 'Request origin rejected' })
   }
-  if (!publicPaths.has(path) && !await sessionExpiry(hashSession(request.headers.cookie))) {
-    return reply.code(401).send({ error: 'Sign in required' })
-  }
+  if (publicPaths.has(path)) return
+  if (!await sessionExpiry(hashSession(request.headers.cookie))) return reply.code(401).send({ error: 'Sign in required' })
+  signedIn.add(request)
 })
 
 const publicPaths = new Set(['/api/login', '/api/passkeys/auth/start', '/api/passkeys/auth/finish', googleCallback])
@@ -181,6 +227,12 @@ app.get('/health', async () => {
   await db.query('SELECT 1')
   return { ready: true, version: openborgVersion }
 })
+app.get('/api/system-log', async request => readSystemLog(logFolder, z.object({
+  query: z.string().max(200).default(''),
+  agent: z.union([z.literal(''), z.uuid()]).default(''),
+  problems: z.enum(['', '1']).default('').transform(Boolean),
+  before: z.union([z.literal(''), z.iso.datetime()]).default(''),
+}).parse(request.query)))
 
 teamworkRoutes(app)
 
@@ -188,6 +240,7 @@ app.get('/api/agents', async () => {
   const result = await db.query("SELECT id, name, provider, model, resolution FROM agents WHERE halt_state<>'deleting' ORDER BY created_at")
   return result.rows
 })
+app.get('/api/usage', () => systemLoad())
 app.get('/api/agents/activity', async () => {
   const { rows } = await db.query<{ agent_id: string }>(
     "SELECT agent_id FROM runs WHERE status='running' AND NOT cancel_requested",
@@ -200,16 +253,26 @@ app.get<{ Params: { provider: string } }>('/api/model-catalog/:provider', reques
   readCatalog(catalogProvider.parse(request.params.provider)))
 app.post<{ Params: { provider: string } }>('/api/model-catalog/:provider/refresh', request =>
   requestCatalogRefresh(catalogProvider.parse(request.params.provider)))
+// Files are in the agent's own workspace, or in the shared folder when the owner gave it to this agent. The runtime
+// manager checks again what the agent's computer really has.
+function fileQuery(agent: Awaited<ReturnType<typeof getAgent>>, source: unknown, writing = false) {
+  const { folder } = z.object({ folder: fileFolder }).parse(source)
+  if (folder === 'workspace') return ''
+  if (!agent.shared_enabled) throw new RuntimeError(409, 'The shared folder is turned off for all agents. Turn it on under Settings first')
+  if (agent.shared_folder === 'off') throw new RuntimeError(409, 'Give this agent the shared folder in its settings first')
+  if (writing && agent.shared_folder !== 'write') throw new RuntimeError(403, 'This agent can read the shared folder but not change it')
+  return '?folder=shared'
+}
 app.get<{ Params: { id: string } }>('/api/agents/:id/files', async request => {
   const agent = await getAgent(request.params.id)
   requireEnabled(agent)
-  return runtime('/agents/' + agent.id + '/files')
+  return runtime('/agents/' + agent.id + '/files' + fileQuery(agent, request.query))
 })
 app.get<{ Params: { id: string; name: string } }>('/api/agents/:id/files/:name', async (request, reply) => {
   const agent = await getAgent(request.params.id)
   requireEnabled(agent)
   const name = workspaceName.parse(request.params.name)
-  const result = await runtime<{ data: string }>('/agents/' + agent.id + '/files/' + encodeURIComponent(name))
+  const result = await runtime<{ data: string }>('/agents/' + agent.id + '/files/' + encodeURIComponent(name) + fileQuery(agent, request.query))
   const content = Buffer.from(result.data, 'base64')
   if (content.byteLength > maxWorkspaceBytes) throw new RuntimeError(413, 'This file is larger than 4 MiB')
   return reply.header('Content-Disposition', 'attachment; filename="' + name + '"')
@@ -219,6 +282,7 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/files', { bodyLimit: maxWo
   const agent = await getAgent(request.params.id)
   requireEnabled(agent)
   const upload = workspaceUpload.parse(request.body)
+  fileQuery(agent, upload, true)
   return reply.code(201).send(await runtime('/agents/' + agent.id + '/files', 'POST', upload))
 })
 app.post('/api/agents', async (request, reply) => {
@@ -290,6 +354,27 @@ async function agentLimits(value: string, change?: unknown) {
   change === undefined ? [id] : [id, turns, minutes])
   return { ...limits, defaults: limitDefaults }
 }
+// The shared folder is one folder of the installation. Each agent has none of it, may read it, or may change it. A
+// computer gets the folder when it is created, so the setting changes only while the computer is stopped and no
+// work waits for it: then no running computer has more than its setting says.
+app.get<{ Params: { id: string } }>('/api/agents/:id/shared-folder', async request => {
+  const agent = await getAgent(request.params.id)
+  return { access: agent.shared_setting, enabled: agent.shared_enabled }
+})
+app.post<{ Params: { id: string } }>('/api/agents/:id/shared-folder', async request => {
+  const { access } = z.object({ access: sharedAccess }).parse(request.body)
+  return lockAgent(request.params.id, async ({ id, shared_setting }, client) => {
+    if (access === shared_setting) return { access }
+    const status = await runtime<{ status: string }>('/agents/' + id)
+    if (status.status !== 'stopped') throw new RuntimeError(409, 'Stop the computer before changing its shared folder')
+    const active = await client.query("SELECT id FROM runs WHERE agent_id = $1 AND status IN ('queued','running')", [id])
+    if (active.rowCount) throw new RuntimeError(409, 'Cancel pending work before changing the shared folder')
+    await client.query('UPDATE agents SET shared_folder = $2 WHERE id = $1', [id, access])
+    return { access }
+  })
+})
+app.get('/api/shared-folder', () => sharedFolderSwitch())
+app.post('/api/shared-folder', request => sharedFolderSwitch(z.object({ enabled: z.boolean() }).parse(request.body).enabled))
 app.get<{ Params: { id: string } }>('/api/agents/:id/limits', request => agentLimits(request.params.id))
 app.post<{ Params: { id: string } }>('/api/agents/:id/limits', request => agentLimits(request.params.id, request.body))
 async function cloudKeys(value: string, change?: { key: string; remove: boolean }) {
@@ -348,6 +433,11 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/computer', async request =>
 app.post<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
   const body = z.object({ action: z.enum(['start', 'stop', 'restart']) }).parse(request.body)
   return lockAgent(request.params.id, agent => changeComputer(agent, body.action))
+})
+// Dismisses the workspace's notice that the computer started again by itself, on every device at once.
+app.delete<{ Params: { id: string } }>('/api/agents/:id/computer/restarted', async request => {
+  const agent = await getAgent(request.params.id)
+  return runtime('/agents/' + agent.id + '/restarted', 'DELETE')
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/work-pause', async request => {
   const { paused } = z.object({ paused: z.boolean() }).parse(request.body)
@@ -579,4 +669,5 @@ app.server.on('upgrade', async (req, socket, head) => {
 await migrate()
 await app.register(staticFiles, { root: fileURLToPath(new URL('../web/dist', import.meta.url)) })
 await app.listen({ host: '0.0.0.0', port: 4080 })
+systemLog('info', 'service.started', { version: openborgVersion })
 void recoverLifecycleChanges()

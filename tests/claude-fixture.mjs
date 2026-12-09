@@ -291,6 +291,13 @@ createServer(async (request, response) => {
       return response.writeHead(422).end()
     }
     block = { type: 'text', text: 'Sending the April report.' }
+  } else if (/^Check the shared folder: (write|read|off)\.$/.test(slackPrompt)) {
+    // The prompt names what the agent should have been told about the shared folder. A task that was told otherwise fails.
+    const told = payload.system.includes('/shared') ? payload.system.includes('You can read and change it.') ? 'write'
+      : payload.system.includes('You can read it but not change it.') ? 'read' : 'unclear'
+      : payload.system.includes('this computer does not have it') ? 'off' : 'unclear'
+    if (slackPrompt !== 'Check the shared folder: ' + told + '.') return response.writeHead(422).end()
+    block = { type: 'text', text: 'The shared folder is ' + told + '.' }
   } else if (slackPrompt === 'Run the routine question fixture.') {
     // A routine runs with nobody there to answer.
     if (tools.some(tool => tool.name === 'ask_question') || payload.system.includes('ask_question')) return response.writeHead(422).end()

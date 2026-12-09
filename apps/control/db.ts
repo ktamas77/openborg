@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto'
 import pg, { type PoolClient } from 'pg'
 import { providerIds } from './providers.ts'
+import { failureText, systemLog } from './system-log.ts'
 
 // PostgreSQL's JIT compiled the conversation query on every call. That took about 700 ms for a query that runs in under 1 ms.
 export const db = new pg.Pool({ connectionString: process.env.DATABASE_URL, options: '-c jit=off' })
-db.on('error', () => console.error('Database connection lost'))
+db.on('error', failure => systemLog('error', 'database.connection-lost', { message: failureText(failure) }))
 
 export async function transaction<T>(action: (client: PoolClient) => Promise<T>) {
   const client = await db.connect()
@@ -20,18 +22,7 @@ export async function transaction<T>(action: (client: PoolClient) => Promise<T>)
   }
 }
 
-// Advance this version when the schema DDL changes.
-const schemaVersion = 15
-
-export async function migrate() {
-  const client = await db.connect()
-  try {
-    await client.query('BEGIN')
-    await client.query('SELECT pg_advisory_xact_lock(4107200)')
-    await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY)')
-    const applied = await client.query('SELECT version FROM schema_migrations WHERE version=$1', [schemaVersion])
-    if (!applied.rowCount) {
-      await client.query(`
+const schema = `
       CREATE TABLE IF NOT EXISTS agents (
         id uuid PRIMARY KEY, name text NOT NULL, instructions text NOT NULL,
         model text NOT NULL, resolution text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
@@ -96,6 +87,12 @@ export async function migrate() {
       -- Task limits: NULL uses the server default and 0 turns the limit off.
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_task_turns int CHECK (max_task_turns BETWEEN 0 AND 1000);
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS max_task_minutes int CHECK (max_task_minutes BETWEEN 0 AND 1440);
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS shared_folder text NOT NULL DEFAULT 'read' CHECK (shared_folder IN ('off','read','write'));
+      -- A database that got the column from a development build keeps that build's default without this.
+      ALTER TABLE agents ALTER COLUMN shared_folder SET DEFAULT 'read';
+      -- Every agent reads the shared folder, and the owner chooses which may change it. Above is each agent's own
+      -- setting, and this is the owner's switch for all agents. No row means on.
+      CREATE TABLE IF NOT EXISTS shared_folder (singleton boolean PRIMARY KEY CHECK (singleton), enabled boolean NOT NULL);
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS limit_reached text CHECK (limit_reached IN ('turns','minutes'));
       -- The stopped task a continuation picks up. Not a foreign key, so runs import and delete in any order.
       ALTER TABLE runs ADD COLUMN IF NOT EXISTS continues uuid;
@@ -263,7 +260,21 @@ export async function migrate() {
       CREATE TABLE IF NOT EXISTS passkey_challenges (
         id uuid PRIMARY KEY, guard text NOT NULL, challenge text NOT NULL, expires_at timestamptz NOT NULL
       );
-      `)
+`
+
+// The version is derived from the DDL, so any change to it runs it again on a database that applied an earlier one.
+// Every statement must stay idempotent. Through 1.17.0 the version was a hand-kept number, and 1.10.0 added columns under 15.
+export const schemaVersion = createHash('sha256').update(schema).digest().readUInt32BE(0) & 0x7fffffff
+
+export async function migrate() {
+  const client = await db.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query('SELECT pg_advisory_xact_lock(4107200)')
+    await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY)')
+    const applied = await client.query('SELECT version FROM schema_migrations WHERE version=$1', [schemaVersion])
+    if (!applied.rowCount) {
+      await client.query(schema)
       await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [schemaVersion])
     }
     const providers = providerIds.map(provider => `'${provider}'`).join(', ')

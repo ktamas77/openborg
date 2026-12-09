@@ -11,10 +11,14 @@ import { Billing } from './billing.tsx'
 import { McpKeys } from './mcp-keys.tsx'
 import { SlackFileShare } from './slack-file-share.tsx'
 import { StateExport } from './state-export.tsx'
+import { SystemLog } from './system-log.tsx'
+import { SystemLoad } from './system-load.tsx'
+import { memoryText, nearlyFull, processorText, type Usage } from '../control/computer-usage.ts'
 import { SlackWorkspaces } from './slack-workspaces.tsx'
 import { Vault } from './vault.tsx'
 import { AgentActivity, Automations } from './automations.tsx'
 import { Files } from './files.tsx'
+import { SharedFolder, SharedFolderSwitch } from './shared-folder.tsx'
 import { DownloadDesktop } from './desktop-downloads.tsx'
 import { TeamInbox, TeamSettings, type Team } from './teamwork.tsx'
 import type { Lease } from './computer-stream.ts'
@@ -61,6 +65,9 @@ type Run = {
 type Computer = {
   workPaused?: boolean
   status: 'stopped' | 'starting' | 'running'; ownerControl: boolean; haltState: 'enabled' | 'stopping' | 'halted' | 'deleting'
+  usage?: Usage
+  // The last time the computer started again without being asked, and what it said about it.
+  restarted?: { at: string; message?: string }
 }
 type Passkey = { id: string; label: string }
 const Desktop = lazy(() => import('./desktop.tsx'))
@@ -593,12 +600,14 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
   const [renaming, setRenaming] = useState(false)
   const [editingSlack, setEditingSlack] = useState(false)
   const [editingLimits, setEditingLimits] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [profiles, setProfiles] = useState(false)
   // The dialog belongs to one takeover, so it closes when control is released or expires.
   const [clipboardLease, setClipboardLease] = useState<string>()
   const [files, setFiles] = useState(false)
   const [computer, setComputer] = useState<Computer>({ status: 'stopped', ownerControl: false, haltState: 'enabled' })
+  const [restartSeen, setRestartSeen] = useState('')
   const computerRevision = useRef(0)
   const [runs, setRuns] = useState<Run[]>([])
   const [olderRuns, setOlderRuns] = useState<Run[]>([])
@@ -888,6 +897,9 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
         <button aria-labelledby="agent-limits" aria-describedby="agent-limits-help" onClick={() => { agentSettings.current?.close(); setEditingLimits(true) }}>
           <strong id="agent-limits">Task limits</strong><small id="agent-limits-help">Set how many turns and minutes one task may take.</small>
         </button>
+        <button aria-labelledby="agent-shared" aria-describedby="agent-shared-help" onClick={() => { agentSettings.current?.close(); setSharing(true) }}>
+          <strong id="agent-shared">Shared folder</strong><small id="agent-shared-help">Choose what this agent may do in the folder that agents share.</small>
+        </button>
         <button aria-labelledby="agent-export" aria-describedby="agent-export-help" onClick={() => { agentSettings.current?.close(); setExporting(true) }}>
           <strong id="agent-export">Export</strong><small id="agent-export-help">Download a copy of the agent’s workspace and state.</small>
         </button>
@@ -907,6 +919,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
     {sharingFile && <SlackFileShare agent={agent.id} run={sharingFile} close={() => setSharingFile(undefined)} request={api} />}
     {editingSlack && <SlackChannelSettings agent={agent} close={() => setEditingSlack(false)} />}
     {editingLimits && <TaskLimits agent={agent} close={() => setEditingLimits(false)} />}
+    {sharing && <SharedFolder agent={agent} canChange={computer.status === 'stopped' && !running} close={() => setSharing(false)} request={api} />}
     {error && <div className="problem" role="alert">{error}</div>}
     <div className="panes">
       <section className="panel conversation" aria-label="Conversation">
@@ -1042,7 +1055,18 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
             <h3>{halted ? 'Agent halted' : computer.ownerControl ? 'Private takeover active' : computer.status === 'starting' ? 'Starting desktop' : 'Computer is offline'}</h3>
             <p>{halted ? 'Tasks and automations are paused until you resume the agent.' : computer.ownerControl ? 'Another session has keyboard and mouse control.' : computer.status === 'starting' ? 'Chromium and the desktop are getting ready.' : "Start the computer to open your agent’s Linux desktop."}</p>
           </div>}
+        {tab !== 'activity' && computer.restarted && computer.restarted.at !== restartSeen && <p className="problem computer-restarted" role="status">
+          <span>This computer started again by itself at {new Date(computer.restarted.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}, and its open pages are gone.
+            {computer.restarted.message && <> It said: “{computer.restarted.message}”</>}</span>
+          <button onClick={() => {
+            setRestartSeen(computer.restarted!.at)
+            api(base + '/computer/restarted', {}, 'DELETE').catch(() => {})
+          }}>Dismiss</button>
+        </p>}
         {tab !== 'activity' && <div className="computer-footer"><span>{lease ? 'Keyboard and mouse enabled' : 'Watch only'}</span><span>XFCE · {agent.resolution} · Chromium</span>
+          {computer.usage && <span className={nearlyFull(computer.usage) ? 'error' : undefined}
+            title={nearlyFull(computer.usage) ? 'Memory is almost full. A page that needs more makes the computer start again.' : undefined}>
+            Processor {processorText(computer.usage.cpu)} · Memory {memoryText(computer.usage)}{nearlyFull(computer.usage) && ' · almost full'}</span>}
           {lease && tab === 'desktop' && <button onClick={() => setClipboardLease(lease.key)}>Clipboard</button>}
           {!expanded && <button onClick={() => setProfiles(true)}>Browser profiles</button>}
           {(online || expanded) && <button className="mobile-only" onClick={() => setExpanded(value => !value)}>{expanded ? 'Exit expanded view' : 'Expand desktop'}</button>}
@@ -1085,6 +1109,9 @@ function App() {
   const settingsDialog = useRef<HTMLDialogElement>(null)
   const accountMenu = useRef<HTMLDetailsElement>(null)
   const [mcpKeys, setMcpKeys] = useState(false)
+  const [systemLog, setSystemLog] = useState(false)
+  const [sharedSwitch, setSharedSwitch] = useState(false)
+  const [systemLoad, setSystemLoad] = useState(false)
   const [exportSettings, setExportSettings] = useState(false)
   const [slackWorkspaces, setSlackWorkspaces] = useState(false)
   const [manageKeys, setManageKeys] = useState(false)
@@ -1221,6 +1248,9 @@ function App() {
         <h3>Security and data</h3>
         {passkeysAvailable && <button aria-labelledby="settings-passkeys" aria-describedby="help-passkeys" onClick={() => { settingsDialog.current?.close(); setManageKeys(true) }}><strong id="settings-passkeys">Passkeys</strong><small id="help-passkeys">Set up passwordless sign-in to this instance.</small></button>}
         <button aria-labelledby="settings-export-settings" aria-describedby="help-export-settings" onClick={() => { settingsDialog.current?.close(); setExportSettings(true) }}><strong id="settings-export-settings">Export settings</strong><small id="help-export-settings">Download the installation database.</small></button>
+        <button aria-labelledby="settings-shared-folder" aria-describedby="help-shared-folder" onClick={() => { settingsDialog.current?.close(); setSharedSwitch(true) }}><strong id="settings-shared-folder">Shared folder</strong><small id="help-shared-folder">Turn the folder that agents share on or off for all agents.</small></button>
+        <button aria-labelledby="settings-system-log" aria-describedby="help-system-log" onClick={() => { settingsDialog.current?.close(); setSystemLog(true) }}><strong id="settings-system-log">System log</strong><small id="help-system-log">See what OpenBorg did and what went wrong.</small></button>
+        <button aria-labelledby="settings-system-load" aria-describedby="help-system-load" onClick={() => { settingsDialog.current?.close(); setSystemLoad(true) }}><strong id="settings-system-load">System load</strong><small id="help-system-load">See how much processor and memory each computer uses.</small></button>
       </section>
       <section aria-label="Apps">
         <h3>Apps</h3>
@@ -1243,6 +1273,9 @@ function App() {
     {automations && <Automations agents={agents} close={() => setAutomations(false)} request={api} />}
     {mcpKeys && <McpKeys agents={agents} close={() => setMcpKeys(false)} request={api} />}
     {exportSettings && <StateExport close={() => setExportSettings(false)} />}
+    {systemLog && <SystemLog agents={agents} close={() => setSystemLog(false)} request={api} />}
+    {sharedSwitch && <SharedFolderSwitch close={() => setSharedSwitch(false)} request={api} />}
+    {systemLoad && <SystemLoad close={() => setSystemLoad(false)} request={api} />}
     {slackWorkspaces && <SlackWorkspaces close={() => setSlackWorkspaces(false)} request={api} />}
     {vault && <Vault close={() => { setVault(false); setGoogleResult(undefined) }} agents={agents} request={api} googleResult={googleResult} />}
     {billing && <Billing close={() => setBilling(false)} />}
