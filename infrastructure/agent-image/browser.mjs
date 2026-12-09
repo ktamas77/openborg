@@ -1,11 +1,16 @@
 import { chromium } from 'playwright-core'
 import { createServer } from 'node:net'
-import { chmod, writeFile } from 'node:fs/promises'
+import { chmod, rm, writeFile } from 'node:fs/promises'
 
 const profile = process.env.OPENBORG_PROFILE ?? 'default'
 if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(profile)) throw new Error('Invalid profile')
+const profileFolder = '/home/borgdesk/.config/openborg/profiles/' + profile
+// A computer that was killed leaves Chromium's lock in the profile. Chromium takes over a lock from its own host
+// name, but a computer created anew, as after an upgrade, has another name, and Chromium then refuses to start.
+// Nothing in this computer runs a browser before this line, so a lock found here is always a leftover.
+await Promise.all(['SingletonLock', 'SingletonCookie', 'SingletonSocket'].map(name => rm(profileFolder + '/' + name, { force: true })))
 const browser = await chromium.launchPersistentContext(
-  '/home/borgdesk/.config/openborg/profiles/' + profile,
+  profileFolder,
   {
     executablePath: '/usr/bin/chromium',
     headless: false,

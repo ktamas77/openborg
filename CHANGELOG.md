@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.1
+
+- Fix an agent’s computer that stayed at **Starting desktop** and never came up. When a computer is killed instead of stopped, as when Docker or the host goes down, Chromium leaves a lock in the agent’s browser profile. A computer that is then created anew has another host name, and Chromium refused the profile as “in use by another Chromium process on another computer”. OpenBorg creates a computer anew when it starts one after an upgrade or after a switch of browser profile, and when its container was removed. The computer exited and Docker started it again, without end. The computer now removes a leftover lock before it starts the browser. The profile’s sign-ins and data are kept.
+- A computer that is already stuck this way recovers by itself after the upgrade: the next time it is started, by a task, by taking over, or with **Start**, it is replaced with the new image. A running computer that works still keeps its image through an upgrade until you restart it.
+
 ## 1.17.0
 
 - Start a stopped local OpenBorg from the desktop app. When nothing answers at a local address such as `http://localhost:4080`, the app looks for the Docker Compose installation published on that port, starts its services, waits until it answers, and opens the workspace. You no longer run `docker compose start` first. Agent computers stay as you left them, and OpenBorg starts one when its agent has work.
