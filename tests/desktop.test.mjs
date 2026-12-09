@@ -71,7 +71,6 @@ test('the desktop client opens links to other sites in the system browser', { ti
   assert.equal(new URL(page.url()).origin, new URL(origin).origin)
 })
 
-// Needs Docker and the Compose deployment on the computer that runs the test, so the run has to ask for it.
 test('the desktop client offers a newer version and updates only when the owner chooses', { timeout: 60_000 }, async t => {
   const { electron, launcher } = await openLauncher(t)
   // An installed app asks the real releases when it starts. Let that finish, then play the release's part here.
@@ -131,6 +130,7 @@ test('the desktop client offers a newer version and updates only when the owner 
   await waitFor(async () => (await seen()).calls.includes('install'), 'the app to restart into the update', 15_000)
 })
 
+// Needs Docker and the Compose deployment on the computer that runs the test, so the run has to ask for it.
 test('the desktop client starts a stopped local OpenBorg when it connects', {
   timeout: 180_000, skip: !process.env.OPENBORG_TEST_LOCAL_START && 'Set OPENBORG_TEST_LOCAL_START=1 where the deployment runs in local Docker',
 }, async t => {
