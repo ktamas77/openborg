@@ -124,7 +124,8 @@ test('the packaged desktop app updates itself from a release and keeps working w
       version: async () => (await readFile(join(bundle, 'Contents/Info.plist'), 'utf8')).match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)/)[1],
     }
   } else if (process.platform === 'linux') {
-    execFileSync('sudo', ['dpkg', '-i', join(output, `OpenBorg-${installed}-${system.installer}`)], { stdio: 'inherit' })
+    // apt also installs the libraries the package depends on, as an owner's package manager does.
+    execFileSync('sudo', ['apt-get', 'install', '-y', '-q', join(output, `OpenBorg-${installed}-${system.installer}`)], { stdio: 'inherit', env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' } })
     const files = execFileSync('dpkg', ['-L', name], { encoding: 'utf8' }).split('\n')
     const executable = files.find(file => new RegExp(`^/opt/[^/]+/(${name}|openborg|OpenBorg)$`).test(file))
     assert.ok(executable, 'The package installs the app under /opt:\n' + files.join('\n'))
@@ -142,6 +143,10 @@ test('the packaged desktop app updates itself from a release and keeps working w
       // Windows numbers a version with four parts.
       version: async () => powershell(`(Get-Item -LiteralPath '${executable}').VersionInfo.ProductVersion`).split('.').slice(0, 3).join('.'),
       running: () => powershell(`Get-Process | Where-Object { $_.Path -eq '${executable}' } | Select-Object -ExpandProperty Id`),
+      // Where Windows says each OpenBorg runs from and is installed to, to explain an update that did not arrive.
+      explain: () => powershell(`Get-Process | Where-Object { $_.ProcessName -like '*OpenBorg*' } | ForEach-Object { 'process ' + $_.Path }; ` +
+        `Get-ChildItem HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall | Get-ItemProperty | Where-Object { $_.DisplayName -like '*OpenBorg*' } | ForEach-Object { 'installed ' + $_.DisplayVersion + ' at ' + $_.InstallLocation }; ` +
+        `Get-ChildItem -Recurse -Filter OpenBorg.exe -Path $env:LOCALAPPDATA\\Programs, '${folder}' -ErrorAction SilentlyContinue | ForEach-Object { 'file ' + $_.FullName + ' ' + $_.VersionInfo.ProductVersion }`),
     }
   }
   assert.equal(await app.version(), installed)
@@ -235,4 +240,8 @@ test('the packaged desktop app updates itself from a release and keeps working w
   await choose('Restart Now').catch(() => {}) // The app may quit before it answers.
   await closed
   await waitFor(async () => await app.version() === newer && running(), 'the new version to be installed and started', 180_000)
+    .catch(async error => {
+      const seen = { version: await app.version().catch(String), running: running(), system: app.explain?.() }
+      throw new Error(`${error.message}\n${JSON.stringify(seen, null, 1)}\n${said.join('').slice(-4000)}`)
+    })
 })
