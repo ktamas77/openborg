@@ -3,7 +3,8 @@
 const { app, BrowserWindow, dialog, ipcMain, session, shell } = require('electron')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { externalLink, parseServer, sameOrigin } = require('./server.cjs')
+const { answering, startLocal } = require('./local.cjs')
+const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 
 app.enableSandbox()
 const securePreferences = { contextIsolation: true, nodeIntegration: false, sandbox: true }
@@ -82,14 +83,23 @@ ipcMain.handle('openborg:connect', async (event, input) => {
     workspace = undefined
     launcher?.show()
   })
+  let problem
   try {
-    await window.loadURL(url.href)
+    await window.loadURL(url.href).catch(async failure => {
+      // Nothing listens on this computer. OpenBorg may be installed in Docker and stopped, so start it and open it again.
+      if (failure.code !== 'ERR_CONNECTION_REFUSED' || !loopback(url)) throw failure
+      if (!event.sender.isDestroyed()) event.sender.send('openborg:status', 'Starting OpenBorg on this computer…')
+      problem = await startLocal(url.port || '80') ?? await answering(url.origin)
+      if (problem) throw failure
+      await window.loadURL(url.href)
+    })
     window.show()
     launcher.hide()
     return url.origin
   } catch {
     if (!window.isDestroyed()) window.destroy()
-    throw new Error(`Could not open ${url.origin}. Check the server address, network and certificate.`)
+    throw new Error(problem ? `Nothing answers at ${url.origin}. ${problem}`
+      : `Could not open ${url.origin}. Check the server address, network and certificate.`)
   }
 })
 

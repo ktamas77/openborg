@@ -124,7 +124,7 @@ jobs:
           sudo apt-get install -y "$PWD"/apps/desktop/dist/*.deb
           desktop=$(readlink -f "$(command -v openborg-desktop)")
           test -x "$desktop"
-          OPENBORG_TEST_DESKTOP_PATH="$desktop" xvfb-run -a node --env-file=.env --test tests/desktop.test.mjs
+          OPENBORG_TEST_LOCAL_START=1 OPENBORG_TEST_DESKTOP_PATH="$desktop" xvfb-run -a node --env-file=.env --test tests/desktop.test.mjs
       - name: Back up and restore the disposable deployment
         env:
           OPENBORG_TEST_RUNNER: ${{ runner.environment }}

@@ -5,6 +5,7 @@ const address = document.querySelector('#address')
 const status = document.querySelector('#status')
 const button = form.querySelector('button')
 address.value = localStorage.getItem('openborg-server') || 'http://localhost:4080'
+window.openborgLauncher.progress(text => { status.textContent = text })
 
 form.addEventListener('submit', async event => {
   event.preventDefault()

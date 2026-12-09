@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.17.0
+
+- Start a stopped local OpenBorg from the desktop app. When nothing answers at a local address such as `http://localhost:4080`, the app looks for the Docker Compose installation published on that port, starts its services, waits until it answers, and opens the workspace. You no longer run `docker compose start` first. Agent computers stay as you left them, and OpenBorg starts one when its agent has work.
+- Docker has to be running, and the installation’s containers have to exist. After `docker compose down`, run `docker compose up -d` in the OpenBorg folder once. The launcher says which of these is missing instead of only “Could not open”.
+
 ## 1.16.1
 
 - Open links from the desktop app in your browser. The installers, checksums, and release notes under **Settings → Desktop app**, pull request links in an agent’s Activity, and links in replies did nothing there, because the app lets nothing open another window. A link to another site now opens in the system browser, and the workspace window stays on your server.

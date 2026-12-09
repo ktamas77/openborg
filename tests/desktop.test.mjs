@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -63,6 +64,21 @@ test('the desktop client opens links to other sites in the system browser', { ti
   // The workspace stays where it was, and no extra window opened.
   assert.equal(electron.windows().length, windows)
   assert.equal(new URL(page.url()).origin, new URL(origin).origin)
+})
+
+// Needs Docker and the Compose deployment on the computer that runs the test, so the run has to ask for it.
+test('the desktop client starts a stopped local OpenBorg when it connects', {
+  timeout: 180_000, skip: !process.env.OPENBORG_TEST_LOCAL_START && 'Set OPENBORG_TEST_LOCAL_START=1 where the deployment runs in local Docker',
+}, async t => {
+  const compose = (...args) => execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', ...args], {
+    encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  t.after(() => compose('start', 'api'))
+  compose('stop', 'api')
+  await assert.rejects(fetch(origin + '/health', { signal: AbortSignal.timeout(5000) }), 'The stopped deployment still answers')
+  // Connecting starts the deployment again and opens the workspace, where the owner signs in.
+  await openWorkspace(t)
+  assert.equal((await fetch(origin + '/health')).status, 200)
 })
 
 test('the desktop client can watch and take over a Linux computer', { timeout: 120_000 }, async t => {

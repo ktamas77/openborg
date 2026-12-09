@@ -1,9 +1,11 @@
 'use strict'
 
+// An address on this computer, where OpenBorg runs in local Docker.
+const loopback = url => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+
 function parseServer(input) {
   const url = new URL(input.trim())
-  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) {
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback(url))) {
     throw new Error('Use HTTPS for a remote server, or HTTP for local Docker.')
   }
   if (url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
@@ -33,4 +35,4 @@ function externalLink(input, origin) {
   return undefined
 }
 
-module.exports = { externalLink, parseServer, sameOrigin }
+module.exports = { externalLink, loopback, parseServer, sameOrigin }
