@@ -133,11 +133,11 @@ The desktop packages workflow can sign the Windows installer through Azure Artif
 
 Add native desktop passkey sign-in once the signed apps can use platform authenticators on owner-supplied server URLs. Verify macOS Touch ID with the required signing entitlement and provisioning profile, Windows Hello on Windows, and the available authenticators on Linux. Browser passkeys are available in 1.0.
 
-Since 1.21.0 the installed macOS, Windows, and Linux clients check the official OpenBorg releases, show the newer version with a link to its release notes, download and install it only when the user chooses **Update**, and ask before restarting. Each download is checked against the release’s SHA-512 digest, and each platform installs through its own mechanism. Saved server addresses and sessions stay, and remote agents keep running.
+Since 1.21.0 the installed macOS, Windows, and Linux clients check the official OpenBorg releases, show the newer version with a link to its release notes, download and install it only when the user chooses **Update**, and ask before restarting. Each download must carry OpenBorg’s own Ed25519 signature, made in the release workflow and checked by the app with the public key it was built with, on every platform. The release’s SHA-512 digest is checked as well, and each platform installs through its own mechanism. Saved server addresses and sessions stay, and remote agents keep running.
 
 Still open:
 
-- Verify the publisher’s signature on Windows once the installer is signed, and the OpenPGP signature on Linux. macOS already requires the installed app’s Developer ID.
+- Owner decision 2026-12-09: verify updates with OpenBorg’s own release key on every platform rather than wait for a Windows certificate. Sign the Windows installer later, through SignPath Foundation or Azure Artifact Signing, to remove the unknown-publisher warning on first install.
 - Show the release notes in the app instead of linking to them.
 
 **Acceptance:** Start from a prior release on each supported platform. Verify that the app detects a newer compatible version, waits for user approval, and updates successfully. Exercise interrupted downloads and invalid packages and confirm that the current app remains usable.

@@ -302,6 +302,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          OPENBORG_UPDATE_SIGNING_KEY: ${{ secrets.OPENBORG_UPDATE_SIGNING_KEY }}
         run: |
           test "$TAG" = "v$(node -p "require('./apps/desktop/package.json').version")"
           flags=(--prerelease)
@@ -309,7 +310,10 @@ jobs:
           notes="The Windows installer is unsigned."
           # What an installed app reads to find this release's installer for its platform.
           node apps/desktop/release-metadata.cjs packages "${TAG#v}"
-          assets=(packages/*.dmg packages/*.zip packages/*.deb packages/*.exe packages/latest*.yml)
+          # OpenBorg's signature over each installer an app updates from. The app installs nothing without it, and
+          # the command checks every signature with the public key the app is built with before anything is published.
+          node apps/desktop/update-signature.cjs packages "${TAG#v}"
+          assets=(packages/*.dmg packages/*.zip packages/*.deb packages/*.exe packages/latest*.yml packages/*.zip.sig packages/*.exe.sig packages/*.deb.sig)
           if [[ "$SIGNED" == true ]]; then
             test -f packages/OpenBorg-Linux-key.asc
             compgen -G 'packages/*.deb.asc'

@@ -31,6 +31,8 @@
       "server.cjs",
       "local.cjs",
       "update.cjs",
+      "update-signature.cjs",
+      "update-key.pem",
       "launcher.html",
       "launcher.js",
       "launcher.css",

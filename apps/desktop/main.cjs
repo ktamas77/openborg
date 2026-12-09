@@ -1,11 +1,13 @@
 'use strict'
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, Notification, session, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, session, shell } = require('electron')
+const { readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { answering, startLocal } = require('./local.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
+const { checkDownload, releaseFolder } = require('./update-signature.cjs')
 
 app.enableSandbox()
 const securePreferences = { contextIsolation: true, nodeIntegration: false, sandbox: true }
@@ -149,6 +151,10 @@ app.whenReady().then(() => {
   updates = watchUpdates({
     updater: require('electron-updater').autoUpdater, version: app.getVersion(),
     dialog: askAboutUpdate, notify: notifyAboutUpdate, open: address => shell.openExternal(address), show: showUpdate,
+    verify: ({ downloadedFile, version }) => checkDownload({
+      file: downloadedFile, version, fetch: net.fetch, publicKey: readFileSync(join(__dirname, 'update-key.pem')),
+      folder: releaseFolder(readFileSync(join(process.resourcesPath, 'app-update.yml'), 'utf8'), version),
+    }),
   })
   showUpdate(updates.state())
   openLauncher()

@@ -1,6 +1,6 @@
 'use strict'
 
-const releases = 'https://github.com/ktamas77/openborg/releases'
+const { releases } = require('./update-signature.cjs')
 
 // What the menu item and the launcher button offer in each state.
 function updateLabel(state) {
@@ -13,8 +13,9 @@ function updateLabel(state) {
 // Keeps the installed app current. It checks the official OpenBorg releases, tells the owner when a newer version is
 // out, and downloads and installs it only when they choose to. `show` receives every new state for the menu and the
 // launcher. `dialog` asks the owner and resolves to the button they chose, `notify` shows a system notification, and
-// `open` hands an address to the system browser.
-function watchUpdates({ updater, version, dialog, notify, open, show }) {
+// `open` hands an address to the system browser. `verify` checks a downloaded installer and throws when it may not
+// be installed.
+function watchUpdates({ updater, version, dialog, notify, open, show, verify }) {
   let state = { phase: 'idle' }
   let asked = false // The owner started this check or download, so they hear how it ends.
   let announced // The version a notification has already announced.
@@ -22,13 +23,15 @@ function watchUpdates({ updater, version, dialog, notify, open, show }) {
   const firstLine = error => String(error?.message ?? error).split('\n')[0].slice(0, 300)
 
   updater.autoDownload = false
+  // A download installs only after `verify` accepted it, so quitting the app does not install it by itself.
+  updater.autoInstallOnAppQuit = false
   // Releases carry whole installers and no block maps, so there is nothing to patch from.
   updater.disableDifferentialDownload = true
 
   async function finish() {
     const { response } = await dialog({
       type: 'info', message: `OpenBorg ${state.version} is ready to install`,
-      detail: 'Restart the app to finish updating. Otherwise it installs the next time you quit. Your agents keep running.',
+      detail: 'Restart the app to finish updating, now or later from the OpenBorg menu. Your agents keep running.',
       buttons: ['Restart Now', 'Later'], defaultId: 0, cancelId: 1,
     })
     if (response === 0) updater.quitAndInstall()
@@ -79,13 +82,19 @@ function watchUpdates({ updater, version, dialog, notify, open, show }) {
     const percent = Math.round(progress.percent)
     if (state.phase === 'downloading' && percent !== state.percent) set({ ...state, percent })
   })
-  updater.on('update-downloaded', info => {
+  updater.on('update-downloaded', async info => {
+    // An installer without OpenBorg's signature is not installed, and the owner, who chose to download it, hears why.
+    try {
+      await verify(info)
+    } catch (error) {
+      return void failed(error, true)
+    }
     asked = false
     set({ phase: 'ready', version: info.version })
     void finish()
   })
-  updater.on('error', async error => {
-    const manual = asked
+  updater.on('error', error => void failed(error, asked))
+  async function failed(error, manual) {
     asked = false
     // The current app is untouched, so the owner can try again or install by hand.
     if (state.phase === 'downloading') set({ phase: 'available', version: state.version })
@@ -96,7 +105,7 @@ function watchUpdates({ updater, version, dialog, notify, open, show }) {
       buttons: ['Open Releases Page', 'Close'], defaultId: 1, cancelId: 1,
     })
     if (response === 0) open(releases)
-  })
+  }
 
   // What the menu item and the launcher button do.
   function act() {

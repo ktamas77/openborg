@@ -6,7 +6,7 @@ const test = require('node:test')
 const { updateLabel, watchUpdates } = require('./update.cjs')
 
 // A stand-in for the updater: it records what the app asks for, and the test plays the release's part.
-function setup(answers = []) {
+function setup(answers = [], verify = async () => {}) {
   const updater = Object.assign(new EventEmitter(), {
     calls: [],
     checkForUpdates() { this.calls.push('check'); return this.checked ?? Promise.resolve({}) },
@@ -20,6 +20,7 @@ function setup(answers = []) {
     notify: (notice, click) => seen.notices.push({ ...notice, click }),
     open: address => seen.opened.push(address),
     show: state => seen.states.push(state),
+    verify: async info => { seen.verified = [...seen.verified ?? [], info]; return verify(info) },
   })
   return { updater, updates, seen }
 }
@@ -110,4 +111,32 @@ test('desktop keeps the current app usable when a check or a download fails', as
   assert.deepEqual(seen.opened, ['https://github.com/ktamas77/openborg/releases'])
   assert.deepEqual(updates.state(), { phase: 'available', version: '1.18.0' })
   assert.deepEqual(updater.calls, ['check', 'download'])
+})
+
+test('desktop installs a download only after its signature was checked, and never just because the app quits', async () => {
+  const { updater, updates, seen } = setup(['Update', 'Later'])
+  assert.equal(updater.autoInstallOnAppQuit, false)
+  updater.emit('update-available', { version: '1.18.0' })
+  await updates.act()
+  updater.emit('update-downloaded', { version: '1.18.0', downloadedFile: '/cache/OpenBorg-1.18.0-win-x64.exe' })
+  await settle()
+  assert.deepEqual(seen.verified, [{ version: '1.18.0', downloadedFile: '/cache/OpenBorg-1.18.0-win-x64.exe' }])
+  assert.equal(updates.state().phase, 'ready')
+  assert.match(seen.dialogs.at(-1).detail, /now or later from the OpenBorg menu/)
+})
+
+test('desktop refuses a download without OpenBorg’s signature, says why, and keeps the current version', async () => {
+  const { updater, updates, seen } = setup(['Update', 'Close'], async () => { throw new Error('The download of OpenBorg 1.18.0 does not carry OpenBorg’s signature. Nothing was installed.') })
+  updater.emit('update-available', { version: '1.18.0' })
+  await updates.act()
+  updater.emit('update-downloaded', { version: '1.18.0', downloadedFile: '/cache/OpenBorg-1.18.0-linux-amd64.deb' })
+  await settle()
+  await settle()
+  assert.ok(!updater.calls.includes('install'))
+  assert.deepEqual(updates.state(), { phase: 'available', version: '1.18.0' })
+  const shown = seen.dialogs.at(-1)
+  assert.deepEqual([shown.type, shown.message], ['error', 'Could not update OpenBorg'])
+  assert.match(shown.detail, /^The download of OpenBorg 1\.18\.0 does not carry OpenBorg’s signature\. Nothing was installed\.\n\nThis version keeps working\./)
+  // The menu offers the update again, and choosing it downloads again rather than installing what was refused.
+  assert.equal(updateLabel(updates.state()), 'Update to 1.18.0…')
 })
