@@ -75,6 +75,7 @@ test('the signature is fetched from where the app’s updates are published', ()
   const { releaseFolder } = require('./update-signature.cjs')
   assert.equal(releaseFolder('owner: ktamas77\nrepo: openborg\nprovider: github\n', '1.22.0'), 'https://github.com/ktamas77/openborg/releases/download/v1.22.0')
   assert.equal(releaseFolder('provider: generic\nurl: http://127.0.0.1:4321/\n', '1.22.0'), 'http://127.0.0.1:4321')
+  assert.equal(releaseFolder("provider: 'generic'\nurl: 'http://127.0.0.1:4321'\n", '1.22.0'), 'http://127.0.0.1:4321')
   assert.equal(releaseFolder('', '1.22.0'), 'https://github.com/ktamas77/openborg/releases/download/v1.22.0')
 })
 

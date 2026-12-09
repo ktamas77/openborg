@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { _electron } from 'playwright-core'
@@ -39,7 +39,7 @@ const { privateKey: rehearsalKey, publicKey: rehearsalPublicKey } = generateKeyP
 // Packages the desktop app as the rehearsal app, reading its updates from the local release.
 async function packageApp(output, version, target, feed, keys) {
   await build({
-    projectDir: desktop, publish: 'never', mac: [target],
+    projectDir: desktop, publish: 'never', [{ darwin: 'mac', linux: 'linux', win32: 'win' }[process.platform]]: [target],
     config: {
       appId, extraMetadata: { name, version }, directories: { output },
       files: [...desktopFiles.filter(file => file !== 'update-key.pem'), { from: keys, to: '.', filter: ['update-key.pem'] }],
@@ -51,10 +51,22 @@ async function packageApp(output, version, target, feed, keys) {
   })
 }
 
-// A real update, start to finish, with the updater, the release metadata and macOS's installer all doing their part.
-// It runs on macOS because an unsigned app can update itself there once its signature names what may replace it.
+// How the rehearsal installs the app on each system, and finds what is installed. Linux and Windows install for the
+// whole computer or the signed-in user, so they run only on a disposable CI runner.
+const systems = {
+  // An unsigned app can update itself on macOS once its signature names what may replace it.
+  darwin: { installer: process.arch === 'arm64' ? 'mac-arm64.zip' : 'mac-x64.zip', built: 'dir', release: 'zip' },
+  // The package installs through the first administrator prompt on the PATH, as on a desktop.
+  linux: { installer: 'linux-amd64.deb', built: 'deb', release: 'deb' },
+  windows: { installer: 'win-x64.exe', built: 'nsis', release: 'nsis' },
+}
+const system = systems[process.platform === 'win32' ? 'windows' : process.platform]
+const ci = process.env.GITHUB_ACTIONS === 'true'
+
+// A real update, start to finish, with the updater, the release metadata and the system's installer all doing their part.
 test('the packaged desktop app updates itself from a release and keeps working when a download fails', {
-  timeout: 600_000, skip: process.platform !== 'darwin' && 'The update rehearsal runs on macOS',
+  timeout: 900_000,
+  skip: !system ? 'No update rehearsal for this system' : process.platform !== 'darwin' && !ci && 'The Linux and Windows rehearsals install system-wide and run on CI runners',
 }, async t => {
   const work = await mkdtemp(join(tmpdir(), 'openborg-update-'))
   const release = join(work, 'release')
@@ -66,8 +78,8 @@ test('the packaged desktop app updates itself from a release and keeps working w
     if (!size || (fault === 'unsigned' && file.endsWith('.sig'))) return void response.writeHead(404).end()
     response.writeHead(200, { 'content-length': size })
     const sent = createReadStream(join(release, file))
-    if (file.endsWith('.zip') && fault === 'damaged') sent.once('data', bytes => { bytes[0] ^= 1 })
-    if (file.endsWith('.zip') && fault === 'interrupted') sent.once('data', () => response.destroy())
+    if (file.endsWith(system.installer) && fault === 'damaged') sent.once('data', bytes => { bytes[0] ^= 1 })
+    if (file.endsWith(system.installer) && fault === 'interrupted') sent.once('data', () => response.destroy())
     sent.pipe(response)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -75,35 +87,69 @@ test('the packaged desktop app updates itself from a release and keeps working w
   await mkdir(keys)
   await writeFile(join(keys, 'update-key.pem'), rehearsalPublicKey)
   const feed = 'http://127.0.0.1:' + server.address().port
-  const app = join(work, 'installed', process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'OpenBorg.app')
-  const running = () => {
-    try { return execFileSync('pgrep', ['-f', join(app, 'Contents/MacOS/OpenBorg')], { encoding: 'utf8' }).trim() } catch { return '' }
-  }
+  const quietly = (command, args) => { try { execFileSync(command, args, { stdio: 'ignore' }) } catch { /* Nothing to do. */ } }
+  let app // The installed app: where it is, how to read its version, whether it runs, and how to stop it.
   t.after(async () => {
     await electron?.close().catch(() => {})
     // The updated app starts again on its own, outside this test.
-    try { execFileSync('pkill', ['-f', join(app, 'Contents')]) } catch { /* It is not running. */ }
+    if (app) quietly(...app.stop)
     server.closeAllConnections()
     server.close()
-    // What the rehearsal app and the macOS installer keep outside the work folder.
-    for (const command of [['launchctl', 'remove', appId + '.ShipIt'], ['defaults', 'delete', appId]]) {
-      try { execFileSync(command[0], command.slice(1), { stdio: 'ignore' }) } catch { /* There is nothing to remove. */ }
+    // What the rehearsal app and the system's installer keep outside the work folder.
+    if (process.platform === 'linux') quietly('sudo', ['dpkg', '--purge', name])
+    if (process.platform === 'darwin') {
+      for (const command of [['launchctl', 'remove', appId + '.ShipIt'], ['defaults', 'delete', appId]]) quietly(command[0], command.slice(1))
     }
-    for (const folder of [work, ...['Application Support/' + name, 'Caches/' + name + '-updater', 'Caches/' + appId,
-      'Caches/' + appId + '.ShipIt', 'HTTPStorages/' + appId].map(kept => join(homedir(), 'Library', kept))]) {
-      await rm(folder, { recursive: true, force: true })
+    for (const folder of [work, ...(process.platform !== 'darwin' ? [] : ['Application Support/' + name, 'Caches/' + name + '-updater',
+      'Caches/' + appId, 'Caches/' + appId + '.ShipIt', 'HTTPStorages/' + appId].map(kept => join(homedir(), 'Library', kept)))]) {
+      await rm(folder, { recursive: true, force: true }).catch(() => {})
     }
   })
 
-  await packageApp(join(work, 'installed'), installed, 'dir', feed, keys)
-  // An installer build records where the app's updates come from. This build has no installer, so record it here.
-  await writeFile(join(app, 'Contents/Resources/app-update.yml'), `provider: generic\nurl: ${feed}\nupdaterCacheDirName: ${name}-updater\n`)
-  // macOS replaces an app only with one that meets the running app's own requirement. A released app requires its
-  // publisher's certificate. This unsigned one would require its exact build, so it requires its identity instead.
-  execFileSync('codesign', ['--force', '--sign', '-', '--options', 'runtime', '--entitlements', entitlements,
-    '-r=designated => identifier "' + appId + '"', app])
-  execFileSync('codesign', ['--verify', '--deep', '--strict', app])
-  await packageApp(release, newer, 'zip', feed, keys)
+  // Installs the current version as an owner would.
+  const output = join(work, 'installed')
+  await packageApp(output, installed, system.built, feed, keys)
+  if (process.platform === 'darwin') {
+    const bundle = join(output, process.arch === 'arm64' ? 'mac-arm64' : 'mac', 'OpenBorg.app')
+    // An installer build records where the app's updates come from. This build has no installer, so record it here.
+    await writeFile(join(bundle, 'Contents/Resources/app-update.yml'), `provider: generic\nurl: ${feed}\nupdaterCacheDirName: ${name}-updater\n`)
+    // macOS replaces an app only with one that meets the running app's own requirement. A released app requires its
+    // publisher's certificate. This unsigned one would require its exact build, so it requires its identity instead.
+    execFileSync('codesign', ['--force', '--sign', '-', '--options', 'runtime', '--entitlements', entitlements,
+      '-r=designated => identifier "' + appId + '"', bundle])
+    execFileSync('codesign', ['--verify', '--deep', '--strict', bundle])
+    const executable = join(bundle, 'Contents/MacOS/OpenBorg')
+    app = {
+      executable, stop: ['pkill', ['-f', join(bundle, 'Contents')]],
+      version: async () => (await readFile(join(bundle, 'Contents/Info.plist'), 'utf8')).match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)/)[1],
+    }
+  } else if (process.platform === 'linux') {
+    execFileSync('sudo', ['dpkg', '-i', join(output, `OpenBorg-${installed}-${system.installer}`)], { stdio: 'inherit' })
+    const files = execFileSync('dpkg', ['-L', name], { encoding: 'utf8' }).split('\n')
+    const executable = files.find(file => new RegExp(`^/opt/[^/]+/(${name}|openborg|OpenBorg)$`).test(file))
+    assert.ok(executable, 'The package installs the app under /opt:\n' + files.join('\n'))
+    app = {
+      executable, stop: ['pkill', ['-f', dirname(executable) + '/']],
+      version: async () => execFileSync('dpkg-query', ['-W', '-f=${Version}', name], { encoding: 'utf8' }).trim(),
+    }
+  } else {
+    const folder = join(work, 'program')
+    execFileSync(join(output, `OpenBorg-${installed}-${system.installer}`), ['/S', '/D=' + folder])
+    const executable = join(folder, 'OpenBorg.exe')
+    const powershell = command => execFileSync('powershell', ['-NoProfile', '-Command', command], { encoding: 'utf8' }).trim()
+    app = {
+      executable, stop: ['powershell', ['-NoProfile', '-Command', `Get-Process | Where-Object { $_.Path -like '${folder}\\*' } | Stop-Process -Force`]],
+      // Windows numbers a version with four parts.
+      version: async () => powershell(`(Get-Item -LiteralPath '${executable}').VersionInfo.ProductVersion`).split('.').slice(0, 3).join('.'),
+      running: () => powershell(`Get-Process | Where-Object { $_.Path -eq '${executable}' } | Select-Object -ExpandProperty Id`),
+    }
+  }
+  assert.equal(await app.version(), installed)
+  const running = () => {
+    if (app.running) return app.running()
+    try { return execFileSync('pgrep', ['-f', app.executable], { encoding: 'utf8' }).trim() } catch { return '' }
+  }
+  await packageApp(release, newer, system.release, feed, keys)
   // The release publishes installers for every platform. This Mac only reads its own.
   for (const other of ['mac-arm64.zip', 'mac-x64.zip', 'win-x64.exe', 'linux-amd64.deb']) {
     await writeFile(join(release, `OpenBorg-${newer}-${other}`), 'Not built in this rehearsal.', { flag: 'wx' }).catch(() => {})
@@ -112,7 +158,17 @@ test('the packaged desktop app updates itself from a release and keeps working w
   signRelease(release, newer, rehearsalKey)
 
   const profile = join(work, 'profile')
-  electron = await _electron.launch({ executablePath: join(app, 'Contents/MacOS/OpenBorg'), args: ['--user-data-dir=' + profile] })
+  // On Linux the updater installs the package through the first administrator prompt it finds on the PATH. Here it
+  // says yes, as the owner would, through the password-free sudo of a CI runner.
+  const linux = process.platform === 'linux'
+  if (linux) {
+    await mkdir(join(work, 'bin'))
+    await writeFile(join(work, 'bin', 'pkexec'), '#!/bin/sh\n[ "$1" = --disable-internal-agent ] && shift\nexec sudo -n "$@"\n', { mode: 0o755 })
+  }
+  electron = await _electron.launch({
+    executablePath: app.executable, args: ['--user-data-dir=' + profile, ...(linux ? ['--no-sandbox'] : [])],
+    env: { ...process.env, ...(linux ? { PATH: join(work, 'bin') + ':' + process.env.PATH } : {}) },
+  })
   const launcher = await electron.firstWindow()
   // What the updater says while it works, to explain a step that does not finish.
   const said = []
@@ -155,7 +211,7 @@ test('the packaged desktop app updates itself from a release and keeps working w
   await answered('an interrupted download to be reported')
   assert.deepEqual(await asked(), [`OpenBorg ${newer} is available`, 'Could not update OpenBorg'])
   await offered(`Update to ${newer}…`)
-  assert.match(await readFile(join(app, 'Contents/Info.plist'), 'utf8'), new RegExp(`<string>${installed.replaceAll('.', '\\.')}</string>`))
+  assert.equal(await app.version(), installed)
 
   // A whole download that the release did not sign is not installed either, though its digest matches.
   fault = 'unsigned'
@@ -163,7 +219,8 @@ test('the packaged desktop app updates itself from a release and keeps working w
   await answered('an unsigned download to be refused', 240_000)
   assert.deepEqual(await asked(), [`OpenBorg ${newer} is available`, 'Could not update OpenBorg'])
   await offered(`Update to ${newer}…`)
-  assert.match(await electron.evaluate(() => globalThis.rehearsal.details.at(-1)), new RegExp(`^OpenBorg ${newer.replaceAll('.', '\\.')} was published without a signature for OpenBorg-${newer.replaceAll('.', '\\.')}-mac-(arm64|x64)\\.zip\\. Nothing was installed\\.`))
+  const refusal = `OpenBorg ${newer} was published without a signature for OpenBorg-${newer}-${system.installer}. Nothing was installed.`
+  assert.ok((await electron.evaluate(() => globalThis.rehearsal.details.at(-1))).startsWith(refusal), 'The owner hears why')
 
   // The whole download is checked, handed to macOS, and waits for the owner.
   fault = undefined
@@ -177,6 +234,5 @@ test('the packaged desktop app updates itself from a release and keeps working w
   const closed = electron.waitForEvent('close')
   await choose('Restart Now').catch(() => {}) // The app may quit before it answers.
   await closed
-  await waitFor(async () => (await readFile(join(app, 'Contents/Info.plist'), 'utf8')).includes(`<string>${newer}</string>`) && running(),
-    'the new version to be installed and started', 120_000)
+  await waitFor(async () => await app.version() === newer && running(), 'the new version to be installed and started', 180_000)
 })

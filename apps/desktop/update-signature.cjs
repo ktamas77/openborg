@@ -40,7 +40,7 @@ function checkInstaller(file, version, signature, publicKey) {
 // Where an update's installer and its signature are published, from the updater settings the app was built with:
 // the GitHub release of that version, or the folder of a plain web server.
 function releaseFolder(settings, version) {
-  const generic = /^provider: generic$/m.test(settings) && settings.match(/^url: (\S+)$/m)
+  const generic = /^provider: ['"]?generic['"]?$/m.test(settings) && settings.match(/^url: ['"]?([^'"\s]+)['"]?$/m)
   return generic ? generic[1].replace(/\/+$/, '') : `${releases}/download/v${version}`
 }
 
