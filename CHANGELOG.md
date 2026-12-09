@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.17.1
+
+- Fix chat failing with **Request failed** after an upgrade from 1.6.0 through 1.9.0 to 1.10.0 or later. Task limits, checklists, and questions added database columns without raising the schema version, so a database that 1.6.0 through 1.9.0 had marked as version 15 never got them and every task and conversation request failed. The schema version now follows the schema itself, and starting 1.17.1 adds the missing columns. A new installation was not affected.
+
 ## 1.17.0
 
 - Start a stopped local OpenBorg from the desktop app. When nothing answers at a local address such as `http://localhost:4080`, the app looks for the Docker Compose installation published on that port, starts its services, waits until it answers, and opens the workspace. You no longer run `docker compose start` first. Agent computers stay as you left them, and OpenBorg starts one when its agent has work.

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import pg, { type PoolClient } from 'pg'
 import { providerIds } from './providers.ts'
 
@@ -20,18 +21,7 @@ export async function transaction<T>(action: (client: PoolClient) => Promise<T>)
   }
 }
 
-// Advance this version when the schema DDL changes.
-const schemaVersion = 15
-
-export async function migrate() {
-  const client = await db.connect()
-  try {
-    await client.query('BEGIN')
-    await client.query('SELECT pg_advisory_xact_lock(4107200)')
-    await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY)')
-    const applied = await client.query('SELECT version FROM schema_migrations WHERE version=$1', [schemaVersion])
-    if (!applied.rowCount) {
-      await client.query(`
+const schema = `
       CREATE TABLE IF NOT EXISTS agents (
         id uuid PRIMARY KEY, name text NOT NULL, instructions text NOT NULL,
         model text NOT NULL, resolution text NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
@@ -263,7 +253,21 @@ export async function migrate() {
       CREATE TABLE IF NOT EXISTS passkey_challenges (
         id uuid PRIMARY KEY, guard text NOT NULL, challenge text NOT NULL, expires_at timestamptz NOT NULL
       );
-      `)
+`
+
+// The version is derived from the DDL, so any change to it runs it again on a database that applied an earlier one.
+// Every statement must stay idempotent. Through 1.17.0 the version was a hand-kept number, and 1.10.0 added columns under 15.
+export const schemaVersion = createHash('sha256').update(schema).digest().readUInt32BE(0) & 0x7fffffff
+
+export async function migrate() {
+  const client = await db.connect()
+  try {
+    await client.query('BEGIN')
+    await client.query('SELECT pg_advisory_xact_lock(4107200)')
+    await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version int PRIMARY KEY)')
+    const applied = await client.query('SELECT version FROM schema_migrations WHERE version=$1', [schemaVersion])
+    if (!applied.rowCount) {
+      await client.query(schema)
       await client.query('INSERT INTO schema_migrations (version) VALUES ($1)', [schemaVersion])
     }
     const providers = providerIds.map(provider => `'${provider}'`).join(', ')

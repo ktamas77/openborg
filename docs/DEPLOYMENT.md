@@ -354,6 +354,8 @@ Backup requires Docker to confirm that agents are stopped and list their volumes
 
 Record the current commit and take a backup before deploying. Fetch and check out the published commit you intend to run, then rebuild the same Compose services with the same ingress configuration. Existing `.env`, database, home, and workspace volumes remain in place. Agents pick up a new guest image when restarted.
 
+If you upgraded from 1.6.0 through 1.9.0 to a release from 1.10.0 through 1.17.0 and the workspace answers every message with **Request failed**, upgrade to 1.17.1. Those releases skipped the database columns added since 1.9.0, and 1.17.1 adds them when it starts. No data was lost.
+
 If you upgrade from a version without **Files**, restart each running agent to install the workspace transfer helper. The existing workspace and Chromium profile remain attached.
 
 
