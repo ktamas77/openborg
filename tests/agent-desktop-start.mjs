@@ -32,6 +32,11 @@ try {
   const size = desktop('xdotool search --onlyvisible --class chromium getwindowgeometry | sed -n "s/.*Geometry: //p" | head -1').split('x').map(Number)
   assert.equal(size[0], width, 'The browser fills the width of the screen')
   assert.ok(size[1] >= height * 0.9, 'The browser fills the height of the screen: ' + size.join('x'))
+  // The browser started once the window manager was there, not when the wait ran out.
+  const age = program => Number(docker('exec', name, 'sh', '-c', 'ps -o etimes= -p "$(pgrep -o -x ' + program + ')"'))
+  const [screen, windowManager, browser] = ['Xvfb', 'xfwm4', 'chromium'].map(age)
+  assert.ok(browser <= windowManager, `The browser started ${windowManager - browser} s before the window manager`)
+  assert.ok(screen - browser < 15, `The browser started ${screen - browser} s after the screen, so the wait ran out`)
 } finally {
   try { docker('rm', '-f', name) } catch { /* It never started. */ }
   rmSync(folder, { recursive: true, force: true })

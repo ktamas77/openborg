@@ -8,7 +8,7 @@ FROM node:24-trixie-slim@sha256:4d00acb4bcc42c454c4eb801526f7ad7f772ea3bd4fd168c
 LABEL org.openborg.image=agent
 RUN apt-get update && apt-get install -y --no-install-recommends \
     chromium ca-certificates curl dbus-x11 git imagemagick procps socat tini \
-    x11vnc xauth xdotool xfce4 xfce4-terminal xsel xvfb \
+    x11-utils x11vnc xauth xdotool xfce4 xfce4-terminal xsel xvfb \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 1100 workspace \
     && useradd -u 1101 -m -g workspace -s /bin/bash borgdesk \
