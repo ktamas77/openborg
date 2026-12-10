@@ -226,3 +226,17 @@ test('the usage log keeps the newest thousand calls', () => {
   assert.equal(store.state().usage.length, 1000)
   assert.equal(store.usage(2000).length, 1000)
 })
+
+test('refused calls that push counted calls out of the log do not free a key’s daily allowance', () => {
+  const store = memoryStore()
+  store.add({ name: 'Capped', provider: 'xai', secret: 'xai-key-00001', dailyLimit: 3 })
+  const key = store.keyFor(agent, 'xai')
+  for (let index = 0; index < 3; index++) assert.ok(store.use(key, agent))
+  for (let index = 0; index < 1005; index++) assert.equal(store.use(key, agent), undefined)
+  assert.equal(store.list()[0].today, 3)
+  assert.equal(store.use(key, agent), undefined, 'Still over the limit once the counted calls left the log')
+  // A limit above the log size still counts every call.
+  store.change(key.id, { dailyLimit: 5000 })
+  for (let index = 0; index < 1200; index++) store.use(store.keyFor(agent, 'xai'), agent)
+  assert.equal(store.list()[0].today, 1203)
+})

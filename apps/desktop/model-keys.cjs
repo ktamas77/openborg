@@ -25,10 +25,11 @@ const managerVariables = ['OPENBORG_CLOUD_SETTINGS', 'OPENBORG_SETTINGS_TOKEN', 
 
 // The usage log keeps the newest calls only.
 const usageEntries = 1000
-const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+// A day on this computer's clock, the unit of a daily limit.
+const dayOf = date => date.getFullYear() + '-' + (date.getMonth() + 1) + '-' + date.getDate()
 
 function emptyState() {
-  return { keys: [], bindings: {}, usage: [], tokens: { settings: randomBytes(32).toString('hex'), relay: randomBytes(32).toString('hex') } }
+  return { keys: [], bindings: {}, usage: [], counts: {}, tokens: { settings: randomBytes(32).toString('hex'), relay: randomBytes(32).toString('hex') } }
 }
 
 // The state lives in one file, encrypted with the operating system's keychain (Electron's safeStorage).
@@ -37,14 +38,15 @@ function openStore(file, { read, write, encrypt, decrypt }) {
   try {
     state = JSON.parse(decrypt(read(file)))
     state.usage ??= []
+    state.counts ??= {}
   } catch (failure) {
     if (failure?.code !== 'ENOENT') throw new Error('The model keys could not be read. ' + (failure?.message ?? ''))
     state = emptyState()
   }
   const save = () => write(file, encrypt(JSON.stringify(state)))
   const trim = () => { if (state.usage.length > usageEntries) state.usage.splice(0, state.usage.length - usageEntries) }
-  // Calls that went to the provider today, by this computer's clock. Refused calls do not count.
-  const usedToday = (id, now) => state.usage.filter(entry => entry.key === id && entry.status !== 'limit' && sameDay(new Date(entry.at), now)).length
+  // Calls sent to the provider today, by this computer's clock. Refused calls do not count.
+  const usedToday = (id, now) => state.counts[id]?.day === dayOf(now) ? state.counts[id].count : 0
   const find = id => state.keys.find(key => key.id === id)
   return {
     state: () => state,
@@ -75,6 +77,9 @@ function openStore(file, { read, write, encrypt, decrypt }) {
         trim()
         return undefined
       }
+      // The count lives apart from the log, so trimming the log never frees a key's allowance.
+      const day = dayOf(now)
+      state.counts[key.id] = { day, count: (state.counts[key.id]?.day === day ? state.counts[key.id].count : 0) + 1 }
       const entry = { at: now.toISOString(), key: key.id, agent, provider: key.provider, status: 'sent' }
       state.usage.push(entry)
       trim()
@@ -89,6 +94,7 @@ function openStore(file, { read, write, encrypt, decrypt }) {
     },
     remove(id) {
       state.keys = state.keys.filter(key => key.id !== id)
+      delete state.counts[id]
       for (const choices of Object.values(state.bindings)) {
         for (const [provider, key] of Object.entries(choices)) if (key === id) delete choices[provider]
       }
