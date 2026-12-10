@@ -3,11 +3,13 @@ import type { Provider } from './providers.ts'
 
 // OpenBorg Cloud runs this project on machines it provisions. It keeps provider keys itself:
 // the dispatcher sends model calls through its relay, and the owner picks a shared key per agent.
+// The OpenBorg desktop app does the same for an OpenBorg in Docker on its own computer.
 // Without these settings OpenBorg uses its own provider keys and none of this code runs.
 export type ManagedRoute = { base: string; key: string }
 type Environment = Record<string, string | undefined>
 
-const loopback = new Set(['localhost', '127.0.0.1', '[::1]'])
+// The Docker host is where the desktop app listens for the containers. The traffic stays on this computer.
+const local = new Set(['localhost', '127.0.0.1', '[::1]', 'host.docker.internal'])
 
 function endpoint(env: Environment, urlName: string, tokenName: string): ManagedRoute | undefined {
   const url = env[urlName]?.trim()
@@ -15,7 +17,7 @@ function endpoint(env: Environment, urlName: string, tokenName: string): Managed
   if (!url && !key) return
   if (!url || !key) throw new Error('Set both ' + urlName + ' and ' + tokenName + ', or neither')
   const parsed = URL.parse(url)
-  if (!parsed || !(parsed.protocol === 'https:' || parsed.protocol === 'http:' && loopback.has(parsed.hostname)) ||
+  if (!parsed || !(parsed.protocol === 'https:' || parsed.protocol === 'http:' && local.has(parsed.hostname)) ||
       parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error('Set ' + urlName + ' to an HTTPS URL without credentials or a query')
   }
@@ -24,6 +26,8 @@ function endpoint(env: Environment, urlName: string, tokenName: string): Managed
 
 export const managedRelay = (env: Environment = process.env) => endpoint(env, 'OPENBORG_CLOUD_RELAY', 'OPENBORG_RELAY_TOKEN')
 export const managedSettings = (env: Environment = process.env) => endpoint(env, 'OPENBORG_CLOUD_SETTINGS', 'OPENBORG_SETTINGS_TOKEN')
+// Who keeps the keys, for the owner to read: OpenBorg Cloud, or the desktop app on this computer.
+export const keyManager = (env: Environment = process.env) => env.OPENBORG_KEY_MANAGER === 'desktop' ? 'desktop' : 'cloud'
 
 export function relayRoute(relay: ManagedRoute | undefined, agent: string, provider: Provider): ManagedRoute | undefined {
   return relay && { base: relay.base + '/' + agent + '/' + provider, key: relay.key }

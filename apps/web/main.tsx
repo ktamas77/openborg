@@ -131,20 +131,22 @@ function ManagePasskeys({ close }: { close: () => void }) {
   </dialog>
 }
 
-// OpenBorg Cloud keeps provider keys for its machines. Self-hosted installations never enable this.
-let managedSetup: Promise<{ sharedKeys: boolean }> | undefined
-function useSharedKeys() {
-  const [enabled, setEnabled] = useState(false)
+// OpenBorg Cloud keeps provider keys for its machines, and the desktop app for an OpenBorg on its own computer. An
+// installation that uses the provider keys in its .env never enables this.
+type KeyManager = 'cloud' | 'desktop'
+let managedSetup: Promise<{ sharedKeys: boolean; keyManager?: KeyManager }> | undefined
+function useSharedKeys(): KeyManager | undefined {
+  const [manager, setManager] = useState<KeyManager>()
   useEffect(() => {
     let current = true
-    managedSetup ??= api<{ sharedKeys: boolean }>('/managed').catch(() => {
+    managedSetup ??= api<{ sharedKeys: boolean; keyManager?: KeyManager }>('/managed').catch(() => {
       managedSetup = undefined
       return { sharedKeys: false }
     })
-    void managedSetup.then(result => { if (current) setEnabled(result.sharedKeys) })
+    void managedSetup.then(result => { if (current) setManager(result.sharedKeys ? result.keyManager ?? 'cloud' : undefined) })
     return () => { current = false }
   }, [])
-  return enabled
+  return manager
 }
 
 function ModelFields({ agent }: { agent?: Agent }) {
@@ -214,7 +216,7 @@ function ModelFields({ agent }: { agent?: Agent }) {
   </>
 }
 
-function SharedKeyPicker({ agent }: { agent: Agent }) {
+function SharedKeyPicker({ agent, manager }: { agent: Agent; manager: KeyManager }) {
   type SharedKey = { id: string; name: string; provider: string; selected: boolean }
   const [keys, setKeys] = useState<SharedKey[]>([])
   const [busy, setBusy] = useState(true)
@@ -241,7 +243,7 @@ function SharedKeyPicker({ agent }: { agent: Agent }) {
       } catch { setError('Could not update the agent key.') }
       finally { setBusy(false) }
     }}>
-      <option value="">{busy ? 'Loading…' : choices.length ? 'No key assigned' : 'Share a key with this computer in OpenBorg Cloud'}</option>
+      <option value="">{busy ? 'Loading…' : choices.length ? 'No key assigned' : manager === 'desktop' ? 'Add a key in the desktop app: OpenBorg → Model keys' : 'Share a key with this computer in OpenBorg Cloud'}</option>
       {choices.map(key => <option key={key.id} value={key.id}>{key.name}</option>)}
     </select>
     {error && <span role="alert" className="error">{error}</span>}
@@ -269,7 +271,7 @@ function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; s
     }}>
       <h2 id="model-title">Agent model</h2>
       <ModelFields agent={agent} />
-      {sharedKeys && <SharedKeyPicker agent={agent} />}
+      {sharedKeys && <SharedKeyPicker agent={agent} manager={sharedKeys} />}
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={pending}>Save model</button></div>
     </form>

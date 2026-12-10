@@ -25,7 +25,7 @@ import { proposeAgentName } from './agent-name.ts'
 import { db, migrate } from './db.ts'
 import { teamActivity, teamRecipients, transferToAgent } from './teamwork.ts'
 import { runtime, RuntimeError } from './runtime.ts'
-import { managedRelay, relayRoute } from './managed-cloud.ts'
+import { keyManager, managedRelay, relayRoute } from './managed-cloud.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
 import { maintainVaultAudit, vaultAuditRetentionDays } from './audit-retention.ts'
 import { failureText, logChanged, logCleared, logService, systemLog } from './system-log.ts'
@@ -254,6 +254,10 @@ async function execute(run: Run) {
       // Cancellation and shutdown were handled above, so an aborted signal here is the time limit.
       limitReached = signal.aborted ? 'minutes' : failure instanceof TaskTurnLimit ? 'turns' : undefined
       error = limitReached === 'minutes' ? limitMessage('minutes', limits.minutes)
+        : relay && keyManager() === 'desktop' && (failure instanceof Anthropic.APIConnectionError || failure instanceof OpenAI.APIConnectionError || failure instanceof TypeError && failure.message === 'fetch failed')
+          ? 'Open the OpenBorg desktop app. It keeps the model keys for this OpenBorg.'
+        : relay && (failure instanceof Anthropic.APIError || failure instanceof OpenAI.APIError || failure instanceof GeminiAPIError) && failure.status === 403
+          ? 'Choose a ' + providerNames[run.provider] + ' key for this agent in its model settings.'
         : failure instanceof Anthropic.APIError || failure instanceof OpenAI.APIError || failure instanceof GeminiAPIError ? providerNames[run.provider] + ' API request failed' + (failure.status ? ' (HTTP ' + failure.status + ')' : '')
         : failure instanceof RuntimeError || failure instanceof TaskTurnLimit ? failure.message
         : failure instanceof Error && /^(Set (ANTHROPIC|OPENAI|XAI|GEMINI|OPENROUTER|OPENBORG_COMPATIBLE)|Claude reached|(OpenAI(?:-compatible)?|xAI|Gemini|OpenRouter) (reached|did not complete))/.test(failure.message) ? failure.message

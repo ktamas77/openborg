@@ -32,7 +32,7 @@ import { readCatalog, requestCatalogRefresh } from './catalog-store.ts'
 import { desktopDownloads } from './desktop-downloads.ts'
 import { slackRoutes } from './slack-events.ts'
 import { slackWorkspaceRoutes } from './slack-workspaces.ts'
-import { managedSettings, sharedKeys, SharedKeysError } from './managed-cloud.ts'
+import { keyManager, managedSettings, sharedKeys, SharedKeysError } from './managed-cloud.ts'
 import { failureText, logChanged, logCleared, logFolder, logService, readSystemLog, sparing, systemLog } from './system-log.ts'
 
 // Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
@@ -394,7 +394,7 @@ async function cloudKeys(value: string, change?: { key: string; remove: boolean 
     throw failure
   }
 }
-app.get('/api/managed', () => ({ sharedKeys: !!managed }))
+app.get('/api/managed', () => ({ sharedKeys: !!managed, keyManager: keyManager() }))
 app.get<{ Params: { id: string } }>('/api/agents/:id/cloud-keys', request => cloudKeys(request.params.id))
 app.post<{ Params: { id: string } }>('/api/agents/:id/cloud-keys', request =>
   cloudKeys(request.params.id, z.object({ key: z.uuid(), remove: z.boolean() }).parse(request.body)))

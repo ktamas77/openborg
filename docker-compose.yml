@@ -65,6 +65,8 @@ services:
 
   api:
     <<: *application
+    # Where the desktop app listens when it keeps the model keys. Docker Desktop and OrbStack name it already.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     environment:
       DATABASE_URL: &database "postgres://openborg:${POSTGRES_PASSWORD}@db:5432/openborg"
       RUNTIME_TOKEN: ${RUNTIME_OWNER_TOKEN}
@@ -77,6 +79,7 @@ services:
       OPENBORG_GOOGLE_CLIENT_SECRET: ${OPENBORG_GOOGLE_CLIENT_SECRET:-}
       OPENBORG_CLOUD_SETTINGS: ${OPENBORG_CLOUD_SETTINGS:-}
       OPENBORG_SETTINGS_TOKEN: ${OPENBORG_SETTINGS_TOKEN:-}
+      OPENBORG_KEY_MANAGER: ${OPENBORG_KEY_MANAGER:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-6}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6.2-sol}
       XAI_MODEL: ${XAI_MODEL:-grok-4.7}
@@ -104,6 +107,8 @@ services:
 
   dispatcher:
     <<: *application
+    # Where the desktop app listens when it keeps the model keys. Docker Desktop and OrbStack name it already.
+    extra_hosts: ["host.docker.internal:host-gateway"]
     command: ["node", "apps/control/dispatcher.ts"]
     stop_grace_period: 40s
     volumes:
@@ -116,6 +121,7 @@ services:
       OPENBORG_VAULT_AUDIT_RETENTION_DAYS: ${OPENBORG_VAULT_AUDIT_RETENTION_DAYS:-}
       OPENBORG_CLOUD_RELAY: ${OPENBORG_CLOUD_RELAY:-}
       OPENBORG_RELAY_TOKEN: ${OPENBORG_RELAY_TOKEN:-}
+      OPENBORG_KEY_MANAGER: ${OPENBORG_KEY_MANAGER:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENBORG_SLACK_SIGNING_SECRET: ${OPENBORG_SLACK_SIGNING_SECRET:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
