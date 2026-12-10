@@ -1,6 +1,6 @@
 'use strict'
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, safeStorage, session, shell, Tray } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, safeStorage, session, shell, systemPreferences, Tray } = require('electron')
 const { createServer } = require('node:http')
 const { readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
@@ -111,27 +111,69 @@ const fromKeys = event => keysWindow && event.sender === keysWindow.webContents
 
 const confirm = async options => (await dialog.showMessageBox(keysWindow, { type: 'question', noLink: true, defaultId: 0, cancelId: 1, ...options })).response === 0
 
+// Linux without a keyring: the file is readable by this user only, as the .env file was, but not encrypted.
+const hasKeychain = () => process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'
+const touchIdAvailable = () => process.platform === 'darwin' && systemPreferences.canPromptTouchID()
+
+// Keys go into an unencrypted file only once the owner agrees.
+async function allowPlainStorage() {
+  if (hasKeychain() || keys().state().plainAccepted) return
+  if (!await confirm({ message: 'Keep the model keys without encryption?', buttons: ['Keep them', 'Cancel'],
+    detail: 'This computer has no keyring, so the keys go into a file only your user can read, as in the .env file, but unencrypted. Install GNOME Keyring or KWallet and restart the app to encrypt them.' })) {
+    throw new Error('Nothing was saved. Install a keyring to encrypt the keys, or agree to keep them unencrypted.')
+  }
+  keys().set('plainAccepted', true)
+}
+
+// With Touch ID turned on, changing, deleting or moving keys asks for it first.
+async function ownerPresent(reason) {
+  if (!keys().state().touchId) return
+  try {
+    await systemPreferences.promptTouchID(reason)
+  } catch {
+    throw new Error('Touch ID did not confirm it, so nothing changed.')
+  }
+}
+
 const keyActions = {
   state: () => ({
-    keys: keys().list(), installation: keys().state().installation, problem: keyProblem,
-    // Linux without a keyring: the file is readable by this user only, as the .env file was, but not encrypted.
-    keychain: process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text',
-    openAtLogin: login.enabled(),
+    keys: keys().list(), usage: keys().usage(30), installation: keys().state().installation, problem: keyProblem,
+    keychain: hasKeychain(), openAtLogin: login.enabled(),
+    touchId: touchIdAvailable() ? keys().state().touchId === true : undefined,
   }),
+  async touchId(on) {
+    if (!touchIdAvailable()) throw new Error('This Mac cannot use Touch ID.')
+    // Turning it off needs Touch ID too, and turning it on shows that it works.
+    try {
+      await systemPreferences.promptTouchID(on ? 'ask for Touch ID before model keys change' : 'stop asking for Touch ID')
+    } catch {
+      throw new Error('Touch ID did not confirm it, so nothing changed.')
+    }
+    keys().set('touchId', on === true)
+  },
   login(on) {
     login.set(on === true)
     updateTray()
   },
-  add: key => { keys().add(key) },
-  change: (id, changes) => { keys().change(id, { name: changes?.name, secret: changes?.secret, endpoint: changes?.endpoint }) },
+  async add(key) {
+    await allowPlainStorage()
+    keys().add(key)
+  },
+  async change(id, changes) {
+    await ownerPresent('change a model key')
+    keys().change(id, { name: changes?.name, secret: changes?.secret, endpoint: changes?.endpoint, dailyLimit: changes?.dailyLimit })
+  },
   async remove(id) {
     const key = keys().list().find(item => item.id === id)
+    if (key) await ownerPresent('delete the model key ' + key.name)
     if (key && await confirm({ message: 'Delete the key ' + key.name + '?', detail: 'Agents that use it switch to the first other ' + providers[key.provider].name + ' key. This cannot be undone.', buttons: ['Delete', 'Cancel'] })) keys().remove(id)
   },
   async connect(port) {
     await serveBridge()
     if (keyProblem) throw new Error(keyProblem)
     if (!/^[0-9]{1,5}$/.test(String(port))) throw new Error('Enter the port OpenBorg uses, such as 4080.')
+    await ownerPresent('move the model keys of OpenBorg into this app')
+    await allowPlainStorage()
     const install = await localInstall(String(port))
     if (!install) throw new Error('No running OpenBorg in Docker uses port ' + port + ' on this computer. Start it first.')
     if (!await confirm({ message: 'Keep the model keys of the OpenBorg in ' + install.folder + '?',
@@ -152,6 +194,7 @@ const keyActions = {
     if (!installation || !await confirm({ message: 'Give the keys back to the OpenBorg in ' + installation.folder + '?',
       detail: 'The first key of each provider goes back into its .env file, and OpenBorg uses those keys for every agent. OpenBorg restarts its API and dispatcher.',
       buttons: ['Give them back', 'Cancel'] })) return
+    await ownerPresent('give the model keys back to OpenBorg')
     const install = await localInstall(installation.port)
     if (!install || install.folder !== installation.folder) throw new Error('Start the OpenBorg on port ' + installation.port + ' first.')
     const text = readFileSync(join(install.folder, '.env'), 'utf8')

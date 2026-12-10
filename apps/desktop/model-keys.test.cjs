@@ -124,7 +124,7 @@ test('OpenBorg lists and chooses keys, and its model calls reach the provider wi
 test('an OpenAI-compatible key carries its endpoint, and may have no key at all', () => {
   const store = memoryStore()
   const ollama = store.add({ name: 'Ollama', provider: 'compatible', secret: '', endpoint: 'http://localhost:11434/v1/' })
-  assert.deepEqual(store.list(), [{ id: ollama, name: 'Ollama', provider: 'compatible', ending: '', endpoint: 'http://localhost:11434/v1' }])
+  assert.deepEqual(store.list(), [{ id: ollama, name: 'Ollama', provider: 'compatible', ending: '', endpoint: 'http://localhost:11434/v1', today: 0 }])
   store.add({ name: 'Hosted', provider: 'compatible', secret: 'sk-hosted-1234', endpoint: 'https://models.example/v1' })
   // A key goes only over HTTPS or to this computer, and the address is a plain base URL.
   for (const endpoint of ['http://models.example/v1', 'ftp://localhost/v1', 'https://user:pass@models.example/v1', 'https://models.example/v1?key=1', 'models']) {
@@ -180,4 +180,49 @@ test('compatible model calls go to the endpoint of the chosen key, with its key 
   store.remove(keyed)
   assert.equal((await call('v1/responses')).status, 403)
   assert.equal(seen.length, 2)
+})
+
+test('the app logs each model call and stops a key at its daily limit, counting by this computer’s day', async t => {
+  const files = new Map()
+  const store = memoryStore(files)
+  const key = store.add({ name: 'Capped', provider: 'openai', secret: 'sk-capped-0001', dailyLimit: 2 })
+  assert.throws(() => store.add({ name: 'Bad', provider: 'openai', secret: 'sk-bad-00001', dailyLimit: 1.5 }), /daily limit/)
+  assert.throws(() => store.add({ name: 'Bad', provider: 'openai', secret: 'sk-bad-00001', dailyLimit: -1 }), /daily limit/)
+  const provider = createServer((req, res) => req.resume().on('end', () => res.writeHead(200, { 'content-type': 'application/json' }).end('{}')))
+  await new Promise(resolve => provider.listen(0, '127.0.0.1', resolve))
+  const app = createServer(keyServer(store, { upstreams: { openai: 'http://127.0.0.1:' + provider.address().port + '/v1/responses' } }))
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve))
+  t.after(() => { app.close(); provider.close() })
+  const call = () => fetch('http://127.0.0.1:' + app.address().port + '/relay/' + agent + '/openai/v1/responses', {
+    method: 'POST', body: '{}', headers: { authorization: 'Bearer ' + store.state().tokens.relay, 'content-type': 'application/json' },
+  })
+  assert.equal((await call()).status, 200)
+  assert.equal((await call()).status, 200)
+  const refused = await call()
+  assert.equal(refused.status, 402)
+  assert.match((await refused.json()).error, /daily limit of 2 requests/)
+  assert.deepEqual(store.usage().map(entry => [entry.name, entry.agent, entry.provider, entry.status]),
+    [['Capped', agent, 'openai', 'limit'], ['Capped', agent, 'openai', 200], ['Capped', agent, 'openai', 200]])
+  assert.equal(store.list()[0].today, 2, 'A refused call does not count')
+  // The log is saved encrypted with the keys, and a new day starts a new count.
+  assert.equal(memoryStore(files).usage().length, 3)
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
+  assert.equal(store.list(tomorrow)[0].today, 0)
+  assert.ok(store.use(store.keyFor(agent, 'openai'), agent, tomorrow))
+  // Raising the limit lets the key work again today; 0 removes it.
+  store.change(key, { dailyLimit: 0 })
+  assert.equal(store.list()[0].dailyLimit, undefined)
+  assert.equal((await call()).status, 200)
+  // A deleted key keeps its log entries, under a plain name.
+  store.remove(key)
+  assert.equal(store.usage()[0].name, 'Deleted key')
+})
+
+test('the usage log keeps the newest thousand calls', () => {
+  const store = memoryStore()
+  store.add({ name: 'Busy', provider: 'xai', secret: 'xai-key-00001' })
+  const key = store.keyFor(agent, 'xai')
+  for (let index = 0; index < 1005; index++) store.use(key, agent)
+  assert.equal(store.state().usage.length, 1000)
+  assert.equal(store.usage(2000).length, 1000)
 })

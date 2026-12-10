@@ -194,7 +194,10 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   })
   const { electron, launcher, profile } = await openLauncher(t)
   // The owner confirms each change in a dialog of the app.
-  await electron.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }) })
+  await electron.evaluate(({ dialog }) => {
+    globalThis.asked = []
+    dialog.showMessageBox = async (_window, options) => { globalThis.asked.push(options.message); return { response: 0 } }
+  })
   const opening = electron.waitForEvent('window')
   await electron.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('model-keys').click())
   const keys = await opening
@@ -210,7 +213,10 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   await keys.getByLabel('Name', { exact: true }).fill('Team key')
   await keys.getByLabel('Key', { exact: true }).fill(secret)
   await keys.getByRole('button', { name: 'Add key', exact: true }).click()
-  await keys.getByText('Anthropic · ends in ' + secret.slice(-4), { exact: true }).waitFor()
+  await keys.getByText('Anthropic · ends in ' + secret.slice(-4) + ' · 0 today', { exact: true }).waitFor()
+  // Without a keyring, as on a bare Linux, nothing is kept unencrypted until the owner agrees.
+  const plain = await keys.locator('#keychain').isVisible()
+  assert.equal((await electron.evaluate(() => globalThis.asked)).includes('Keep the model keys without encryption?'), plain)
   assert.ok(!(await keys.content()).includes(secret), 'The window never shows a whole key')
 
   await keys.getByLabel('Port', { exact: true }).fill(new URL(origin).port || '80')
@@ -263,6 +269,43 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   if (live) assert.equal(finished.status, 'completed', finished.error)
   else assert.equal(finished.error, 'Anthropic API request failed (HTTP 401)')
 
+  // On a Mac, Touch ID can guard changes: a refused prompt changes nothing. Elsewhere the switch is not offered.
+  const touchId = keys.getByRole('checkbox', { name: /Ask for Touch ID/ })
+  if (process.platform === 'darwin') {
+    await electron.evaluate(({ systemPreferences }) => {
+      globalThis.touch = []
+      systemPreferences.canPromptTouchID = () => true
+      systemPreferences.promptTouchID = async reason => { globalThis.touch.push(reason); if (globalThis.denyTouch) throw new Error('denied') }
+    })
+    await keys.reload()
+    await touchId.check()
+    await waitFor(async () => (await electron.evaluate(() => globalThis.touch)).length === 1, 'Touch ID to turn on')
+    await electron.evaluate(() => { globalThis.denyTouch = true })
+    await keys.getByRole('button', { name: 'Change Team key', exact: true }).click()
+    await keys.getByLabel('Name', { exact: true }).fill('Renamed')
+    await keys.getByRole('button', { name: 'Save', exact: true }).click()
+    await keys.getByText('Touch ID did not confirm it, so nothing changed.').waitFor()
+    await keys.getByRole('button', { name: 'Cancel', exact: true }).click()
+    assert.ok(await keys.getByText('Team key', { exact: true }).isVisible())
+    await electron.evaluate(() => { globalThis.denyTouch = false })
+  } else assert.equal(await touchId.isVisible(), false)
+
+  // The app logs the call, and a daily limit stops the key: the next task says so.
+  await keys.getByRole('button', { name: 'Change Team key', exact: true }).click()
+  await keys.getByLabel('Daily request limit', { exact: true }).fill('1')
+  await keys.getByRole('button', { name: 'Save', exact: true }).click()
+  await keys.getByText('Anthropic · ends in ' + secret.slice(-4) + ' · 1 of 1 today', { exact: true }).waitFor()
+  const usage = keys.getByRole('table')
+  await usage.getByRole('row').filter({ hasText: 'Team key' }).filter({ hasText: agent.id.slice(0, 8) }).filter({ hasText: live ? 'OK' : 'HTTP 401' }).first().waitFor()
+  const limited = await owner.request('/api/agents/' + agent.id + '/runs', { prompt: 'Reply with the word hello and nothing else.' }, 201)
+  const stopped = await waitFor(async () => {
+    const runs = await owner.request('/api/agents/' + agent.id + '/runs')
+    const found = (runs.runs ?? runs).find(item => item.id === limited.id)
+    return found?.status === 'failed' && found
+  }, 'the run over the daily limit', 120_000)
+  assert.equal(stopped.error, 'This Anthropic key reached its daily request limit. Raise it in the OpenBorg desktop app: OpenBorg → Model keys.')
+  await usage.getByRole('row').filter({ hasText: 'Daily limit reached' }).first().waitFor({ timeout: 10_000 })
+
   // An OpenAI-compatible key carries its endpoint: here a model fixture on this computer, which only the app reaches.
   const seenKeys = []
   const endpoint = createServer((request, response) => {
@@ -279,7 +322,7 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   await keys.getByLabel('Endpoint', { exact: true }).fill('http://127.0.0.1:' + endpoint.address().port + '/v1')
   await keys.getByLabel('Key', { exact: true }).fill('sk-compatible-fixture')
   await keys.getByRole('button', { name: 'Add key', exact: true }).click()
-  await keys.getByText(/^OpenAI-compatible · http:\/\/127\.0\.0\.1:\d+\/v1 · ends in ture$/).waitFor()
+  await keys.getByText(/^OpenAI-compatible · http:\/\/127\.0\.0\.1:\d+\/v1 · ends in ture · 0 today$/).waitFor()
 
   // Open at login: on Linux an autostart entry in this profile; elsewhere the system's login item, stubbed here.
   if (process.platform !== 'linux') {

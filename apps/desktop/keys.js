@@ -27,14 +27,33 @@ function edit(key) {
   document.querySelector('#provider').disabled = !!key
   document.querySelector('#provider').value = key?.provider ?? 'anthropic'
   document.querySelector('#endpoint').value = key?.endpoint ?? ''
+  document.querySelector('#limit').value = key?.dailyLimit ?? ''
   showEndpoint()
   document.querySelector('#name').value = key?.name ?? ''
   document.querySelector('#secret').value = ''
   if (key) document.querySelector('#name').focus()
 }
 
+const results = { limit: 'Daily limit reached', unreachable: 'Provider unreachable', sent: 'Sending' }
+// The newest calls: when, with which key, for which agent, and what the provider answered.
+function showUsage(usage) {
+  document.querySelector('#usage-empty').hidden = usage.length > 0
+  document.querySelector('#usage').hidden = usage.length === 0
+  document.querySelector('#usage tbody').replaceChildren(...usage.map(entry => {
+    const row = document.createElement('tr')
+    for (const text of [new Date(entry.at).toLocaleString(), entry.name, entry.agent.slice(0, 8),
+      results[entry.status] ?? (entry.status >= 200 && entry.status < 300 ? 'OK' : 'HTTP ' + entry.status)]) {
+      row.append(Object.assign(document.createElement('td'), { textContent: text }))
+    }
+    return row
+  }))
+}
+
 async function show() {
-  const { keys: items, installation, problem, keychain, openAtLogin } = await keys.state()
+  const { keys: items, usage, installation, problem, keychain, openAtLogin, touchId } = await keys.state()
+  document.querySelector('#touch-id-field').hidden = touchId === undefined
+  document.querySelector('#touch-id').checked = touchId === true
+  showUsage(usage)
   document.querySelector('#login-field').hidden = !installation
   document.querySelector('#login').checked = openAtLogin
   if (problem) status.textContent = problem
@@ -44,7 +63,8 @@ async function show() {
     const label = document.createElement('span')
     label.textContent = key.name
     const detail = document.createElement('small')
-    detail.textContent = [names[key.provider], key.endpoint, key.ending ? 'ends in ' + key.ending : 'no key'].filter(Boolean).join(' · ')
+    detail.textContent = [names[key.provider], key.endpoint, key.ending ? 'ends in ' + key.ending : 'no key',
+      key.today + (key.dailyLimit ? ' of ' + key.dailyLimit : '') + ' today'].filter(Boolean).join(' · ')
     label.append(detail)
     const change = document.createElement('button')
     change.type = 'button'
@@ -84,7 +104,8 @@ async function act(change) {
 
 form.addEventListener('submit', event => {
   event.preventDefault()
-  const fields = { name: document.querySelector('#name').value, secret: document.querySelector('#secret').value, endpoint: document.querySelector('#endpoint').value }
+  const fields = { name: document.querySelector('#name').value, secret: document.querySelector('#secret').value, endpoint: document.querySelector('#endpoint').value,
+    dailyLimit: document.querySelector('#limit').value === '' ? (editing ? 0 : '') : Number(document.querySelector('#limit').value) }
   void act(async () => {
     if (editing) await keys.change(editing.id, fields)
     else await keys.add({ ...fields, provider: document.querySelector('#provider').value })
@@ -92,6 +113,7 @@ form.addEventListener('submit', event => {
   })
 })
 document.querySelector('#login').addEventListener('change', event => { void act(() => keys.login(event.target.checked)) })
+document.querySelector('#touch-id').addEventListener('change', event => { void act(() => keys.touchId(event.target.checked)) })
 document.querySelector('#cancel').addEventListener('click', () => edit())
 document.querySelector('#connect').addEventListener('submit', event => {
   event.preventDefault()
@@ -103,3 +125,5 @@ document.querySelector('#disconnect').addEventListener('click', () => {
   void act(() => keys.disconnect())
 })
 void act(async () => {})
+// Keeps today's counts and the recent use current while the window is open.
+setInterval(() => { if (!document.hidden) void show().catch(() => {}) }, 5000)

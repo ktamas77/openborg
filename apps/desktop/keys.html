@@ -35,6 +35,9 @@
         <label for="secret">Key</label>
         <input id="secret" type="password" required spellcheck="false" autocomplete="off" aria-describedby="secret-help">
         <p id="secret-help" hidden>Leave empty to keep the current key.</p>
+        <label for="limit">Daily request limit</label>
+        <input id="limit" type="number" min="0" max="1000000" step="1" inputmode="numeric" placeholder="No limit" aria-describedby="limit-help">
+        <p id="limit-help">The app refuses this key's model calls after this many in a day, by this computer's clock. Leave empty, or 0, for no limit.</p>
         <div class="actions"><button type="submit">Add key</button><button type="button" id="cancel" class="link" hidden>Cancel</button></div>
       </form>
       <section aria-labelledby="install-title">
@@ -48,6 +51,15 @@
         <div class="actions"><button type="button" id="disconnect" hidden>Give the keys back to its .env file</button></div>
         <label class="check" id="login-field" hidden><input type="checkbox" id="login"> Open at login, in the tray, so agents can use the keys</label>
       </section>
+      <section aria-labelledby="usage-title">
+        <h2 id="usage-title">Recent use</h2>
+        <p id="usage-empty">No model calls yet.</p>
+        <table id="usage" hidden>
+          <thead><tr><th scope="col">Time</th><th scope="col">Key</th><th scope="col">Agent</th><th scope="col">Result</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+      <label class="check" id="touch-id-field" hidden><input type="checkbox" id="touch-id"> Ask for Touch ID before keys are changed, deleted or moved</label>
       <p id="status" role="status"></p>
     </main>
   </body>

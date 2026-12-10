@@ -32,6 +32,9 @@ test('OpenBorg Cloud settings stay off unless both the URL and the token are set
   assert.equal(relayFailure({ unreachable: false, status: 403 }, 'Gemini', {}), 'Choose a shared Gemini key for this agent in its model settings.')
   assert.match(relayFailure({ unreachable: true }, 'OpenAI', {}) ?? '', /OpenBorg Cloud could not be reached/)
   assert.equal(relayFailure({ unreachable: false, status: 401 }, 'Anthropic', desktop), undefined)
+  assert.equal(relayFailure({ unreachable: false, status: 402 }, 'OpenAI', desktop),
+    'This OpenAI key reached its daily request limit. Raise it in the OpenBorg desktop app: OpenBorg → Model keys.')
+  assert.equal(relayFailure({ unreachable: false, status: 402 }, 'OpenAI', {}), undefined, 'OpenBorg Cloud words its own limits')
   assert.throws(() => managedSettings({ OPENBORG_SETTINGS_TOKEN: 'settings-token' }), /Set both/)
   for (const url of ['http://relay.example/relay', 'https://user:pass@relay.example/', 'https://relay.example/?key=1', 'file:///tmp/relay', 'relay']) {
     assert.throws(() => managedRelay({ OPENBORG_CLOUD_RELAY: url, OPENBORG_RELAY_TOKEN: 'run-token' }), /HTTPS URL/)

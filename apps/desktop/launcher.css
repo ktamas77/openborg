@@ -30,3 +30,6 @@ button.link { background: none; color: #5bdbcd; padding: 0; font-weight: 400; te
 .keys label.check { display: flex; gap: 8px; align-items: center; font-weight: 400; margin-top: 16px; }
 .keys label.check input { width: auto; }
 [hidden] { display: none !important; }
+.keys table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.keys th, .keys td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid #263a3f; }
+.keys th { color: #b4c5c7; font-weight: 650; }

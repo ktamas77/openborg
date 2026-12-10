@@ -23,8 +23,12 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 // What OpenBorg reads from .env to reach the key manager, and what the desktop app puts there.
 const managerVariables = ['OPENBORG_CLOUD_SETTINGS', 'OPENBORG_SETTINGS_TOKEN', 'OPENBORG_CLOUD_RELAY', 'OPENBORG_RELAY_TOKEN', 'OPENBORG_KEY_MANAGER']
 
+// The usage log keeps the newest calls only.
+const usageEntries = 1000
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+
 function emptyState() {
-  return { keys: [], bindings: {}, tokens: { settings: randomBytes(32).toString('hex'), relay: randomBytes(32).toString('hex') } }
+  return { keys: [], bindings: {}, usage: [], tokens: { settings: randomBytes(32).toString('hex'), relay: randomBytes(32).toString('hex') } }
 }
 
 // The state lives in one file, encrypted with the operating system's keychain (Electron's safeStorage).
@@ -32,18 +36,24 @@ function openStore(file, { read, write, encrypt, decrypt }) {
   let state
   try {
     state = JSON.parse(decrypt(read(file)))
+    state.usage ??= []
   } catch (failure) {
     if (failure?.code !== 'ENOENT') throw new Error('The model keys could not be read. ' + (failure?.message ?? ''))
     state = emptyState()
   }
   const save = () => write(file, encrypt(JSON.stringify(state)))
+  const trim = () => { if (state.usage.length > usageEntries) state.usage.splice(0, state.usage.length - usageEntries) }
+  // Calls that went to the provider today, by this computer's clock. Refused calls do not count.
+  const usedToday = (id, now) => state.usage.filter(entry => entry.key === id && entry.status !== 'limit' && sameDay(new Date(entry.at), now)).length
   const find = id => state.keys.find(key => key.id === id)
   return {
     state: () => state,
     // What the window shows: never a whole secret.
-    list: () => state.keys.map(({ id, name, provider, secret, endpoint }) => ({ id, name, provider, ending: secret.slice(-4), ...endpoint && { endpoint } })),
-    add({ name, provider, secret, endpoint }) {
-      const key = { id: randomUUID(), ...checked({ name, provider, secret, endpoint }) }
+    list: (now = new Date()) => state.keys.map(({ id, name, provider, secret, endpoint, dailyLimit }) => ({
+      id, name, provider, ending: secret.slice(-4), ...endpoint && { endpoint }, ...dailyLimit && { dailyLimit }, today: usedToday(id, now),
+    })),
+    add({ name, provider, secret, endpoint, dailyLimit }) {
+      const key = { id: randomUUID(), ...checked({ name, provider, secret, endpoint, dailyLimit }) }
       state.keys.push(key)
       save()
       return key.id
@@ -51,7 +61,30 @@ function openStore(file, { read, write, encrypt, decrypt }) {
     change(id, changes) {
       const key = find(id)
       if (!key) throw new Error('This key is no longer there.')
-      Object.assign(key, checked({ ...key, ...Object.fromEntries(Object.entries(changes).filter(([, value]) => value)) }))
+      // An empty field keeps what the key had. A daily limit of 0 removes the limit.
+      const next = checked({ ...key, ...Object.fromEntries(Object.entries(changes).filter(([, value]) => value || value === 0)) })
+      for (const field of ['dailyLimit', 'endpoint']) delete key[field]
+      Object.assign(key, next)
+      save()
+    },
+    // A model call with this key: refused when the key reached its daily limit, otherwise counted and logged. The
+    // caller sets the outcome and saves it with done().
+    use(key, agent, now = new Date()) {
+      if (key.dailyLimit && usedToday(key.id, now) >= key.dailyLimit) {
+        state.usage.push({ at: now.toISOString(), key: key.id, agent, provider: key.provider, status: 'limit' })
+        trim()
+        return undefined
+      }
+      const entry = { at: now.toISOString(), key: key.id, agent, provider: key.provider, status: 'sent' }
+      state.usage.push(entry)
+      trim()
+      return entry
+    },
+    done: () => save(),
+    // The newest calls first, with the name of the key at the time of reading.
+    usage: (count = 50) => state.usage.slice(-count).reverse().map(entry => ({ ...entry, name: find(entry.key)?.name ?? 'Deleted key' })),
+    set(setting, value) {
+      state[setting] = value
       save()
     },
     remove(id) {
@@ -86,7 +119,10 @@ function openStore(file, { read, write, encrypt, decrypt }) {
   }
 }
 
-function checked({ name, provider, secret, endpoint }) {
+function checked({ name, provider, secret, endpoint, dailyLimit }) {
+  const limit = dailyLimit === undefined || dailyLimit === '' || dailyLimit === null ? undefined : Number(dailyLimit)
+  if (limit !== undefined && (!Number.isInteger(limit) || limit < 0 || limit > 1_000_000)) throw new Error('Enter a daily limit of up to 1,000,000 requests, or leave it empty.')
+  const daily = limit ? { dailyLimit: limit } : {}
   if (!Object.hasOwn(providers, provider)) throw new Error('Choose a provider.')
   name = String(name ?? '').trim()
   secret = String(secret ?? '').trim()
@@ -94,8 +130,8 @@ function checked({ name, provider, secret, endpoint }) {
   // An endpoint such as a local Ollama may need no key.
   const optional = provider === 'compatible' && !secret
   if (!optional && (secret.length < 8 || secret.length > 1000 || /\s/.test(secret))) throw new Error('Paste the whole key, without spaces.')
-  if (provider !== 'compatible') return { name, provider, secret }
-  return { name, provider, secret, endpoint: compatibleEndpoint(endpoint, secret) }
+  if (provider !== 'compatible') return { name, provider, secret, ...daily }
+  return { name, provider, secret, endpoint: compatibleEndpoint(endpoint, secret), ...daily }
 }
 
 // The base URL of an OpenAI-compatible endpoint, such as http://localhost:11434/v1. A key goes only over HTTPS, or to
@@ -212,6 +248,11 @@ function keyServer(store, { send, upstreams = {} } = {}) {
     if (!key) return reply(res, 403, { error: 'Add a ' + providers[provider].name + ' key in the OpenBorg desktop app.' })
     const upstream = destination(provider, path + url.search, upstreams, key)
     if (active >= 16) return reply(res, 429, { error: 'Too many model calls at once. Try again.' })
+    const entry = store.use(key, agent)
+    if (!entry) {
+      store.done()
+      return reply(res, 402, { error: 'This key reached its daily limit of ' + key.dailyLimit + ' requests in the OpenBorg desktop app.' })
+    }
     active++
     try {
       await new Promise((resolve, reject) => {
@@ -223,6 +264,7 @@ function keyServer(store, { send, upstreams = {} } = {}) {
             : provider === 'gemini' ? { 'x-goog-api-key': key.secret } : key.secret ? { authorization: 'Bearer ' + key.secret } : {},
         }
         const call = (send ?? (upstream.protocol === 'http:' ? http.request : https.request))(upstream, { method: 'POST', headers }, response => {
+          entry.status = response.statusCode ?? 502
           res.writeHead(response.statusCode ?? 502, {
             'content-type': response.headers['content-type'] ?? 'application/json', 'cache-control': 'no-store',
             ...response.headers['request-id'] && { 'request-id': response.headers['request-id'] },
@@ -234,9 +276,11 @@ function keyServer(store, { send, upstreams = {} } = {}) {
         req.pipe(call)
       })
     } catch {
+      if (entry.status === 'sent') entry.status = 'unreachable'
       reply(res, 502, { error: 'The model provider could not be reached.' })
     } finally {
       active--
+      store.done()
     }
   }
 }

@@ -2,9 +2,18 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
-## 1.27.0
+## 1.28.0
 
 2026-12-10
+
+- The desktop app logs every model call it relays, with the time, key, agent and result, and shows today's count per key and the recent calls under **Model keys**.
+- A key in the desktop app can have a daily request limit. Past it the app refuses the call, and the task says the key reached its limit.
+- On a Mac with Touch ID, the desktop app can ask for it before model keys are changed, deleted or moved.
+- On Linux without a keyring, the desktop app asks before it keeps model keys unencrypted.
+
+## 1.27.0
+
+2026-12-10 · [Release v1.27.0](https://github.com/ktamas77/openborg/releases/tag/v1.27.0)
 
 - While the desktop app keeps the model keys of an installation, it stays in the tray (the menu bar on macOS) when its windows close, so agents keep their keys on Windows and Linux too. The tray offers **Open OpenBorg**, **Model keys…**, **Open at login** and **Quit OpenBorg**.
 - **Open at login** starts the app with no window when you sign in: a login item on macOS and Windows, an XDG autostart entry on Linux.
