@@ -11,7 +11,6 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 - Each agent's model settings list the app's keys for its provider, and the owner chooses one there. An agent without a choice uses the provider's first key.
 - A task says *Open the OpenBorg desktop app* when the app holding the keys is closed, and asks for a key when none fits.
 - OpenBorg's own key settings now accept `http://host.docker.internal`, where the desktop app listens, and Compose names that address on Linux too.
-- Fixed: a packaged desktop app could miss a file it loads. A test now checks every file the app loads is packaged.
 
 ## 1.25.0
 
@@ -19,6 +18,8 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 
 - The sign-in page says where the owner password is: `OPENBORG_PASSWORD` in the `.env` file where OpenBorg is installed.
 - In the desktop app, an OpenBorg in Docker on the same computer offers **Use the password from …/.env**. The app reads the password from the installation's own `.env` file and signs in itself; the page never holds it. Remote servers, and pages other than the sign-in page, do not get this.
+- A test checks that the packaged desktop app holds every file it loads.
+
 ## 1.24.2
 
 2026-12-10
