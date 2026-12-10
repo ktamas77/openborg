@@ -3,12 +3,12 @@
 const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, safeStorage, session, shell } = require('electron')
 const { createServer } = require('node:http')
 const { networkInterfaces } = require('node:os')
-const { readFileSync, renameSync, statSync, writeFileSync } = require('node:fs')
+const { readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { connectedEnv, disconnectedEnv, envKeys, keyServer, openStore, providers } = require('./model-keys.cjs')
-const { answering, applyEnv, localInstall, localPassword, startLocal } = require('./local.cjs')
+const { answering, changeEnv, localInstall, localPassword, startLocal } = require('./local.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
 const { checkDownload, releaseFolder } = require('./update-signature.cjs')
@@ -55,13 +55,6 @@ function serveKeys() {
   }
 }
 
-// Writes the .env file in one step, with the permissions it had.
-function writeEnv(file, text) {
-  const next = file + '.openborg-desktop'
-  writeFileSync(next, text, { mode: statSync(file).mode & 0o777 })
-  renameSync(next, file)
-}
-
 function openKeys() {
   if (keysWindow) return keysWindow.focus()
   keysWindow = new BrowserWindow({
@@ -96,18 +89,16 @@ const keyActions = {
     if (!/^[0-9]{1,5}$/.test(String(port))) throw new Error('Enter the port OpenBorg uses, such as 4080.')
     const install = await localInstall(String(port))
     if (!install) throw new Error('No running OpenBorg in Docker uses port ' + port + ' on this computer. Start it first.')
-    const file = join(install.folder, '.env')
     if (!await confirm({ message: 'Keep the model keys of the OpenBorg in ' + install.folder + '?',
       detail: 'The app takes the provider keys from its .env file and removes them there. OpenBorg then sends model calls through this app, so keep it open while agents work. OpenBorg restarts its API and dispatcher.',
       buttons: ['Move the keys', 'Cancel'] })) return
-    const text = readFileSync(file, 'utf8')
+    const text = readFileSync(join(install.folder, '.env'), 'utf8')
     // The keys are saved here before they leave the file.
     for (const { provider, secret } of envKeys(text)) {
       if (!keys().state().keys.some(key => key.secret === secret)) keys().add({ name: providers[provider].name + ' from .env', provider, secret })
     }
-    writeEnv(file, connectedEnv(text, { address: 'http://host.docker.internal:' + keyPort, tokens: keys().state().tokens }))
+    await changeEnv(install, text, connectedEnv(text, { address: 'http://host.docker.internal:' + keyPort, tokens: keys().state().tokens }))
     keys().connect({ port: String(port), folder: install.folder })
-    await applyEnv(install)
   },
   async disconnect() {
     const { installation } = keys().state()
@@ -116,10 +107,9 @@ const keyActions = {
       buttons: ['Give them back', 'Cancel'] })) return
     const install = await localInstall(installation.port)
     if (!install || install.folder !== installation.folder) throw new Error('Start the OpenBorg on port ' + installation.port + ' first.')
-    const file = join(install.folder, '.env')
-    writeEnv(file, disconnectedEnv(readFileSync(file, 'utf8'), keys().state().keys))
+    const text = readFileSync(join(install.folder, '.env'), 'utf8')
+    await changeEnv(install, text, disconnectedEnv(text, keys().state().keys))
     keys().disconnect()
-    await applyEnv(install)
   },
 }
 

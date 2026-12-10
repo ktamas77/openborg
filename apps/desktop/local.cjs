@@ -1,7 +1,7 @@
 'use strict'
 
 const { execFile } = require('node:child_process')
-const { existsSync, readFileSync } = require('node:fs')
+const { existsSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { delimiter, isAbsolute, join } = require('node:path')
 
@@ -128,6 +128,27 @@ function applyEnv({ project, folder, files }, run = docker) {
     'up', '-d', '--no-build', 'api', 'dispatcher'], 300_000)
 }
 
+// Writes the .env file in one step, with the permissions it had.
+function writeEnv(file, text) {
+  const next = file + '.openborg-desktop'
+  writeFileSync(next, text, { mode: statSync(file).mode & 0o777 })
+  renameSync(next, file)
+}
+
+// Writes an installation's new .env and restarts its API and dispatcher with it. If Docker cannot, the old file comes
+// back and the installation keeps working as it was.
+async function changeEnv(install, before, after, { write = writeEnv, apply = applyEnv } = {}) {
+  const file = join(install.folder, '.env')
+  write(file, after)
+  try {
+    await apply(install)
+  } catch (error) {
+    write(file, before)
+    await apply(install).catch(() => {})
+    throw new Error('Docker could not restart OpenBorg, so its .env file is as it was. ' + error.message)
+  }
+}
+
 // Waits for the server that was just started to answer. Resolves to a sentence if it does not.
 async function answering(origin, seconds = 90, request = fetch) {
   for (let second = 0; second < seconds; second++) {
@@ -141,4 +162,4 @@ async function answering(origin, seconds = 90, request = fetch) {
   return 'Docker started OpenBorg, but it is not answering yet. Connect again in a moment.'
 }
 
-module.exports = { answering, applyEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { answering, applyEnv, changeEnv, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

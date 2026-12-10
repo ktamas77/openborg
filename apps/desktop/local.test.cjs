@@ -130,3 +130,19 @@ test('desktop reads the owner password from the .env file of the installation on
   const stopped = async args => args[0] === 'ps' ? 'aaa\n' : JSON.stringify([made])
   assert.equal(await localPassword('4080', stopped, () => assert.fail('Nothing to read for a stopped installation')), undefined)
 })
+
+test('desktop puts the old .env back when Docker cannot restart OpenBorg with the new one', async () => {
+  const { changeEnv } = require('./local.cjs')
+  const { join } = require('node:path')
+  const install = { project: 'openborg', folder: '/home/owner/openborg', files: ['/home/owner/openborg/docker-compose.yml'] }
+  const written = []
+  let calls = 0
+  const write = (file, text) => written.push([file, text])
+  await changeEnv(install, 'old', 'new', { write, apply: async () => { calls++ } })
+  assert.deepEqual(written, [[join('/home/owner/openborg', '.env'), 'new']])
+  written.length = 0
+  await assert.rejects(changeEnv(install, 'old', 'new', { write, apply: async () => { calls++; throw new Error('Docker says: no space left') } }),
+    /so its \.env file is as it was\. Docker says: no space left/)
+  assert.deepEqual(written.map(([, text]) => text), ['new', 'old'], 'The old file comes back')
+  assert.equal(calls, 3, 'It restarts OpenBorg with the old file too')
+})

@@ -215,6 +215,15 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   assert.match(connected, /^OPENBORG_KEY_MANAGER=desktop$/m)
   await waitFor(async () => (await fetch(origin + '/health').catch(() => undefined))?.ok, 'OpenBorg with the desktop keys')
 
+  // The API reaches the app where Docker names the host. When it cannot, say what each side sees.
+  const reach = compose('exec', '-T', 'api', 'node', '-e',
+    "fetch('http://host.docker.internal:4070/settings').then(r => console.log('status ' + r.status), e => console.log('failed ' + (e.cause?.code ?? e.message)))").trim()
+  if (reach !== 'status 404') {
+    const shell = command => { try { return execFileSync('sh', ['-c', command], { encoding: 'utf8', timeout: 10_000 }) } catch (error) { return String(error.message) } }
+    assert.fail('The API could not reach the desktop app: ' + reach + '\napp: ' + await keys.locator('#status').textContent()
+      + '\nhosts: ' + compose('exec', '-T', 'api', 'getent', 'hosts', 'host.docker.internal').trim()
+      + '\ndocker0: ' + shell('ip -4 addr show docker0') + '\nlistening: ' + shell('ss -ltnp | grep 4070'))
+  }
   const owner = ownerClient(origin)
   await owner.login()
   assert.deepEqual(await owner.request('/api/managed'), { sharedKeys: true, keyManager: 'desktop' })
