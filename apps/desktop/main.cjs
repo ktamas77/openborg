@@ -2,13 +2,12 @@
 
 const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, safeStorage, session, shell } = require('electron')
 const { createServer } = require('node:http')
-const { networkInterfaces } = require('node:os')
 const { readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { connectedEnv, disconnectedEnv, envKeys, keyServer, openStore, providers } = require('./model-keys.cjs')
-const { answering, changeEnv, localInstall, localPassword, startLocal } = require('./local.cjs')
+const { answering, changeEnv, dockerBridge, localInstall, localPassword, startLocal } = require('./local.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
 const { checkDownload, releaseFolder } = require('./update-signature.cjs')
@@ -42,17 +41,25 @@ function keys() {
 
 // Listens where the containers reach this computer: its loopback, which Docker Desktop and OrbStack forward
 // host.docker.internal to, and on Linux the Docker bridge, which host-gateway names.
-function serveKeys() {
-  const bridge = process.platform === 'linux' ? networkInterfaces().docker0?.find(address => address.family === 'IPv4')?.address : undefined
-  for (const host of ['127.0.0.1', bridge].filter(Boolean)) {
+const listening = new Set()
+function serveKeys(hosts) {
+  for (const host of hosts.filter(host => host && !listening.has(host))) {
+    listening.add(host)
     const server = createServer(keyServer(keys()))
     // Another program on the port would receive OpenBorg's model calls, though never a key. Say so, and connect nothing.
     server.on('error', error => {
+      listening.delete(host)
       keyProblem = 'Port ' + keyPort + ' on ' + host + ' is in use by another program, so OpenBorg cannot reach the keys. Quit that program and restart this app. (' + error.code + ')'
       if (keyStore?.state().installation) dialog.showErrorBox('OpenBorg model keys', keyProblem)
     })
     server.listen(keyPort, host)
   }
+}
+
+// On Linux, host-gateway names the Docker bridge, so the app listens there too. Docker knows its address even while the
+// bridge carries no container and the system lists it as down.
+async function serveBridge() {
+  if (process.platform === 'linux') serveKeys([await dockerBridge()])
 }
 
 function openKeys() {
@@ -85,6 +92,7 @@ const keyActions = {
     if (key && await confirm({ message: 'Delete the key ' + key.name + '?', detail: 'Agents that use it switch to the first other ' + providers[key.provider].name + ' key. This cannot be undone.', buttons: ['Delete', 'Cancel'] })) keys().remove(id)
   },
   async connect(port) {
+    await serveBridge()
     if (keyProblem) throw new Error(keyProblem)
     if (!/^[0-9]{1,5}$/.test(String(port))) throw new Error('Enter the port OpenBorg uses, such as 4080.')
     const install = await localInstall(String(port))
@@ -290,7 +298,10 @@ app.whenReady().then(() => {
     }),
   })
   showUpdate(updates.state())
-  try { serveKeys() } catch (error) { keyProblem = error.message }
+  try {
+    serveKeys(['127.0.0.1'])
+    void serveBridge()
+  } catch (error) { keyProblem = error.message }
   openLauncher()
   void updates.check()
   setInterval(() => void updates.check(), 6 * 60 * 60 * 1000)

@@ -146,3 +146,14 @@ test('desktop puts the old .env back when Docker cannot restart OpenBorg with th
   assert.deepEqual(written.map(([, text]) => text), ['new', 'old'], 'The old file comes back')
   assert.equal(calls, 3, 'It restarts OpenBorg with the old file too')
 })
+
+test('desktop finds the Docker bridge address that host-gateway names', async () => {
+  const { dockerBridge } = require('./local.cjs')
+  const asked = []
+  assert.equal(await dockerBridge(async args => { asked.push(args); return '172.17.0.1 fd00::1 \n' }), '172.17.0.1')
+  assert.deepEqual(asked[0].slice(0, 3), ['network', 'inspect', 'bridge'])
+  assert.equal(await dockerBridge(async () => '\n'), undefined)
+  assert.equal(await dockerBridge(async () => '0.0.0.0'), undefined, 'Never every interface')
+  assert.equal(await dockerBridge(async () => '0.0.0.0; rm -rf /'), undefined)
+  assert.equal(await dockerBridge(async () => { throw new Error('Docker did not answer.') }), undefined)
+})

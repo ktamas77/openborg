@@ -128,6 +128,17 @@ function applyEnv({ project, folder, files }, run = docker) {
     'up', '-d', '--no-build', 'api', 'dispatcher'], 300_000)
 }
 
+// The address of Docker's default bridge on this computer, which host-gateway names inside containers.
+async function dockerBridge(run = docker) {
+  try {
+    const address = (await run(['network', 'inspect', 'bridge', '--format', '{{range .IPAM.Config}}{{.Gateway}} {{end}}'])).trim().split(/\s+/)
+      .find(entry => /^(\d{1,3})(\.\d{1,3}){3}$/.test(entry) && entry !== '0.0.0.0')
+    return address
+  } catch {
+    return undefined
+  }
+}
+
 // Writes the .env file in one step, with the permissions it had.
 function writeEnv(file, text) {
   const next = file + '.openborg-desktop'
@@ -162,4 +173,4 @@ async function answering(origin, seconds = 90, request = fetch) {
   return 'Docker started OpenBorg, but it is not answering yet. Connect again in a moment.'
 }
 
-module.exports = { answering, applyEnv, changeEnv, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
