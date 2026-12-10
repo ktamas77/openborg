@@ -752,6 +752,10 @@ h3 {
   text-align: left;
   margin-top: 0.65rem;
 }
+.login .hint {
+  font-size: 0.85rem;
+  margin-top: -0.3rem;
+}
 .login-mascot {
   width: 165px;
   height: 150px;

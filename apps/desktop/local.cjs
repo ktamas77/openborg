@@ -1,7 +1,7 @@
 'use strict'
 
 const { execFile } = require('node:child_process')
-const { existsSync } = require('node:fs')
+const { existsSync, readFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { delimiter, isAbsolute, join } = require('node:path')
 
@@ -93,6 +93,23 @@ async function startLocal(port, run = docker, exists = existsSync) {
   }
 }
 
+// The owner password of the installation published on this port, from the .env file in the folder Compose recorded
+// on its containers. Resolves to nothing when there is no such installation or file.
+async function localPassword(port, run = docker, read = path => readFileSync(path, 'utf8')) {
+  try {
+    const ids = (await run(['ps', '-aq', '--filter', 'label=com.docker.compose.service=api'])).split(/\s+/).filter(Boolean)
+    const container = ids.length ? localContainer(JSON.parse(await run(['inspect', ...ids])), port) : undefined
+    const folder = container?.Config.Labels['com.docker.compose.project.working_dir']
+    // A running container holds the port, so the password can only go to that installation.
+    if (container?.State?.Running !== true || typeof folder !== 'string' || !isAbsolute(folder)) return undefined
+    const line = read(join(folder, '.env')).split(/\r?\n/).findLast(entry => /^\s*OPENBORG_PASSWORD\s*=/.test(entry))
+    const password = line?.replace(/^\s*OPENBORG_PASSWORD\s*=\s*/, '').trim().replace(/^(['"])(.*)\1$/, '$2')
+    return password ? { folder, password } : undefined
+  } catch {
+    return undefined
+  }
+}
+
 // Waits for the server that was just started to answer. Resolves to a sentence if it does not.
 async function answering(origin, seconds = 90, request = fetch) {
   for (let second = 0; second < seconds; second++) {
@@ -106,4 +123,4 @@ async function answering(origin, seconds = 90, request = fetch) {
   return 'Docker started OpenBorg, but it is not answering yet. Connect again in a moment.'
 }
 
-module.exports = { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localProject, startLocal }
+module.exports = { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

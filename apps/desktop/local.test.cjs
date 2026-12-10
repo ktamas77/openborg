@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 const { join } = require('node:path')
-const { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localProject, startLocal } = require('./local.cjs')
+const { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal } = require('./local.cjs')
 
 const container = (project, port, service = 'api') => ({
   Config: { Labels: { 'com.docker.compose.project': project, 'com.docker.compose.service': service } },
@@ -112,4 +112,21 @@ test('desktop makes the containers again when a network they use was deleted, an
   const busy = async args => args[3] === 'start' ? Promise.reject(new Error('Docker says: port is already allocated')) : run(args)
   assert.equal(await startLocal('4080', busy, present), 'Docker says: port is already allocated')
   assert.ok(!calls.some(args => args.includes('down') || args.includes('rm') || args.includes('-v')))
+})
+
+test('desktop reads the owner password from the .env file of the installation on that port', async () => {
+  const running = { ...made, State: { Running: true } }
+  const run = async args => args[0] === 'ps' ? 'aaa\n' : JSON.stringify([running, { ...installed[0], State: { Running: true } }])
+  const env = text => path => { assert.equal(path, join('/home/owner/openborg', '.env')); return text }
+  assert.deepEqual(await localPassword('4080', run, env('OPENBORG_PORT=4080\nOPENBORG_PASSWORD=abc123\n')), { folder: '/home/owner/openborg', password: 'abc123' })
+  assert.equal((await localPassword('4080', run, env('OPENBORG_PASSWORD = "quoted value"\r\n')))?.password, 'quoted value')
+  assert.equal((await localPassword('4080', run, env("OPENBORG_PASSWORD='old'\nOPENBORG_PASSWORD=new\n")))?.password, 'new')
+  // No password, no file, another port, or an installation without a recorded folder: nothing to offer.
+  assert.equal(await localPassword('4080', run, env('# OPENBORG_PASSWORD=commented\nOPENBORG_PASSWORD=\n')), undefined)
+  assert.equal(await localPassword('4080', run, () => { throw new Error('ENOENT') }), undefined)
+  assert.equal(await localPassword('4100', run, env('OPENBORG_PASSWORD=x')), undefined)
+  assert.equal(await localPassword('4090', run, () => assert.fail('No folder to read')), undefined)
+  // A stopped installation does not hold its port, so another program could be listening there.
+  const stopped = async args => args[0] === 'ps' ? 'aaa\n' : JSON.stringify([made])
+  assert.equal(await localPassword('4080', stopped, () => assert.fail('Nothing to read for a stopped installation')), undefined)
 })

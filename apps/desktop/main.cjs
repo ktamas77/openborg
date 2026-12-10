@@ -2,9 +2,10 @@
 
 const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, session, shell } = require('electron')
 const { readFileSync } = require('node:fs')
+const { homedir } = require('node:os')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { answering, startLocal } = require('./local.cjs')
+const { answering, localPassword, startLocal } = require('./local.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
 const { checkDownload, releaseFolder } = require('./update-signature.cjs')
@@ -83,6 +84,34 @@ ipcMain.handle('openborg:update', event => {
   void updates.act()
 })
 
+// The sign-in page of a local OpenBorg in the workspace window, and nothing else there: not a frame, and not a
+// workspace file, which an agent could have written.
+// The page's own URL cannot tell: a page can change it with history.pushState. The address the window last loaded a
+// document from can, and only the sign-in page is loaded from /.
+let workspaceServer
+let signInLoaded = false
+const fromLocalSignIn = event => workspace && workspaceServer && loopback(workspaceServer) && signInLoaded
+  && event.sender === workspace.webContents && event.senderFrame === event.sender.mainFrame
+  && sameOrigin(event.senderFrame.url, workspaceServer.origin)
+const shortFolder = folder => folder.startsWith(homedir() + '/') ? '~' + folder.slice(homedir().length) : folder
+
+ipcMain.handle('openborg:local-password', async event => {
+  if (!fromLocalSignIn(event)) return undefined
+  const found = await localPassword(workspaceServer.port || '80')
+  return found ? { file: shortFolder(join(found.folder, '.env')) } : undefined
+})
+
+ipcMain.handle('openborg:sign-in-locally', async event => {
+  if (!fromLocalSignIn(event)) throw new Error('Sign in from OpenBorg on this computer.')
+  const found = await localPassword(workspaceServer.port || '80')
+  if (!found) throw new Error('OPENBORG_PASSWORD was not found in this installation’s .env file.')
+  const response = await workspace.webContents.session.fetch(workspaceServer.origin + '/api/login', {
+    method: 'POST', headers: { 'content-type': 'application/json', origin: workspaceServer.origin },
+    body: JSON.stringify({ password: found.password }),
+  })
+  if (!response.ok) throw new Error(response.status === 401 ? 'The password in .env does not match. Restart OpenBorg after changing it.' : 'Sign-in failed.')
+})
+
 ipcMain.handle('openborg:connect', async (event, input) => {
   if (!fromLauncher(event) || typeof input !== 'string') throw new Error('Connect from the OpenBorg launcher.')
   let url
@@ -96,9 +125,14 @@ ipcMain.handle('openborg:connect', async (event, input) => {
   const window = new BrowserWindow({
     title: `OpenBorg · ${url.host}`, width: 1440, height: 960, minWidth: 480, minHeight: 540,
     show: false, backgroundColor: '#12191c', autoHideMenuBar: true,
-    webPreferences: { ...securePreferences, session: storage }
+    webPreferences: { ...securePreferences, session: storage, ...(loopback(url) && { preload: join(__dirname, 'workspace-preload.cjs') }) }
   })
   workspace = window
+  workspaceServer = url
+  signInLoaded = false
+  window.webContents.on('did-navigate', (_event, address) => {
+    signInLoaded = sameOrigin(address, url.origin) && new URL(address).pathname === '/'
+  })
   window.on('page-title-updated', event => event.preventDefault())
   restrictNavigation(window.webContents, destination => sameOrigin(destination, url.origin), url.origin)
   async function selectPasskey(_event, { frame, relyingPartyId, accounts }, select) {

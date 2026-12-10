@@ -31,16 +31,21 @@ async function openLauncher(t) {
 }
 
 // Starts the desktop app, connects to the server, and signs in.
-async function openWorkspace(t) {
+async function openWorkspace(t, { withEnvPassword = false } = {}) {
   const { electron, launcher } = await openLauncher(t)
   await launcher.getByLabel('Server address').fill(origin)
   const opening = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
   const page = await opening
-  await page.getByLabel('Owner password').fill(process.env.OPENBORG_PASSWORD)
-  const signingIn = page.waitForResponse(response => new URL(response.url()).pathname === '/api/login')
-  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
-  assert.equal((await signingIn).status(), 200, 'Owner sign-in')
+  if (withEnvPassword) {
+    // The app signs in with the password from the installation's .env file. The page never holds it.
+    await page.getByRole('button', { name: /^Use the password from .*\.env$/ }).click()
+  } else {
+    await page.getByLabel('Owner password').fill(process.env.OPENBORG_PASSWORD)
+    const signingIn = page.waitForResponse(response => new URL(response.url()).pathname === '/api/login')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    assert.equal((await signingIn).status(), 200, 'Owner sign-in')
+  }
   await page.getByLabel('Owner password').waitFor({ state: 'hidden' })
   return { electron, page }
 }
@@ -137,9 +142,18 @@ test('the desktop client starts a stopped local OpenBorg when it connects', {
   t.after(() => compose('start', 'api'))
   compose('stop', 'api')
   await assert.rejects(fetch(origin + '/health', { signal: AbortSignal.timeout(5000) }), 'The stopped deployment still answers')
-  // Connecting starts the deployment again and opens the workspace, where the owner signs in.
-  await openWorkspace(t)
+  // Connecting starts the deployment again and opens the workspace, where the owner signs in with the password from
+  // its .env file.
+  const { page } = await openWorkspace(t, { withEnvPassword: true })
   assert.equal((await fetch(origin + '/health')).status, 200)
+  // Only the sign-in page itself may ask: any other page of the server, such as a file an agent wrote, gets nothing.
+  await page.goto(origin + '/health')
+  assert.equal(await page.evaluate(() => window.openborgDesktop.localPassword()), undefined)
+  await assert.rejects(page.evaluate(() => window.openborgDesktop.signInLocally()), /Sign in from OpenBorg on this computer/)
+  // Nor can such a page pass for the sign-in page by changing its own address.
+  await page.evaluate(() => history.pushState(null, '', '/'))
+  assert.equal(await page.evaluate(() => window.openborgDesktop.localPassword()), undefined)
+  await assert.rejects(page.evaluate(() => window.openborgDesktop.signInLocally()), /Sign in from OpenBorg on this computer/)
 })
 
 test('the desktop client can watch and take over a Linux computer', { timeout: 120_000 }, async t => {

@@ -144,6 +144,9 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
       isUserVerified: true, automaticPresenceSimulation: true,
     },
   })
+  // The sign-in page says where the owner password is.
+  assert.equal(await page.getByLabel('Owner password').getAttribute('aria-describedby'), 'password-hint')
+  assert.equal(await page.locator('#password-hint').innerText(), 'It is OPENBORG_PASSWORD in the .env file where OpenBorg is installed.')
   await page.getByLabel('Owner password').fill(ownerPassword)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await openSetting(page, 'Passkeys')
