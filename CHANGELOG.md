@@ -4,7 +4,7 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 
 ## 1.29.0
 
-2026-12-10
+2026-12-10 · [Release v1.29.0](https://github.com/ktamas77/openborg/releases/tag/v1.29.0)
 
 - Under each agent's name, the workspace shows the key its model calls use and its model, such as *Team key · claude-sonnet-4-6*, or *Anthropic key from .env* when the keys are in `.env`.
 - The **Agent key and model** dialog (formerly **Agent model**) lists every key from OpenBorg Cloud or the desktop app, grouped by provider. Choosing a key chooses its provider, and **Save** stores the key with the model. Before, the key list showed only the current provider's keys and saved on change.
