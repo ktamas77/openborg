@@ -35,7 +35,8 @@ test('the packaged app holds every file the app loads', () => {
     if (loaded.has(file)) continue
     loaded.add(file)
     const source = readFileSync(join(__dirname, file), 'utf8')
-    for (const [, name] of source.matchAll(/require\('\.\/([^']+)'\)|join\(__dirname, '([^']+)'\)/g).map(match => [, match[1] ?? match[2]])) {
+    for (const match of source.matchAll(/require\('\.\/([^']+)'\)|join\(__dirname, '([^']+)'\)/g)) {
+      const name = match[1] ?? match[2]
       if (name.endsWith('.cjs')) pending.push(name)
       else loaded.add(name)
     }
