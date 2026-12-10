@@ -177,17 +177,17 @@ function KeySource() {
 // The keys an agent can use from OpenBorg Cloud or the desktop app, across providers. selected marks the agent's choice.
 type SharedKey = { id: string; name: string; provider: Provider; selected: boolean }
 function useAgentKeys(agentId: string | undefined, version = 0) {
-  const [keys, setKeys] = useState<SharedKey[]>()
-  const [failed, setFailed] = useState(false)
+  // Each list remembers its agent, so another agent's keys are never shown or saved while a new list loads.
+  const [loaded, setLoaded] = useState<{ agentId: string; keys?: SharedKey[]; failed?: boolean }>()
   useEffect(() => {
     if (!agentId) return
     let current = true
-    setFailed(false)
-    void api<SharedKey[]>('/agents/' + agentId + '/cloud-keys').then(items => { if (current) setKeys(items) })
-      .catch(() => { if (current) setFailed(true) })
+    void api<SharedKey[]>('/agents/' + agentId + '/cloud-keys').then(keys => { if (current) setLoaded({ agentId, keys }) })
+      .catch(() => { if (current) setLoaded({ agentId, failed: true }) })
     return () => { current = false }
   }, [agentId, version])
-  return { keys, failed }
+  const own = loaded?.agentId === agentId ? loaded : undefined
+  return { keys: own?.keys, failed: own?.failed === true }
 }
 // The key a model call uses: the agent's choice, or with the desktop app the provider's first key.
 function keyInUse(keys: SharedKey[], provider: Provider, manager: KeyManager) {
