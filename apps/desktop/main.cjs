@@ -86,10 +86,13 @@ ipcMain.handle('openborg:update', event => {
 
 // The sign-in page of a local OpenBorg in the workspace window, and nothing else there: not a frame, and not a
 // workspace file, which an agent could have written.
+// The page's own URL cannot tell: a page can change it with history.pushState. The address the window last loaded a
+// document from can, and only the sign-in page is loaded from /.
 let workspaceServer
-const fromLocalSignIn = event => workspace && workspaceServer && loopback(workspaceServer) && event.sender === workspace.webContents
-  && event.senderFrame === event.sender.mainFrame && sameOrigin(event.senderFrame.url, workspaceServer.origin)
-  && new URL(event.senderFrame.url).pathname === '/'
+let signInLoaded = false
+const fromLocalSignIn = event => workspace && workspaceServer && loopback(workspaceServer) && signInLoaded
+  && event.sender === workspace.webContents && event.senderFrame === event.sender.mainFrame
+  && sameOrigin(event.senderFrame.url, workspaceServer.origin)
 const shortFolder = folder => folder.startsWith(homedir() + '/') ? '~' + folder.slice(homedir().length) : folder
 
 ipcMain.handle('openborg:local-password', async event => {
@@ -126,6 +129,10 @@ ipcMain.handle('openborg:connect', async (event, input) => {
   })
   workspace = window
   workspaceServer = url
+  signInLoaded = false
+  window.webContents.on('did-navigate', (_event, address) => {
+    signInLoaded = sameOrigin(address, url.origin) && new URL(address).pathname === '/'
+  })
   window.on('page-title-updated', event => event.preventDefault())
   restrictNavigation(window.webContents, destination => sameOrigin(destination, url.origin), url.origin)
   async function selectPasskey(_event, { frame, relyingPartyId, accounts }, select) {

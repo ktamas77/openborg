@@ -115,7 +115,8 @@ test('desktop makes the containers again when a network they use was deleted, an
 })
 
 test('desktop reads the owner password from the .env file of the installation on that port', async () => {
-  const run = async args => args[0] === 'ps' ? 'aaa\n' : JSON.stringify([made, installed[0]])
+  const running = { ...made, State: { Running: true } }
+  const run = async args => args[0] === 'ps' ? 'aaa\n' : JSON.stringify([running, { ...installed[0], State: { Running: true } }])
   const env = text => path => { assert.equal(path, '/home/owner/openborg/.env'); return text }
   assert.deepEqual(await localPassword('4080', run, env('OPENBORG_PORT=4080\nOPENBORG_PASSWORD=abc123\n')), { folder: '/home/owner/openborg', password: 'abc123' })
   assert.equal((await localPassword('4080', run, env('OPENBORG_PASSWORD = "quoted value"\r\n')))?.password, 'quoted value')
@@ -125,4 +126,7 @@ test('desktop reads the owner password from the .env file of the installation on
   assert.equal(await localPassword('4080', run, () => { throw new Error('ENOENT') }), undefined)
   assert.equal(await localPassword('4100', run, env('OPENBORG_PASSWORD=x')), undefined)
   assert.equal(await localPassword('4090', run, () => assert.fail('No folder to read')), undefined)
+  // A stopped installation does not hold its port, so another program could be listening there.
+  const stopped = async args => args[0] === 'ps' ? 'aaa\n' : JSON.stringify([made])
+  assert.equal(await localPassword('4080', stopped, () => assert.fail('Nothing to read for a stopped installation')), undefined)
 })

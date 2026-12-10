@@ -100,7 +100,8 @@ async function localPassword(port, run = docker, read = path => readFileSync(pat
     const ids = (await run(['ps', '-aq', '--filter', 'label=com.docker.compose.service=api'])).split(/\s+/).filter(Boolean)
     const container = ids.length ? localContainer(JSON.parse(await run(['inspect', ...ids])), port) : undefined
     const folder = container?.Config.Labels['com.docker.compose.project.working_dir']
-    if (typeof folder !== 'string' || !isAbsolute(folder)) return undefined
+    // A running container holds the port, so the password can only go to that installation.
+    if (container?.State?.Running !== true || typeof folder !== 'string' || !isAbsolute(folder)) return undefined
     const line = read(join(folder, '.env')).split(/\r?\n/).findLast(entry => /^\s*OPENBORG_PASSWORD\s*=/.test(entry))
     const password = line?.replace(/^\s*OPENBORG_PASSWORD\s*=\s*/, '').trim().replace(/^(['"])(.*)\1$/, '$2')
     return password ? { folder, password } : undefined

@@ -150,6 +150,10 @@ test('the desktop client starts a stopped local OpenBorg when it connects', {
   await page.goto(origin + '/health')
   assert.equal(await page.evaluate(() => window.openborgDesktop.localPassword()), undefined)
   await assert.rejects(page.evaluate(() => window.openborgDesktop.signInLocally()), /Sign in from OpenBorg on this computer/)
+  // Nor can such a page pass for the sign-in page by changing its own address.
+  await page.evaluate(() => history.pushState(null, '', '/'))
+  assert.equal(await page.evaluate(() => window.openborgDesktop.localPassword()), undefined)
+  await assert.rejects(page.evaluate(() => window.openborgDesktop.signInLocally()), /Sign in from OpenBorg on this computer/)
 })
 
 test('the desktop client can watch and take over a Linux computer', { timeout: 120_000 }, async t => {
