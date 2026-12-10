@@ -2,6 +2,13 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.24.1
+
+2026-12-10
+
+- The desktop app starts a stopped local OpenBorg whose Docker networks were deleted, for example by `docker network prune`. Starting its containers cannot work then, so the app makes the core containers again from the installation's own Compose files. Volumes, and so all data, stay. Until now **Connect** failed.
+- When starting a local OpenBorg fails, the app shows the error Docker gave. It showed Docker's first progress line, such as "Container openborg-egress Starting".
+
 ## 1.24.0
 
 2026-12-09 · [Release v1.24.0](https://github.com/ktamas77/openborg/releases/tag/v1.24.0)

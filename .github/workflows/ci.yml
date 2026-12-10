@@ -103,6 +103,7 @@ jobs:
           node --env-file=.env tests/shared-folder.mjs
           node --env-file=.env tests/computer-memory.mjs
           node --env-file=.env tests/computer-lifecycle.mjs
+          node tests/desktop-local-start.mjs
           docker compose exec -T dispatcher node --input-type=module -e '
             const route = "/agents/4f24acfa-1f91-4da1-9bb1-35c9ffa99542/files/lease-report.txt";
             const response = await fetch("http://runtime:3091" + route, {headers: {authorization: "Bearer " + process.env.RUNTIME_TOKEN}});

@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 const { join } = require('node:path')
-const { answering, coreServices, dockerCommand, localProject, startLocal } = require('./local.cjs')
+const { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localProject, startLocal } = require('./local.cjs')
 
 const container = (project, port, service = 'api') => ({
   Config: { Labels: { 'com.docker.compose.project': project, 'com.docker.compose.service': service } },
@@ -73,4 +73,43 @@ test('desktop says why it could not start a local installation', async () => {
   assert.match(other, /^Docker has no OpenBorg installed on port 4100\. /)
   const stopped = await startLocal('4080', async () => { throw new Error('Docker says: Cannot connect to the Docker daemon.') })
   assert.equal(stopped, 'Docker says: Cannot connect to the Docker daemon.')
+})
+
+test('desktop shows the error Docker gave, not its progress', () => {
+  assert.equal(dockerSaid(' Container openborg-egress  Starting\n Container openborg-db-1  Starting\nError response from daemon: network abc not found\n'),
+    'Error response from daemon: network abc not found')
+  assert.equal(dockerSaid('\n  \n'), undefined)
+})
+
+// An installation whose Compose networks were deleted, as a network prune does to a stopped installation.
+const made = { ...installed[1], Config: { Labels: { ...installed[1].Config.Labels,
+  'com.docker.compose.project.working_dir': '/home/owner/openborg',
+  'com.docker.compose.project.config_files': '/home/owner/openborg/docker-compose.yml,/home/owner/openborg/compose.tls.yml' } } }
+const present = path => path.startsWith('/home/owner/openborg')
+
+test('desktop finds the files an installation was made with, when they are still there', () => {
+  assert.deepEqual(composeFiles(made, present), { folder: '/home/owner/openborg', files: ['/home/owner/openborg/docker-compose.yml', '/home/owner/openborg/compose.tls.yml'] })
+  assert.equal(composeFiles(made, path => path !== '/home/owner/openborg/compose.tls.yml'), undefined)
+  assert.equal(composeFiles(installed[1], present), undefined)
+  const relative = { Config: { Labels: { 'com.docker.compose.project.working_dir': 'openborg', 'com.docker.compose.project.config_files': '--file=x' } } }
+  assert.equal(composeFiles(relative, () => true), undefined)
+})
+
+test('desktop makes the containers again when a network they use was deleted, and keeps their data', async () => {
+  const calls = []
+  const run = async args => {
+    calls.push(args)
+    if (args[0] === 'ps') return args[1] === '-aq' ? 'aaa\n' : listed
+    if (args[0] === 'inspect') return JSON.stringify([made])
+    if (args[3] === 'start') throw new Error('Docker says: Error response from daemon: failed to set up container networking: network 57c5 not found')
+    return ''
+  }
+  assert.equal(await startLocal('4080', run, present), undefined)
+  assert.deepEqual(calls.at(-1), ['compose', '-p', 'openborg', '--project-directory', '/home/owner/openborg',
+    '-f', '/home/owner/openborg/docker-compose.yml', '-f', '/home/owner/openborg/compose.tls.yml', 'up', '-d', '--no-build', '--force-recreate', 'api', 'db', 'dispatcher', 'egress', 'runtime'])
+  // Without the files, it says what to do. Any other failure is reported as it was.
+  assert.match(await startLocal('4080', run, () => false), /network 57c5 not found\. Run docker compose up -d in your OpenBorg folder\.$/)
+  const busy = async args => args[3] === 'start' ? Promise.reject(new Error('Docker says: port is already allocated')) : run(args)
+  assert.equal(await startLocal('4080', busy, present), 'Docker says: port is already allocated')
+  assert.ok(!calls.some(args => args.includes('down') || args.includes('rm') || args.includes('-v')))
 })

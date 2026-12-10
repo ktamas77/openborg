@@ -1,6 +1,6 @@
 {
   "name": "openborg-desktop",
-  "version": "1.24.0",
+  "version": "1.24.1",
   "description": "Watch and control your OpenBorg agents from a desktop app.",
   "author": "OpenBorg contributors <1231708+ktamas77@users.noreply.github.com>",
   "homepage": "https://github.com/ktamas77/openborg",

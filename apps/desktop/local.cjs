@@ -3,7 +3,7 @@
 const { execFile } = require('node:child_process')
 const { existsSync } = require('node:fs')
 const { homedir } = require('node:os')
-const { delimiter, join } = require('node:path')
+const { delimiter, isAbsolute, join } = require('node:path')
 
 // A desktop app does not get the shell's PATH, so also look where Docker installs its command.
 function dockerCommand(env = process.env, platform = process.platform, exists = existsSync) {
@@ -16,13 +16,18 @@ function dockerCommand(env = process.env, platform = process.platform, exists = 
   return folders.filter(Boolean).map(folder => join(folder, name)).find(path => exists(path))
 }
 
+// What went wrong, from what Docker printed. Compose prints its progress first ("Container … Starting") and the error last.
+function dockerSaid(stderr) {
+  return String(stderr).split('\n').map(line => line.trim()).filter(Boolean).at(-1)
+}
+
 function docker(args, timeout = 20_000) {
   const command = dockerCommand()
   if (!command) return Promise.reject(new Error('Docker was not found on this computer.'))
   return new Promise((resolve, reject) => {
     execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20 }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout)
-      const said = String(stderr).split('\n').map(line => line.trim()).find(Boolean)
+      const said = dockerSaid(stderr)
       reject(new Error(said ? 'Docker says: ' + said : 'Docker did not answer.'))
     })
   })
@@ -30,13 +35,27 @@ function docker(args, timeout = 20_000) {
 
 // The Compose project whose OpenBorg web service is published on this port of this computer, from `docker inspect`.
 function localProject(containers, port) {
+  return localContainer(containers, port)?.Config.Labels['com.docker.compose.project']
+}
+
+function localContainer(containers, port) {
   for (const container of Array.isArray(containers) ? containers : []) {
     const project = container?.Config?.Labels?.['com.docker.compose.project']
     const published = container?.HostConfig?.PortBindings?.['4080/tcp']
     if (typeof project === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(project)
-        && Array.isArray(published) && published.some(binding => binding?.HostPort === port)) return project
+        && Array.isArray(published) && published.some(binding => binding?.HostPort === port)) return container
   }
   return undefined
+}
+
+// The folder and Compose files the installation was made with, as Compose recorded them on its containers, when they
+// are still on this computer.
+function composeFiles(container, exists = existsSync) {
+  const labels = container?.Config?.Labels ?? {}
+  const folder = labels['com.docker.compose.project.working_dir']
+  const files = String(labels['com.docker.compose.project.config_files'] ?? '').split(',').filter(Boolean)
+  const usable = path => typeof path === 'string' && isAbsolute(path) && !path.startsWith('-') && exists(path)
+  return usable(folder) && files.length && files.every(usable) ? { folder, files } : undefined
 }
 
 // The services of an installation to start, from lines of "service<TAB>agent". Agent computers carry the project's
@@ -49,14 +68,25 @@ function coreServices(listed) {
 
 // Starts an OpenBorg that Docker Compose installed on this computer and that is stopped. It starts the containers
 // that exist and changes nothing else. Resolves to a sentence saying why it could not, or to nothing once started.
-async function startLocal(port, run = docker) {
+// When a network the containers use was deleted, starting them cannot work, and Compose makes them again from the
+// installation's own files, as docker compose up -d does. Their volumes, and so all data, stay.
+async function startLocal(port, run = docker, exists = existsSync) {
   try {
     const ids = (await run(['ps', '-aq', '--filter', 'label=com.docker.compose.service=api'])).split(/\s+/).filter(Boolean)
-    const project = ids.length ? localProject(JSON.parse(await run(['inspect', ...ids])), port) : undefined
+    const container = ids.length ? localContainer(JSON.parse(await run(['inspect', ...ids])), port) : undefined
+    const project = container?.Config.Labels['com.docker.compose.project']
     if (!project) return 'Docker has no OpenBorg installed on port ' + port + '. Run docker compose up -d in your OpenBorg folder.'
     const services = coreServices(await run(['ps', '-a', '--filter', 'label=com.docker.compose.project=' + project,
       '--format', '{{.Label "com.docker.compose.service"}}\t{{.Label "org.openborg.agent"}}']))
-    await run(['compose', '-p', project, 'start', ...services], 120_000)
+    try {
+      await run(['compose', '-p', project, 'start', ...services], 120_000)
+    } catch (error) {
+      if (!/network .*not found/i.test(error.message)) throw error
+      const install = composeFiles(container, exists)
+      if (!install) return error.message.replace(/\.?$/, '.') + ' Run docker compose up -d in your OpenBorg folder.'
+      await run(['compose', '-p', project, '--project-directory', install.folder, ...install.files.flatMap(file => ['-f', file]),
+        'up', '-d', '--no-build', '--force-recreate', ...services], 300_000)
+    }
     return undefined
   } catch (error) {
     return error.message
@@ -76,4 +106,4 @@ async function answering(origin, seconds = 90, request = fetch) {
   return 'Docker started OpenBorg, but it is not answering yet. Connect again in a moment.'
 }
 
-module.exports = { answering, coreServices, dockerCommand, localProject, startLocal }
+module.exports = { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localProject, startLocal }
