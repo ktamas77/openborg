@@ -4,7 +4,7 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 
 ## 1.28.0
 
-2026-12-10
+2026-12-10 · [Release v1.28.0](https://github.com/ktamas77/openborg/releases/tag/v1.28.0)
 
 - The desktop app logs every model call it relays, with the time, key, agent and result, and shows today's count per key and the recent calls under **Model keys**.
 - A key in the desktop app can have a daily request limit. Past it the app refuses the call, and the task says the key reached its limit.
