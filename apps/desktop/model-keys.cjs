@@ -129,7 +129,7 @@ function envKeys(text) {
 const managedNote = '# The OpenBorg desktop app keeps the model keys.'
 const withoutVariables = (text, names) => text.split(/\r?\n/)
   .filter(line => !line.startsWith(managedNote) && !names.some(name => new RegExp('^\\s*' + name + '\\s*=').test(line)))
-  .join('\n').replace(/\n*$/, '\n')
+  .join('\n').replace(/\n*$/, '\n').replace(/^\n$/, '')
 
 // The .env that hands an installation's keys to this app: the provider keys out, the way to reach the app in.
 function connectedEnv(text, { address, tokens }) {
@@ -146,12 +146,16 @@ function connectedEnv(text, { address, tokens }) {
 
 // The .env of an installation that keeps its own keys again: the first key of each provider goes back.
 function disconnectedEnv(text, keys) {
-  const rest = withoutVariables(text, [...Object.values(providers).map(provider => provider.env), ...managerVariables])
-  const first = Object.entries(providers).map(([provider, { env }]) => [env, keys.find(key => key.provider === provider)]).filter(([, key]) => key?.secret)
+  let rest = withoutVariables(text, [...Object.values(providers).map(provider => provider.env), ...managerVariables])
+  const first = Object.entries(providers).filter(([provider]) => provider !== 'compatible')
+    .map(([provider, { env }]) => [env, keys.find(key => key.provider === provider)]).filter(([, key]) => key)
   const lines = first.map(([env, key]) => env + '=' + key.secret)
-  // The containers reach an endpoint on this computer through the Docker host.
+  // A compatible key goes back only with its own endpoint, so it never reaches another one. The containers reach an
+  // endpoint on this computer through the Docker host.
   const compatible = keys.find(key => key.provider === 'compatible')
-  if (compatible && !envValue(rest, 'OPENBORG_COMPATIBLE_BASE_URL')) {
+  if (compatible) {
+    rest = withoutVariables(rest, ['OPENBORG_COMPATIBLE_BASE_URL'])
+    if (compatible.secret) lines.push('OPENBORG_COMPATIBLE_API_KEY=' + compatible.secret)
     lines.push('OPENBORG_COMPATIBLE_BASE_URL=' + compatible.endpoint.replace(/^(https?:\/\/)(localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/, '$1host.docker.internal'))
   }
   return rest + lines.join('\n') + (lines.length ? '\n' : '')

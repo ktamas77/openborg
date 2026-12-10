@@ -146,6 +146,11 @@ test('a compatible endpoint moves between .env and the app with the address each
     'OPENBORG_PASSWORD=p\nOPENBORG_COMPATIBLE_API_KEY=sk-local-12345\nOPENBORG_COMPATIBLE_BASE_URL=http://host.docker.internal:11434/v1\n')
   assert.equal(disconnectedEnv(connected, [{ provider: 'compatible', secret: '', endpoint: 'http://localhost:11434/v1' }]),
     'OPENBORG_COMPATIBLE_BASE_URL=http://host.docker.internal:11434/v1\n', 'An empty key is not written')
+  // The key goes back with its own endpoint, never with another one left in .env.
+  assert.equal(disconnectedEnv('OPENBORG_COMPATIBLE_BASE_URL=http://host.docker.internal:11434/v1\n', [
+    { provider: 'compatible', secret: 'sk-hosted-1234', endpoint: 'https://models.example/v1' },
+    { provider: 'compatible', secret: '', endpoint: 'http://localhost:11434/v1' },
+  ]), 'OPENBORG_COMPATIBLE_API_KEY=sk-hosted-1234\nOPENBORG_COMPATIBLE_BASE_URL=https://models.example/v1\n')
 })
 
 test('compatible model calls go to the endpoint of the chosen key, with its key only when it has one', async t => {
