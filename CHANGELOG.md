@@ -2,6 +2,12 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.24.2
+
+2026-12-10
+
+- An agent computer's browser opens maximized also when the computer starts slowly. The desktop, its window manager and the browser started at the same moment, and a browser window that opened before the window manager stayed smaller than the screen. The browser now waits up to 20 seconds for the window manager.
+
 ## 1.24.1
 
 2026-12-10
