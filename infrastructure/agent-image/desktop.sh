@@ -17,4 +17,10 @@ dbus-launch --exit-with-session xfce4-session &
 x11vnc -quiet -display "$DISPLAY" -rfbport 0 -unixsock "$XDG_RUNTIME_DIR/watch.sock" -forever -shared -viewonly -nosel -nopw &
 # Keep the shorter polling and update delay on the interactive socket.
 x11vnc -quiet -wait 8 -defer 4 -setdefer -2 -display "$DISPLAY" -rfbport 0 -unixsock "$XDG_RUNTIME_DIR/control.sock" -forever -shared -nosel -nopw &
+# A browser window that opens before the window manager is not maximized. Give the window manager a moment, and start
+# the browser anyway if it does not come.
+for n in $(seq 1 100); do
+  xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id' && break
+  sleep 0.2
+done
 exec node /opt/openborg/browser.mjs

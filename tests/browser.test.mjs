@@ -23,6 +23,8 @@ function guestState(id) {
     '{{.State.Status}}, created {{.Created}}, started {{.State.StartedAt}}, restarts {{.RestartCount}}, image {{.Image}}, created from {{.Config.Image}}', guest)
     + '\nWindow with the keyboard: ' + desktop('xdotool', 'getactivewindow', 'getwindowname')
     + '\nBrowser: ' + desktop('sh', '-c', "printf '{}' | socat -T 2 - UNIX-CONNECT:/tmp/openborg-xdg/browser.sock,shut-down").slice(0, 1200)
+    + '\nDesktop programs: ' + desktop('sh', '-c', 'ps -eo etimes=,comm= | grep -E "Xvfb|xfce4|xfwm4|xfdesktop|dbus|chromium$|node$" | tr -s " " | tr "\\n" ";"')
+    + '\nComputer log: ' + execFileSync('sh', ['-c', 'docker logs --tail 30 "$1" 2>&1 || true', 'log', guest], { encoding: 'utf8', timeout: 15000 }).replace(/\s+/g, ' ').slice(-1500)
 }
 const withGuestState = id => failure => {
   failure.message += guestState(id)
@@ -36,6 +38,8 @@ async function drivePhone(phone, computer, useClipboard = false) {
   await phone.locator('.screen-message').waitFor({ state: 'hidden' })
   await computer.getByRole('button', { name: 'Expand desktop' }).tap()
   await computer.getByRole('button', { name: 'Exit expanded view' }).waitFor()
+  // A tap on the desktop, as a person makes before typing, puts the keyboard on the browser under it.
+  await phone.getByLabel('Controllable Linux desktop').locator('canvas').tap()
   if (useClipboard) {
     // The address reaches the remote Chromium through the desktop clipboard.
     await computer.getByRole('button', { name: 'Clipboard', exact: true }).tap()

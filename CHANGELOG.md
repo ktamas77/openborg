@@ -8,6 +8,11 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 
 - The sign-in page says where the owner password is: `OPENBORG_PASSWORD` in the `.env` file where OpenBorg is installed.
 - In the desktop app, an OpenBorg in Docker on the same computer offers **Use the password from …/.env**. The app reads the password from the installation's own `.env` file and signs in itself; the page never holds it. Remote servers, and pages other than the sign-in page, do not get this.
+## 1.24.2
+
+2026-12-10
+
+- An agent computer's browser opens maximized also when the computer starts slowly. The desktop, its window manager and the browser started at the same moment, and a browser window that opened before the window manager stayed smaller than the screen. The browser now waits up to 20 seconds for the window manager.
 
 ## 1.24.1
 

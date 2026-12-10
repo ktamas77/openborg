@@ -28,7 +28,6 @@
     "files": [
       "main.cjs",
       "preload.cjs",
-      "workspace-preload.cjs",
       "server.cjs",
       "local.cjs",
       "update.cjs",
