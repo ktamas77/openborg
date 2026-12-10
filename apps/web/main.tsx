@@ -76,6 +76,13 @@ const Shell = lazy(() => import('./terminal.tsx'))
 
 const activeRun = (run: Run) => run.status === 'running' || run.status === 'queued'
 
+declare global {
+  interface Window {
+    // Present in the desktop app for an OpenBorg in Docker on this computer.
+    openborgDesktop?: { localPassword(): Promise<{ file: string } | undefined>; signInLocally(): Promise<void> }
+  }
+}
+
 async function api<T>(path: string, data?: unknown, method = 'POST'): Promise<T> {
   const response = await fetch('/api' + path, data === undefined ? undefined : {
     method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(data),
@@ -1161,6 +1168,18 @@ function App() {
     } catch (failure) { setError((failure as Error).message) }
     finally { setLoading(false) }
   }
+  // In the desktop app, an OpenBorg in Docker on this computer can be opened with the password from its .env file.
+  const [localPassword, setLocalPassword] = useState<{ file: string }>()
+  useEffect(() => { if (!agents) void window.openborgDesktop?.localPassword().then(setLocalPassword).catch(() => {}) }, [!agents])
+  async function localLogin() {
+    setError('')
+    setLoading(true)
+    try {
+      await window.openborgDesktop!.signInLocally()
+      await load()
+    } catch (failure) { setError((failure as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '')) }
+    finally { setLoading(false) }
+  }
   async function passkeyLogin() {
     setError('')
     setLoading(true)
@@ -1178,9 +1197,11 @@ function App() {
       <img className="login-mascot" src="/brand/port-mascot.png" alt="Port, the OpenBorg octopus" />
       <h1>Sign in to OpenBorg</h1><p>Your agents. Their computers. Your infrastructure.</p>
       <form onSubmit={login}>
-        <label>Owner password<input type="password" name="password" required autoComplete="current-password" /></label>
+        <label>Owner password<input type="password" name="password" required autoComplete="current-password" aria-describedby="password-hint" /></label>
+        <p className="hint" id="password-hint">It is <code>OPENBORG_PASSWORD</code> in the <code>.env</code> file where OpenBorg is installed.</p>
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={loading}>{loading ? 'Signing in…' : 'Sign in'}</button>
+        {localPassword && <button type="button" disabled={loading} onClick={localLogin}>Use the password from {localPassword.file}</button>}
         {passkeysAvailable && <button type="button" disabled={loading} onClick={passkeyLogin}>Use a passkey</button>}
       </form>
     </div>
