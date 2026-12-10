@@ -117,7 +117,7 @@ test('desktop makes the containers again when a network they use was deleted, an
 test('desktop reads the owner password from the .env file of the installation on that port', async () => {
   const running = { ...made, State: { Running: true } }
   const run = async args => args[0] === 'ps' ? 'aaa\n' : JSON.stringify([running, { ...installed[0], State: { Running: true } }])
-  const env = text => path => { assert.equal(path, '/home/owner/openborg/.env'); return text }
+  const env = text => path => { assert.equal(path, join('/home/owner/openborg', '.env')); return text }
   assert.deepEqual(await localPassword('4080', run, env('OPENBORG_PORT=4080\nOPENBORG_PASSWORD=abc123\n')), { folder: '/home/owner/openborg', password: 'abc123' })
   assert.equal((await localPassword('4080', run, env('OPENBORG_PASSWORD = "quoted value"\r\n')))?.password, 'quoted value')
   assert.equal((await localPassword('4080', run, env("OPENBORG_PASSWORD='old'\nOPENBORG_PASSWORD=new\n")))?.password, 'new')
