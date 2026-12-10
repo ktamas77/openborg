@@ -46,7 +46,11 @@ function serveKeys() {
   const bridge = process.platform === 'linux' ? networkInterfaces().docker0?.find(address => address.family === 'IPv4')?.address : undefined
   for (const host of ['127.0.0.1', bridge].filter(Boolean)) {
     const server = createServer(keyServer(keys()))
-    server.on('error', error => { keyProblem = 'Port ' + keyPort + ' on ' + host + ' is in use, so OpenBorg cannot reach the keys. ' + error.message })
+    // Another program on the port would receive OpenBorg's model calls, though never a key. Say so, and connect nothing.
+    server.on('error', error => {
+      keyProblem = 'Port ' + keyPort + ' on ' + host + ' is in use by another program, so OpenBorg cannot reach the keys. Quit that program and restart this app. (' + error.code + ')'
+      if (keyStore?.state().installation) dialog.showErrorBox('OpenBorg model keys', keyProblem)
+    })
     server.listen(keyPort, host)
   }
 }
@@ -88,6 +92,7 @@ const keyActions = {
     if (key && await confirm({ message: 'Delete the key ' + key.name + '?', detail: 'Agents that use it switch to the first other ' + providers[key.provider].name + ' key. This cannot be undone.', buttons: ['Delete', 'Cancel'] })) keys().remove(id)
   },
   async connect(port) {
+    if (keyProblem) throw new Error(keyProblem)
     if (!/^[0-9]{1,5}$/.test(String(port))) throw new Error('Enter the port OpenBorg uses, such as 4080.')
     const install = await localInstall(String(port))
     if (!install) throw new Error('No running OpenBorg in Docker uses port ' + port + ' on this computer. Start it first.')

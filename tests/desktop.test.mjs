@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -156,6 +157,23 @@ test('the desktop client starts a stopped local OpenBorg when it connects', {
   await page.evaluate(() => history.pushState(null, '', '/'))
   assert.equal(await page.evaluate(() => window.openborgDesktop.localPassword()), undefined)
   await assert.rejects(page.evaluate(() => window.openborgDesktop.signInLocally()), /Sign in from OpenBorg on this computer/)
+})
+
+test('the desktop app connects no OpenBorg when another program holds the port for its keys', { timeout: 60_000 }, async t => {
+  const squatter = createServer((_request, response) => response.end())
+  await new Promise((resolve, reject) => squatter.once('error', reject).listen(4070, '127.0.0.1', resolve))
+  t.after(() => squatter.close())
+  const { electron } = await openLauncher(t)
+  const opening = electron.waitForEvent('window')
+  await electron.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('model-keys').click())
+  const keys = await opening
+  await keys.getByText(/Port 4070 on 127\.0\.0\.1 is in use by another program/).waitFor()
+  // A port no OpenBorg uses, so that nothing could change even if the app went on.
+  await keys.getByLabel('Port', { exact: true }).fill('9')
+  await keys.getByRole('button', { name: 'Use these keys', exact: true }).click()
+  await keys.getByRole('button', { name: 'Use these keys', exact: true }).and(keys.locator(':enabled')).waitFor()
+  await keys.getByText(/is in use by another program/).waitFor()
+  assert.equal(await keys.getByText(/uses these keys/).count(), 0)
 })
 
 test('the desktop app keeps the model keys of the local OpenBorg, and agents use the key chosen for them', {
