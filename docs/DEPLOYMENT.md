@@ -200,7 +200,22 @@ OpenBorg Cloud provisions machines that run this project and keeps provider keys
 - `OPENBORG_CLOUD_RELAY` and `OPENBORG_RELAY_TOKEN` go to the dispatcher. Every model call for every provider goes to `OPENBORG_CLOUD_RELAY/<agent id>/<provider>` with `Authorization: Bearer <OPENBORG_RELAY_TOKEN>`, and the dispatcher no longer needs a local provider key. Anthropic calls use `/v1/messages`, Gemini calls use `/v1/models/<model>:streamGenerateContent?alt=sse`, and the other providers use `/v1/responses`.
 - `OPENBORG_CLOUD_SETTINGS` and `OPENBORG_SETTINGS_TOKEN` go to the API. Agent model settings then show a **Shared key** list and accept a typed model ID when the provider’s model list is unavailable. The API reads `GET OPENBORG_CLOUD_SETTINGS/<agent id>/keys` and assigns or clears a key with `PUT` or `DELETE OPENBORG_CLOUD_SETTINGS/<agent id>/keys/<key id>`, using `Authorization: Bearer <OPENBORG_SETTINGS_TOKEN>`.
 
-Set each URL and its token together. Both URLs must use HTTPS, except for loopback addresses during development. A service refuses to start when only one of a pair is set.
+Set each URL and its token together. Both URLs must use HTTPS, except for loopback addresses and `host.docker.internal`, which stay on the computer. A service refuses to start when only one of a pair is set.
+
+## Model keys in the desktop app
+
+The desktop app can do the same for an OpenBorg in Docker on its own computer. Choose **OpenBorg → Model keys…** in the app (**Help → Model keys…** on Windows and Linux). Add each provider key with a name; you can keep several for one provider. The app encrypts them with the computer's keychain. On Linux without a keyring it says so and keeps them in a file only your user can read.
+
+To hand an installation's keys to the app, enter the port it uses, normally `4080`, and choose **Use these keys**. The installation must be running. After you confirm, the app:
+
+1. Adds the provider keys from the installation's `.env` file, named after their provider.
+2. Removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY` and `OPENROUTER_API_KEY` from that file.
+3. Writes `OPENBORG_KEY_MANAGER=desktop` and the four settings above, pointing at `http://host.docker.internal:4070` with new random tokens.
+4. Recreates the API and dispatcher with `docker compose up -d --no-build api dispatcher`, using the folder and Compose files the installation was made with. Data stays.
+
+Then choose a key for each agent in its model settings, under **Shared … key**. An agent without a choice uses the provider's first key. The app listens on port 4070 of the loopback address, which Docker Desktop and OrbStack forward `host.docker.internal` to, and on Linux also on the `docker0` bridge address, which `host-gateway` names. Keep the app open while agents work: with it closed, a task fails with *Open the OpenBorg desktop app*. **Give the keys back to its .env file** writes the first key of each provider back and removes the app's settings.
+
+Recreating the containers reads only the `.env` file, so keep every setting there, not in the shell that first started the installation. An OpenAI-compatible endpoint is not relayed: keep `OPENBORG_COMPATIBLE_BASE_URL` and its key in `.env`. Without the desktop app, OpenBorg uses the keys in `.env` exactly as before.
 
 ## Browser add-ons
 

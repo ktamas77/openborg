@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
 import { runClaude } from '../apps/control/claude.ts'
 import { runGemini } from '../apps/control/gemini.ts'
-import { keyManager, managedRelay, managedSettings, relayRoute, sharedKeys, SharedKeysError } from '../apps/control/managed-cloud.ts'
+import { keyManager, managedRelay, relayFailure, managedSettings, relayRoute, sharedKeys, SharedKeysError } from '../apps/control/managed-cloud.ts'
 import type { ModelTurn } from '../apps/control/model-tools.ts'
 import { runCompatible, runOpenAI, runOpenRouter, runXAI } from '../apps/control/openai.ts'
 
@@ -25,6 +25,13 @@ test('OpenBorg Cloud settings stay off unless both the URL and the token are set
   assert.throws(() => managedRelay({ OPENBORG_CLOUD_RELAY: 'http://host.docker.internal.example/relay', OPENBORG_RELAY_TOKEN: 't' }), /HTTPS/)
   assert.equal(keyManager({ OPENBORG_KEY_MANAGER: 'desktop' }), 'desktop')
   assert.equal(keyManager({}), 'cloud')
+  // A closed desktop app or a missing key says what to do; any other provider failure keeps its usual message.
+  const desktop = { OPENBORG_KEY_MANAGER: 'desktop' }
+  assert.equal(relayFailure({ unreachable: true }, 'Anthropic', desktop), 'Open the OpenBorg desktop app. It keeps the model keys for this OpenBorg.')
+  assert.equal(relayFailure({ unreachable: false, status: 403 }, 'xAI', desktop), 'Add an xAI key in the OpenBorg desktop app: OpenBorg → Model keys.')
+  assert.equal(relayFailure({ unreachable: false, status: 403 }, 'Gemini', {}), 'Choose a shared Gemini key for this agent in its model settings.')
+  assert.match(relayFailure({ unreachable: true }, 'OpenAI', {}) ?? '', /OpenBorg Cloud could not be reached/)
+  assert.equal(relayFailure({ unreachable: false, status: 401 }, 'Anthropic', desktop), undefined)
   assert.throws(() => managedSettings({ OPENBORG_SETTINGS_TOKEN: 'settings-token' }), /Set both/)
   for (const url of ['http://relay.example/relay', 'https://user:pass@relay.example/', 'https://relay.example/?key=1', 'file:///tmp/relay', 'relay']) {
     assert.throws(() => managedRelay({ OPENBORG_CLOUD_RELAY: url, OPENBORG_RELAY_TOKEN: 'run-token' }), /HTTPS URL/)

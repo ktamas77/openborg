@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { _electron } from 'playwright-core'
-import { waitFor } from './owner-client.mjs'
+import { ownerClient, waitFor } from './owner-client.mjs'
 
 const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url))
 const desktop = new URL('../apps/desktop', import.meta.url)
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
+// The deployment's Compose files: COMPOSE_FILE when it names them, as it does for a second local stack.
+const composeFiles = process.env.COMPOSE_FILE ? [] : ['-f', 'docker-compose.yml', '-f', 'tests/compose.yml']
 
 // Starts the desktop app with its own profile.
 async function openLauncher(t) {
@@ -136,7 +138,7 @@ test('the desktop client offers a newer version and updates only when the owner 
 test('the desktop client starts a stopped local OpenBorg when it connects', {
   timeout: 180_000, skip: !process.env.OPENBORG_TEST_LOCAL_START && 'Set OPENBORG_TEST_LOCAL_START=1 where the deployment runs in local Docker',
 }, async t => {
-  const compose = (...args) => execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', ...args], {
+  const compose = (...args) => execFileSync('docker', ['compose', ...composeFiles, ...args], {
     encoding: 'utf8', timeout: 90_000, stdio: ['ignore', 'pipe', 'pipe'],
   })
   t.after(() => compose('start', 'api'))
@@ -154,6 +156,85 @@ test('the desktop client starts a stopped local OpenBorg when it connects', {
   await page.evaluate(() => history.pushState(null, '', '/'))
   assert.equal(await page.evaluate(() => window.openborgDesktop.localPassword()), undefined)
   await assert.rejects(page.evaluate(() => window.openborgDesktop.signInLocally()), /Sign in from OpenBorg on this computer/)
+})
+
+test('the desktop app keeps the model keys of the local OpenBorg, and agents use the key chosen for them', {
+  timeout: 300_000, skip: !process.env.OPENBORG_TEST_LOCAL_START && 'Set OPENBORG_TEST_LOCAL_START=1 where the deployment runs in local Docker',
+}, async t => {
+  const envFile = new URL('../.env', import.meta.url)
+  const original = await readFile(envFile, 'utf8')
+  const compose = (...args) => execFileSync('docker', ['compose', ...composeFiles, ...args], {
+    encoding: 'utf8', timeout: 300_000, stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  t.after(async () => {
+    await writeFile(envFile, original)
+    compose('up', '-d', '--no-build', 'api', 'dispatcher')
+    await waitFor(async () => (await fetch(origin + '/health').catch(() => undefined))?.ok, 'OpenBorg after the test')
+  })
+  const { electron, launcher } = await openLauncher(t)
+  // The owner confirms each change in a dialog of the app.
+  await electron.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }) })
+  const opening = electron.waitForEvent('window')
+  await electron.evaluate(({ Menu }) => Menu.getApplicationMenu().getMenuItemById('model-keys').click())
+  const keys = await opening
+  await keys.getByText('No keys yet.', { exact: true }).waitFor()
+  assert.equal(await keys.evaluate(() => typeof window.openborgLauncher), 'undefined')
+  // A real key, given for a live check, completes the task. A made-up one shows where the call went.
+  const live = process.env.OPENBORG_LIVE_DESKTOP_ANTHROPIC_KEY
+  const secret = live || 'sk-ant-desktop-test-' + Date.now()
+  await keys.getByLabel('Provider', { exact: true }).selectOption('anthropic')
+  await keys.getByLabel('Name', { exact: true }).fill('Team key')
+  await keys.getByLabel('Key', { exact: true }).fill(secret)
+  await keys.getByRole('button', { name: 'Add key', exact: true }).click()
+  await keys.getByText('Anthropic · ends in ' + secret.slice(-4), { exact: true }).waitFor()
+  assert.ok(!(await keys.content()).includes(secret), 'The window never shows a whole key')
+
+  await keys.getByLabel('Port', { exact: true }).fill(new URL(origin).port || '80')
+  await keys.getByRole('button', { name: 'Use these keys', exact: true }).click()
+  await keys.getByText(/uses these keys/).waitFor({ timeout: 240_000 })
+  const connected = await readFile(envFile, 'utf8')
+  assert.doesNotMatch(connected, /^\s*(ANTHROPIC|OPENAI|XAI|GEMINI|OPENROUTER)_API_KEY\s*=/m, 'No provider key stays in .env')
+  assert.match(connected, /^OPENBORG_KEY_MANAGER=desktop$/m)
+  await waitFor(async () => (await fetch(origin + '/health').catch(() => undefined))?.ok, 'OpenBorg with the desktop keys')
+
+  const owner = ownerClient(origin)
+  await owner.login()
+  assert.deepEqual(await owner.request('/api/managed'), { sharedKeys: true, keyManager: 'desktop' })
+  const agent = await owner.request('/api/agents', { name: 'Desktop keys ' + Date.now() }, 201)
+  const listed = await owner.request('/api/agents/' + agent.id + '/cloud-keys')
+  assert.deepEqual(listed.map(key => [key.name, key.provider, key.selected]), [['Team key', 'anthropic', false]])
+  assert.ok(!JSON.stringify(listed).includes(secret), 'OpenBorg never holds the key')
+  // The owner chooses the key for the agent in its model settings, in the workspace of the same app.
+  await launcher.getByLabel('Server address').fill(origin)
+  const workspace = electron.waitForEvent('window')
+  await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
+  const page = await workspace
+  await page.getByLabel('Owner password').fill(process.env.OPENBORG_PASSWORD)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await page.getByRole('button', { name: agent.name }).first().click()
+  await page.getByRole('button', { name: /^Change model/ }).click()
+  const picker = page.getByRole('dialog').getByLabel('Shared Anthropic key')
+  await picker.locator('option', { hasText: 'The first Anthropic key' }).waitFor({ state: 'attached' })
+  await picker.selectOption({ label: 'Team key' })
+  await waitFor(async () => (await owner.request('/api/agents/' + agent.id + '/cloud-keys'))[0].selected, 'the chosen key')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.getByRole('button', { name: 'Start computer' }).click()
+  await page.getByLabel('Read-only Linux desktop').locator('canvas').waitFor({ timeout: 90_000 })
+  // The model call goes through the app, which adds the key. Anthropic refuses a made-up key, so the run says so.
+  const run = await owner.request('/api/agents/' + agent.id + '/runs', { prompt: 'Reply with the word hello and nothing else.' }, 201)
+  const finished = await waitFor(async () => {
+    const runs = await owner.request('/api/agents/' + agent.id + '/runs')
+    const found = (runs.runs ?? runs).find(item => item.id === run.id)
+    return ['completed', 'failed'].includes(found?.status) && found
+  }, 'the run through the desktop app', 180_000)
+  if (live) assert.equal(finished.status, 'completed', finished.error)
+  else assert.equal(finished.error, 'Anthropic API request failed (HTTP 401)')
+
+  await keys.getByRole('button', { name: 'Give the keys back to its .env file', exact: true }).click()
+  await keys.getByRole('button', { name: 'Use these keys', exact: true }).waitFor({ timeout: 240_000 })
+  const restored = await readFile(envFile, 'utf8')
+  assert.ok(restored.split('\n').includes('ANTHROPIC_API_KEY=' + secret), 'The key is back in .env')
+  assert.doesNotMatch(restored, /OPENBORG_KEY_MANAGER|OPENBORG_RELAY_TOKEN/)
 })
 
 test('the desktop client can watch and take over a Linux computer', { timeout: 120_000 }, async t => {

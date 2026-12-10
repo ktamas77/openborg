@@ -110,6 +110,24 @@ async function localPassword(port, run = docker, read = path => readFileSync(pat
   }
 }
 
+// The running installation published on this port: its Compose project, folder and files.
+async function localInstall(port, run = docker, exists = existsSync) {
+  try {
+    const ids = (await run(['ps', '-aq', '--filter', 'label=com.docker.compose.service=api'])).split(/\s+/).filter(Boolean)
+    const container = ids.length ? localContainer(JSON.parse(await run(['inspect', ...ids])), port) : undefined
+    const install = container?.State?.Running === true ? composeFiles(container, exists) : undefined
+    return install && { project: container.Config.Labels['com.docker.compose.project'], ...install }
+  } catch {
+    return undefined
+  }
+}
+
+// Recreates the API and dispatcher of an installation so that they read its changed .env file. Data stays.
+function applyEnv({ project, folder, files }, run = docker) {
+  return run(['compose', '-p', project, '--project-directory', folder, ...files.flatMap(file => ['-f', file]),
+    'up', '-d', '--no-build', 'api', 'dispatcher'], 300_000)
+}
+
 // Waits for the server that was just started to answer. Resolves to a sentence if it does not.
 async function answering(origin, seconds = 90, request = fetch) {
   for (let second = 0; second < seconds; second++) {
@@ -123,4 +141,4 @@ async function answering(origin, seconds = 90, request = fetch) {
   return 'Docker started OpenBorg, but it is not answering yet. Connect again in a moment.'
 }
 
-module.exports = { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { answering, applyEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

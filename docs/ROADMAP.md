@@ -144,6 +144,19 @@ Still open:
 
 **Evidence so far:** CI rehearses a whole update on Apple Silicon and Intel Macs, Ubuntu 24.04 and Windows Server 2025 with unsigned builds, a local release signed with a test key, and each system’s own installer. It refuses a damaged, an interrupted and an unsigned download before it installs the signed one. No platform has updated from one published release to the next yet, because v1.24.0 is the first published release that can; 1.22.0 and 1.23.0 shipped inside it and were not released on their own. Its four installers carry update signatures that verify against the built-in key. Record the first update from 1.24.0 on macOS, Windows, and Linux here.
 
+## Desktop model keys
+
+Owner decision 2026-12-10: OpenBorg gets model keys three ways. OpenBorg Cloud keeps them for the machines it runs, the desktop app keeps them for an OpenBorg in Docker on its own computer, and an OpenBorg on its own, controlled through the browser, reads them from `.env`. The first two hold the keys outside OpenBorg and use the same settings and relay routes. Moving the keys to the desktop app removes them from `.env`.
+
+Since 1.26.0 the desktop app keeps the keys, lets the owner choose one per agent, and relays the model calls of the local OpenBorg.
+
+Still open:
+
+- Keep the app running in the system tray on Windows and Linux when its windows close, with an **Open at login** setting, so a closed window does not stop the agents.
+- Relay an OpenAI-compatible endpoint's key too.
+
+**Evidence so far:** `tests/desktop.test.mjs` adds a key in the app, moves an installation's keys, chooses the key in the workspace and runs a task through the app, then gives the keys back. CI runs it on Linux against the installed `.deb`. On 2026-12-10 it passed on macOS with OrbStack, including a live run with a real Anthropic key that completed through the app.
+
 ## Native iOS and Android apps
 
 Build native clients for iOS and Android. Start with workspace sign-in, the shared agent timeline, live Linux desktop viewing, touch takeover, the soft keyboard, and reconnect. Verify both apps on physical devices. Add mobile notifications and voice once the core client flows are stable.

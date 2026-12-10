@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+    <title>Model keys</title>
+    <link rel="stylesheet" href="launcher.css">
+    <script defer src="keys.js"></script>
+  </head>
+  <body>
+    <main class="keys">
+      <h1>Model keys</h1>
+      <p>This app keeps your model provider keys, encrypted with this computer's keychain when it has one. An OpenBorg in Docker here can use them without holding them: you choose a key for each agent in its model settings.</p>
+      <p id="keychain" hidden>This computer has no keychain, so the keys are kept in a file that only your user can read.</p>
+      <ul id="keys" aria-label="Keys"></ul>
+      <form id="add">
+        <h2 id="form-title">Add a key</h2>
+        <label for="provider">Provider</label>
+        <select id="provider" required>
+          <option value="anthropic">Anthropic</option>
+          <option value="openai">OpenAI</option>
+          <option value="xai">xAI</option>
+          <option value="gemini">Gemini</option>
+          <option value="openrouter">OpenRouter</option>
+        </select>
+        <label for="name">Name</label>
+        <input id="name" required maxlength="120" placeholder="Work">
+        <label for="secret">Key</label>
+        <input id="secret" type="password" required spellcheck="false" autocomplete="off" aria-describedby="secret-help">
+        <p id="secret-help" hidden>Leave empty to keep the current key.</p>
+        <div class="actions"><button type="submit">Add key</button><button type="button" id="cancel" class="link" hidden>Cancel</button></div>
+      </form>
+      <section aria-labelledby="install-title">
+        <h2 id="install-title">OpenBorg on this computer</h2>
+        <p id="install"></p>
+        <form id="connect">
+          <label for="port">Port</label>
+          <input id="port" inputmode="numeric" pattern="[0-9]{1,5}" required value="4080">
+          <div class="actions"><button type="submit" id="connect-button">Use these keys</button></div>
+        </form>
+        <div class="actions"><button type="button" id="disconnect" hidden>Give the keys back to its .env file</button></div>
+      </section>
+      <p id="status" role="status"></p>
+    </main>
+  </body>
+</html>

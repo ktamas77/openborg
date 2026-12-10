@@ -250,7 +250,7 @@ function SharedKeyPicker({ agent, manager }: { agent: Agent; manager: KeyManager
       } catch { setError('Could not update the agent key.') }
       finally { setBusy(false) }
     }}>
-      <option value="">{busy ? 'Loading…' : choices.length ? 'No key assigned' : manager === 'desktop' ? 'Add a key in the desktop app: OpenBorg → Model keys' : 'Share a key with this computer in OpenBorg Cloud'}</option>
+      <option value="">{busy ? 'Loading…' : choices.length ? manager === 'desktop' ? 'The first ' + providerNames[agent.provider] + ' key' : 'No key assigned' : manager === 'desktop' ? 'Add a key in the desktop app: OpenBorg → Model keys' : 'Share a key with this computer in OpenBorg Cloud'}</option>
       {choices.map(key => <option key={key.id} value={key.id}>{key.name}</option>)}
     </select>
     {error && <span role="alert" className="error">{error}</span>}

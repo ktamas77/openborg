@@ -17,3 +17,13 @@ footer { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; m
 footer button { background: none; color: #5bdbcd; padding: 0; border-radius: 2px; font-weight: 400; text-decoration: underline; }
 p { color: #b4c5c7; line-height: 1.45; font-size: .875rem; }
 :focus-visible { outline: 2px solid #5bdbcd; outline-offset: 3px; }
+main.keys { max-width: 560px; }
+h2 { font-size: 1.05rem; margin: 24px 0 12px; }
+select { box-sizing: border-box; width: 100%; font: inherit; border-radius: 8px; padding: 11px 12px; border: 1px solid #39545a; background: #182328; color: inherit; }
+.keys label { margin-top: 12px; }
+.keys ul { list-style: none; padding: 0; margin: 0; }
+.keys li { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #263a3f; }
+.keys li span { flex: 1; }
+.keys li small { display: block; color: #b4c5c7; }
+.actions { display: flex; gap: 12px; margin-top: 16px; }
+button.link { background: none; color: #5bdbcd; padding: 0; font-weight: 400; text-decoration: underline; }
