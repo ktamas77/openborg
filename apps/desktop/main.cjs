@@ -1,6 +1,6 @@
 'use strict'
 
-const { app, BrowserWindow, dialog, ipcMain, Menu, net, Notification, safeStorage, session, shell } = require('electron')
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, safeStorage, session, shell, Tray } = require('electron')
 const { createServer } = require('node:http')
 const { readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
@@ -8,11 +8,16 @@ const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { connectedEnv, disconnectedEnv, envKeys, keyServer, openStore, providers } = require('./model-keys.cjs')
 const { answering, changeEnv, dockerBridge, localInstall, localPassword, startLocal } = require('./local.cjs')
+const { loginItem, startedHidden } = require('./login.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
 const { checkDownload, releaseFolder } = require('./update-signature.cjs')
 
 app.enableSandbox()
+// One app per profile: it holds the key port, so starting it again, such as from the applications menu while it sits in
+// the tray, shows the running app instead.
+if (!app.requestSingleInstanceLock()) app.exit(0)
+app.on('second-instance', () => showWindow())
 const securePreferences = { contextIsolation: true, nodeIntegration: false, sandbox: true }
 const launcherURL = pathToFileURL(join(__dirname, 'launcher.html')).href
 // Windows shows a notification only for the identity its Start menu shortcut carries, which is the installer's app ID.
@@ -27,6 +32,33 @@ let keyProblem // Why OpenBorg cannot reach the keys, shown in the model keys wi
 // Where OpenBorg in Docker reaches this app for its model keys. The port stays the same so that its .env stays right.
 const keyPort = 4070
 const keysURL = pathToFileURL(join(__dirname, 'keys.html')).href
+const login = loginItem({ app })
+let tray
+
+// While the app keeps the keys of an installation, OpenBorg needs it running, so it stays in the tray (the menu bar on
+// macOS) when its windows close, and can start at login.
+function updateTray() {
+  if (!keyStore?.state().installation) {
+    tray?.destroy()
+    tray = undefined
+    return
+  }
+  tray ??= new Tray(nativeImage.createFromPath(join(__dirname, 'port.png')).resize({ width: 16, height: 16 }))
+  tray.setToolTip('OpenBorg keeps the model keys for the OpenBorg on this computer')
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open OpenBorg', click: showWindow },
+    { label: 'Model keys…', click: openKeys },
+    { label: 'Open at login', type: 'checkbox', checked: login.enabled(), click: item => { login.set(item.checked); updateTray() } },
+    { type: 'separator' },
+    { label: 'Quit OpenBorg', role: 'quit' },
+  ]))
+}
+
+function showWindow() {
+  const open = [workspace, launcher].find(window => window && !window.isDestroyed())
+  if (open) open.show()
+  else openLauncher()
+}
 
 function keys() {
   // Linux without a keyring: the keys stay in a file only this user can read, which is no worse than the .env file.
@@ -84,9 +116,14 @@ const keyActions = {
     keys: keys().list(), installation: keys().state().installation, problem: keyProblem,
     // Linux without a keyring: the file is readable by this user only, as the .env file was, but not encrypted.
     keychain: process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text',
+    openAtLogin: login.enabled(),
   }),
+  login(on) {
+    login.set(on === true)
+    updateTray()
+  },
   add: key => { keys().add(key) },
-  change: (id, changes) => { keys().change(id, { name: changes?.name, secret: changes?.secret }) },
+  change: (id, changes) => { keys().change(id, { name: changes?.name, secret: changes?.secret, endpoint: changes?.endpoint }) },
   async remove(id) {
     const key = keys().list().find(item => item.id === id)
     if (key && await confirm({ message: 'Delete the key ' + key.name + '?', detail: 'Agents that use it switch to the first other ' + providers[key.provider].name + ' key. This cannot be undone.', buttons: ['Delete', 'Cancel'] })) keys().remove(id)
@@ -102,11 +139,13 @@ const keyActions = {
       buttons: ['Move the keys', 'Cancel'] })) return
     const text = readFileSync(join(install.folder, '.env'), 'utf8')
     // The keys are saved here before they leave the file.
-    for (const { provider, secret } of envKeys(text)) {
-      if (!keys().state().keys.some(key => key.secret === secret)) keys().add({ name: providers[provider].name + ' from .env', provider, secret })
+    for (const found of envKeys(text)) {
+      const known = keys().state().keys.some(key => key.provider === found.provider && key.secret === found.secret && key.endpoint === found.endpoint)
+      if (!known) keys().add({ name: providers[found.provider].name + ' from .env', ...found })
     }
     await changeEnv(install, text, connectedEnv(text, { address: 'http://host.docker.internal:' + keyPort, tokens: keys().state().tokens }))
     keys().connect({ port: String(port), folder: install.folder })
+    updateTray()
   },
   async disconnect() {
     const { installation } = keys().state()
@@ -118,6 +157,7 @@ const keyActions = {
     const text = readFileSync(join(install.folder, '.env'), 'utf8')
     await changeEnv(install, text, disconnectedEnv(text, keys().state().keys))
     keys().disconnect()
+    updateTray()
   },
 }
 
@@ -301,10 +341,12 @@ app.whenReady().then(() => {
   try {
     serveKeys(['127.0.0.1'])
     void serveBridge()
+    updateTray()
   } catch (error) { keyProblem = error.message }
-  openLauncher()
+  // A start at login opens no window when the app keeps keys: the tray is enough.
+  if (!(tray && startedHidden(process.argv, app))) openLauncher()
   void updates.check()
   setInterval(() => void updates.check(), 6 * 60 * 60 * 1000)
 })
 app.on('activate', () => { if (!launcher && !workspace) openLauncher() })
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+app.on('window-all-closed', () => { if (process.platform !== 'darwin' && !tray) app.quit() })

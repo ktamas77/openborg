@@ -204,18 +204,18 @@ Set each URL and its token together. Both URLs must use HTTPS, except for loopba
 
 ## Model keys in the desktop app
 
-The desktop app can do the same for an OpenBorg in Docker on its own computer. Choose **OpenBorg → Model keys…** in the app (**Help → Model keys…** on Windows and Linux). Add each provider key with a name; you can keep several for one provider. The app encrypts them with the computer's keychain. On Linux without a keyring it says so and keeps them in a file only your user can read.
+The desktop app can do the same for an OpenBorg in Docker on its own computer. Choose **OpenBorg → Model keys…** in the app (**Help → Model keys…** on Windows and Linux). Add each provider key with a name; you can keep several for one provider. An **OpenAI-compatible** key also takes its endpoint, the base URL of a Responses API as this computer reaches it, such as `http://localhost:11434/v1` for Ollama. The key may be empty for an endpoint that needs none, and a key goes only over HTTPS or to an endpoint on this computer. The app encrypts them with the computer's keychain. On Linux without a keyring it says so and keeps them in a file only your user can read.
 
 To hand an installation's keys to the app, enter the port it uses, normally `4080`, and choose **Use these keys**. The installation must be running. After you confirm, the app:
 
-1. Adds the provider keys from the installation's `.env` file, named after their provider.
-2. Removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY` and `OPENROUTER_API_KEY` from that file.
+1. Adds the provider keys from the installation's `.env` file, named after their provider. With `OPENBORG_COMPATIBLE_BASE_URL` set, it adds that endpoint and its key, and reads `host.docker.internal` there as `localhost`.
+2. Removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `XAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY` and `OPENBORG_COMPATIBLE_API_KEY` from that file. `OPENBORG_COMPATIBLE_BASE_URL` stays for the model list.
 3. Writes `OPENBORG_KEY_MANAGER=desktop` and the four settings above, pointing at `http://host.docker.internal:4070` with new random tokens.
 4. Recreates the API and dispatcher with `docker compose up -d --no-build api dispatcher`, using the folder and Compose files the installation was made with. Data stays.
 
-Then choose a key for each agent in its model settings, under **Shared … key**. An agent without a choice uses the provider's first key. The app listens on port 4070 of the loopback address, which Docker Desktop and OrbStack forward `host.docker.internal` to, and on Linux also on the `docker0` bridge address, which `host-gateway` names. Keep the app open while agents work: with it closed, a task fails with *Open the OpenBorg desktop app*. **Give the keys back to its .env file** writes the first key of each provider back and removes the app's settings.
+Then choose a key for each agent in its model settings, under **Shared … key**. An agent without a choice uses the provider's first key. The app listens on port 4070 of the loopback address, which Docker Desktop and OrbStack forward `host.docker.internal` to, and on Linux also on the `docker0` bridge address, which `host-gateway` names. While it keeps an installation's keys, the app stays in the tray (the menu bar on macOS) when you close its windows. Choose **Quit OpenBorg** there to stop it; a task then fails with *Open the OpenBorg desktop app*. Turn on **Open at login** in the tray or in **Model keys** to start it, with no window, when you sign in. macOS and Windows keep it as a login item; on Linux the app writes `~/.config/autostart/openborg-desktop.desktop`, which GNOME, KDE, Xfce and other XDG desktops read. Linux desktops without a tray, such as GNOME without the AppIndicator extension, keep the app running but show no icon: open it again from the applications menu, which shows the running app. **Give the keys back to its .env file** writes the first key of each provider back and removes the app's settings.
 
-Recreating the containers reads only the `.env` file, so keep every setting there, not in the shell that first started the installation. An OpenAI-compatible endpoint is not relayed: keep `OPENBORG_COMPATIBLE_BASE_URL` and its key in `.env`. Without the desktop app, OpenBorg uses the keys in `.env` exactly as before.
+Recreating the containers reads only the `.env` file, so keep every setting there, not in the shell that first started the installation. Without the desktop app, OpenBorg uses the keys in `.env` exactly as before.
 
 ## Browser add-ons
 

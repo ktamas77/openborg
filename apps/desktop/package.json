@@ -1,6 +1,6 @@
 {
   "name": "openborg-desktop",
-  "version": "1.26.0",
+  "version": "1.27.0",
   "description": "Watch and control your OpenBorg agents from a desktop app.",
   "author": "OpenBorg contributors <1231708+ktamas77@users.noreply.github.com>",
   "homepage": "https://github.com/ktamas77/openborg",
@@ -32,6 +32,7 @@
       "server.cjs",
       "local.cjs",
       "model-keys.cjs",
+      "login.cjs",
       "keys-preload.cjs",
       "keys.html",
       "keys.js",

@@ -120,3 +120,59 @@ test('OpenBorg lists and chooses keys, and its model calls reach the provider wi
   assert.equal((await call('/relay/' + agent + '/anthropic/v1/messages', relay)).status, 404, 'Only POST')
   assert.equal(seen.length, 2)
 })
+
+test('an OpenAI-compatible key carries its endpoint, and may have no key at all', () => {
+  const store = memoryStore()
+  const ollama = store.add({ name: 'Ollama', provider: 'compatible', secret: '', endpoint: 'http://localhost:11434/v1/' })
+  assert.deepEqual(store.list(), [{ id: ollama, name: 'Ollama', provider: 'compatible', ending: '', endpoint: 'http://localhost:11434/v1' }])
+  store.add({ name: 'Hosted', provider: 'compatible', secret: 'sk-hosted-1234', endpoint: 'https://models.example/v1' })
+  // A key goes only over HTTPS or to this computer, and the address is a plain base URL.
+  for (const endpoint of ['http://models.example/v1', 'ftp://localhost/v1', 'https://user:pass@models.example/v1', 'https://models.example/v1?key=1', 'models']) {
+    assert.throws(() => store.add({ name: 'Bad', provider: 'compatible', secret: 'sk-hosted-1234', endpoint }), /endpoint|HTTPS/)
+  }
+  assert.throws(() => store.add({ name: 'Other', provider: 'openai', secret: '' }), /whole key/, 'Other providers need a key')
+  store.change(ollama, { endpoint: 'http://127.0.0.1:11434/v1' })
+  assert.equal(store.keyFor(agent, 'compatible').endpoint, 'http://127.0.0.1:11434/v1')
+})
+
+test('a compatible endpoint moves between .env and the app with the address each side uses', () => {
+  const env = 'OPENBORG_COMPATIBLE_BASE_URL=http://host.docker.internal:11434/v1\nOPENBORG_COMPATIBLE_API_KEY=\n'
+  assert.deepEqual(envKeys(env), [{ provider: 'compatible', secret: '', endpoint: 'http://localhost:11434/v1' }])
+  const connected = connectedEnv(env + 'OPENBORG_COMPATIBLE_API_KEY=sk-local-12345\n', { address: 'http://host.docker.internal:4070', tokens: { settings: 's', relay: 'r' } })
+  assert.doesNotMatch(connected, /OPENBORG_COMPATIBLE_API_KEY/, 'The key leaves .env')
+  assert.match(connected, /^OPENBORG_COMPATIBLE_BASE_URL=http:\/\/host\.docker\.internal:11434\/v1$/m, 'The endpoint stays for the model list')
+  // A key added in the app gives the containers its endpoint, through the Docker host, when it goes back.
+  assert.equal(disconnectedEnv('OPENBORG_PASSWORD=p\n', [{ provider: 'compatible', secret: 'sk-local-12345', endpoint: 'http://localhost:11434/v1' }]),
+    'OPENBORG_PASSWORD=p\nOPENBORG_COMPATIBLE_API_KEY=sk-local-12345\nOPENBORG_COMPATIBLE_BASE_URL=http://host.docker.internal:11434/v1\n')
+  assert.equal(disconnectedEnv(connected, [{ provider: 'compatible', secret: '', endpoint: 'http://localhost:11434/v1' }]),
+    'OPENBORG_COMPATIBLE_BASE_URL=http://host.docker.internal:11434/v1\n', 'An empty key is not written')
+})
+
+test('compatible model calls go to the endpoint of the chosen key, with its key only when it has one', async t => {
+  const store = memoryStore()
+  const seen = []
+  const endpoint = createServer((req, res) => {
+    seen.push({ path: req.url, authorization: req.headers.authorization })
+    req.resume().on('end', () => res.writeHead(200, { 'content-type': 'text/event-stream' }).end('data: ok\n\n'))
+  })
+  await new Promise(resolve => endpoint.listen(0, '127.0.0.1', resolve))
+  const base = 'http://127.0.0.1:' + endpoint.address().port
+  const keyless = store.add({ name: 'Ollama', provider: 'compatible', secret: '', endpoint: base + '/v1' })
+  const keyed = store.add({ name: 'Proxy', provider: 'compatible', secret: 'sk-proxy-5555', endpoint: base + '/proxy/v1' })
+  const app = createServer(keyServer(store))
+  await new Promise(resolve => app.listen(0, '127.0.0.1', resolve))
+  t.after(() => { app.close(); endpoint.close() })
+  const call = suffix => fetch('http://127.0.0.1:' + app.address().port + '/relay/' + agent + '/compatible/' + suffix, {
+    method: 'POST', body: '{}', headers: { authorization: 'Bearer ' + store.state().tokens.relay, 'content-type': 'application/json' },
+  })
+  assert.equal(await (await call('v1/responses')).text(), 'data: ok\n\n')
+  assert.deepEqual(seen.at(-1), { path: '/v1/responses', authorization: undefined })
+  store.choose(agent, keyed, true)
+  await (await call('v1/responses')).text()
+  assert.deepEqual(seen.at(-1), { path: '/proxy/v1/responses', authorization: 'Bearer sk-proxy-5555' })
+  assert.equal((await call('v1/models')).status, 400, 'Only the route OpenBorg uses')
+  store.remove(keyless)
+  store.remove(keyed)
+  assert.equal((await call('v1/responses')).status, 403)
+  assert.equal(seen.length, 2)
+})

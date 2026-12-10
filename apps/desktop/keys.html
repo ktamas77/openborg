@@ -23,7 +23,13 @@
           <option value="xai">xAI</option>
           <option value="gemini">Gemini</option>
           <option value="openrouter">OpenRouter</option>
+          <option value="compatible">OpenAI-compatible</option>
         </select>
+        <div id="endpoint-field" hidden>
+          <label for="endpoint">Endpoint</label>
+          <input id="endpoint" type="url" spellcheck="false" placeholder="http://localhost:11434/v1" aria-describedby="endpoint-help">
+          <p id="endpoint-help">The base URL of the Responses API, as this computer reaches it. A key needs HTTPS, or an endpoint on this computer. Leave the key empty if it needs none.</p>
+        </div>
         <label for="name">Name</label>
         <input id="name" required maxlength="120" placeholder="Work">
         <label for="secret">Key</label>
@@ -40,6 +46,7 @@
           <div class="actions"><button type="submit" id="connect-button">Use these keys</button></div>
         </form>
         <div class="actions"><button type="button" id="disconnect" hidden>Give the keys back to its .env file</button></div>
+        <label class="check" id="login-field" hidden><input type="checkbox" id="login"> Open at login, in the tray, so agents can use the keys</label>
       </section>
       <p id="status" role="status"></p>
     </main>

@@ -27,3 +27,6 @@ select { box-sizing: border-box; width: 100%; font: inherit; border-radius: 8px;
 .keys li small { display: block; color: #b4c5c7; }
 .actions { display: flex; gap: 12px; margin-top: 16px; }
 button.link { background: none; color: #5bdbcd; padding: 0; font-weight: 400; text-decoration: underline; }
+.keys label.check { display: flex; gap: 8px; align-items: center; font-weight: 400; margin-top: 16px; }
+.keys label.check input { width: auto; }
+[hidden] { display: none !important; }

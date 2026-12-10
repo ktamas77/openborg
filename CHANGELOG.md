@@ -2,6 +2,15 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.27.0
+
+2026-12-10
+
+- While the desktop app keeps the model keys of an installation, it stays in the tray (the menu bar on macOS) when its windows close, so agents keep their keys on Windows and Linux too. The tray offers **Open OpenBorg**, **Model keys…**, **Open at login** and **Quit OpenBorg**.
+- **Open at login** starts the app with no window when you sign in: a login item on macOS and Windows, an XDG autostart entry on Linux.
+- The desktop app keeps OpenAI-compatible keys too, each with its endpoint, such as a local Ollama, and with no key if the endpoint needs none. **Use these keys** moves `OPENBORG_COMPATIBLE_API_KEY` and the endpoint from `.env` into the app.
+- Fixed: a hidden control in the desktop app's windows could still show.
+
 ## 1.26.0
 
 2026-12-10
