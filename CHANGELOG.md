@@ -2,6 +2,14 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.29.0
+
+2026-12-10
+
+- Under each agent's name, the workspace shows the key its model calls use and its model, such as *Team key · claude-sonnet-4-6*, or *Anthropic key from .env* when the keys are in `.env`.
+- The **Agent key and model** dialog (formerly **Agent model**) lists every key from OpenBorg Cloud or the desktop app, grouped by provider. Choosing a key chooses its provider, and **Save** stores the key with the model. Before, the key list showed only the current provider's keys and saved on change.
+- **Settings** and the **Agent key and model** dialog say where the model keys come from: OpenBorg Cloud, the OpenBorg desktop app, or the installation's `.env` file, and how to move them between the desktop app and `.env`.
+
 ## 1.28.0
 
 2026-12-10 · [Release v1.28.0](https://github.com/ktamas77/openborg/releases/tag/v1.28.0)

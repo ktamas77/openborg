@@ -333,7 +333,7 @@ h3 {
   color: var(--muted);
 }
 .rename-agent { display: grid; place-items: center; flex-shrink: 0; width: 36px; height: 36px; padding: 0; }
-.model-trigger { padding: .3rem .35rem; margin-left: -.35rem; text-align: left; }
+.model-trigger { padding: .3rem .35rem; margin-left: -.35rem; text-align: left; max-width: 100%; overflow-wrap: anywhere; }
 .model-trigger [aria-hidden] { margin-left: .2rem; }
 .workspace-toolbar {
   display: flex;
@@ -1175,3 +1175,5 @@ dialog::backdrop {
 @media (pointer: coarse) {
   select, .model-refresh { min-block-size: 2.75rem; }
 }
+.key-source { margin: .35rem 0 0; color: var(--muted); font-size: .82rem; }
+.workspace-settings .key-source { padding: 0 .55rem; }

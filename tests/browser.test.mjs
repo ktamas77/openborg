@@ -113,7 +113,10 @@ test('a page load interrupted by a network change is repeated, and any other fai
 
 async function openSetting(page, name) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('button', { name, exact: true }).click()
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true })
+  // Settings say where the model keys come from. This installation has them in its .env file.
+  await settings.getByText("The model keys come from this installation's .env file.", { exact: true }).waitFor()
+  await settings.getByRole('button', { name, exact: true }).click()
 }
 
 async function openAgentSetting(page, name) {
@@ -563,8 +566,10 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
 
   await terminal('printf "this belongs to agent A\\n" > /workspace/isolation-check.txt && cat /workspace/isolation-check.txt', 'this belongs to agent A')
   await boot(second)
-  await page.getByRole('button', { name: /^Change model / }).click()
-  const model = page.getByRole('dialog', { name: 'Agent model' })
+  await page.getByRole('button', { name: /^Change key and model / }).click()
+  const model = page.getByRole('dialog', { name: 'Agent key and model' })
+  await model.getByText("The model keys come from this installation's .env file.", { exact: true }).waitFor()
+  await model.getByText('To keep them in the OpenBorg desktop app instead, choose Use these keys under Model keys in the app.', { exact: true }).waitFor()
   await model.getByLabel('Provider', { exact: true }).selectOption('openai')
   const modelPicker = model.getByLabel('Model', { exact: true })
   assert.ok((await modelPicker.boundingBox()).height >= 39)
@@ -577,7 +582,11 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await modelPicker.selectOption('gpt-6.3-fixture')
   await model.getByRole('button', { name: 'Save model' }).click()
   await page.getByText('gpt-6.3-fixture', { exact: true }).waitFor()
-  await page.getByRole('button', { name: /^Change model / }).click()
+  // Under the agent's name: the key its model calls use, and the model.
+  await page.getByRole('button', { name: 'Change key and model (OpenAI key from .env, gpt-6.3-fixture)', exact: true }).waitFor()
+  // With keys in .env there is one per provider, so the dialog offers no key list.
+  assert.equal(await model.getByLabel('Key', { exact: true }).count(), 0)
+  await page.getByRole('button', { name: /^Change key and model / }).click()
   await model.getByLabel('Provider', { exact: true }).selectOption('openrouter')
   const autoRouter = modelPicker.locator('option[value="openrouter/auto"]').filter({ hasText: /^OpenRouter Auto$/ })
   await autoRouter.waitFor({ state: 'attached' })

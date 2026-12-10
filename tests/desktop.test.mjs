@@ -251,12 +251,18 @@ test('the desktop app keeps the model keys of the local OpenBorg, and agents use
   await page.getByLabel('Owner password').fill(process.env.OPENBORG_PASSWORD)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   await page.getByRole('button', { name: agent.name }).first().click()
-  await page.getByRole('button', { name: /^Change model/ }).click()
-  const picker = page.getByRole('dialog').getByLabel('Shared Anthropic key')
-  await picker.locator('option', { hasText: 'The first Anthropic key' }).waitFor({ state: 'attached' })
+  // Under the agent's name: the key its calls use (the provider's first until the owner chooses) and the model.
+  await page.getByRole('button', { name: 'Change key and model (Team key, ' + agent.model + ')', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Agent key and model' })
+  const picker = dialog.getByLabel('Key', { exact: true })
+  await dialog.getByText('The OpenBorg desktop app on this computer keeps the model keys.', { exact: true }).waitFor()
+  // Every key of the app is listed, grouped by provider, and the choice is saved with the model.
+  await picker.locator('optgroup[label="Anthropic"] option', { hasText: 'Team key' }).waitFor({ state: 'attached' })
   await picker.selectOption({ label: 'Team key' })
-  await waitFor(async () => (await owner.request('/api/agents/' + agent.id + '/cloud-keys'))[0].selected, 'the chosen key')
-  await page.getByRole('dialog').getByRole('button', { name: 'Cancel', exact: true }).click()
+  assert.equal(await dialog.getByLabel('Provider', { exact: true }).inputValue(), 'anthropic')
+  await dialog.getByRole('button', { name: 'Save model' }).click()
+  await waitFor(async () => (await owner.request('/api/agents/' + agent.id + '/cloud-keys')).find(key => key.name === 'Team key')?.selected, 'the chosen key')
+  await page.getByRole('button', { name: 'Change key and model (Team key, ' + agent.model + ')', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Start computer' }).click()
   await page.getByLabel('Read-only Linux desktop').locator('canvas').waitFor({ timeout: 90_000 })
   // The model call goes through the app, which adds the key. Anthropic refuses a made-up key, so the run says so.

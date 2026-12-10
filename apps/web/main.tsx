@@ -142,22 +142,66 @@ function ManagePasskeys({ close }: { close: () => void }) {
 // installation that uses the provider keys in its .env never enables this.
 type KeyManager = 'cloud' | 'desktop'
 let managedSetup: Promise<{ sharedKeys: boolean; keyManager?: KeyManager }> | undefined
-function useSharedKeys(): KeyManager | undefined {
-  const [manager, setManager] = useState<KeyManager>()
+// Where this installation's model keys come from, once known.
+function useKeySource(): KeyManager | 'env' | undefined {
+  const [source, setSource] = useState<KeyManager | 'env'>()
   useEffect(() => {
     let current = true
     managedSetup ??= api<{ sharedKeys: boolean; keyManager?: KeyManager }>('/managed').catch(() => {
       managedSetup = undefined
       return { sharedKeys: false }
     })
-    void managedSetup.then(result => { if (current) setManager(result.sharedKeys ? result.keyManager ?? 'cloud' : undefined) })
+    void managedSetup.then(result => { if (current) setSource(result.sharedKeys ? result.keyManager ?? 'cloud' : 'env') })
     return () => { current = false }
   }, [])
-  return manager
+  return source
 }
+function useSharedKeys(): KeyManager | undefined {
+  const source = useKeySource()
+  return source === 'env' ? undefined : source
+}
+// Where the keys come from, and how to move them. The installation cannot rewrite its own .env and restart itself, so
+// the desktop app on the same computer makes the switch.
+const keySources = {
+  cloud: ['OpenBorg Cloud keeps the model keys.', 'Change them in your OpenBorg Cloud account.'],
+  desktop: ['The OpenBorg desktop app on this computer keeps the model keys.', 'To use the .env file again, choose Give the keys back to its .env file under Model keys in the app.'],
+  env: ["The model keys come from this installation's .env file.", 'To keep them in the OpenBorg desktop app instead, choose Use these keys under Model keys in the app.'],
+}
+function KeySource() {
+  const source = useKeySource()
+  if (!source) return null
+  const [where, change] = keySources[source]
+  return <p className="hint key-source"><span>{where}</span> <span>{change}</span></p>
+}
+
+// The keys an agent can use from OpenBorg Cloud or the desktop app, across providers. selected marks the agent's choice.
+type SharedKey = { id: string; name: string; provider: Provider; selected: boolean }
+function useAgentKeys(agentId: string | undefined, version = 0) {
+  const [keys, setKeys] = useState<SharedKey[]>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    if (!agentId) return
+    let current = true
+    setFailed(false)
+    void api<SharedKey[]>('/agents/' + agentId + '/cloud-keys').then(items => { if (current) setKeys(items) })
+      .catch(() => { if (current) setFailed(true) })
+    return () => { current = false }
+  }, [agentId, version])
+  return { keys, failed }
+}
+// The key a model call uses: the agent's choice, or with the desktop app the provider's first key.
+function keyInUse(keys: SharedKey[], provider: Provider, manager: KeyManager) {
+  const own = keys.filter(key => key.provider === provider)
+  return own.find(key => key.selected) ?? (manager === 'desktop' ? own[0] : undefined)
+}
+const missingKey = (provider: Provider, manager: KeyManager) => manager === 'desktop'
+  ? 'No ' + providerNames[provider] + ' key: add one in the desktop app, OpenBorg → Model keys'
+  : 'No ' + providerNames[provider] + ' key: share one with this computer in OpenBorg Cloud'
 
 function ModelFields({ agent }: { agent?: Agent }) {
   const sharedKeys = useSharedKeys()
+  const { keys, failed: keysFailed } = useAgentKeys(sharedKeys && agent ? agent.id : undefined)
+  const [key, setKey] = useState<string>()
   const [provider, setProvider] = useState<Provider>(agent?.provider ?? 'anthropic')
   const [model, setModel] = useState(agent?.model ?? '')
   const [catalog, setCatalog] = useState<ModelCatalog>()
@@ -203,13 +247,29 @@ function ModelFields({ agent }: { agent?: Agent }) {
     : !busy && catalog?.status === 'unconfigured' ? 'Set up this provider on the server to load its models.'
     : !busy && catalog?.status === 'unavailable' ? catalog.models.length ? 'Showing the last available model list.' : 'The provider model list is unavailable.'
     : !busy && catalog?.status === 'ready' && choices.length === 0 ? 'No eligible models were returned.' : ''
+  const switchProvider = (next: Provider) => {
+    if (next === provider) return
+    setProvider(next)
+    setModel('')
+    setCatalog(undefined)
+    setRefresh(undefined)
+  }
+  // Choosing a key chooses its provider. Choosing another provider takes the key the agent would use there.
+  const chosenKey = keys && sharedKeys ? keys.find(item => item.id === key && item.provider === provider)?.id
+    ?? keyInUse(keys, provider, sharedKeys)?.id ?? '' : ''
   return <>
-    <label>Provider<select name="provider" aria-label="Provider" value={provider} onChange={event => {
-      setProvider(event.target.value as Provider)
-      setModel('')
-      setCatalog(undefined)
-      setRefresh(undefined)
-    }}>{providerIds.map(id => <option key={id} value={id}>{providerNames[id]}</option>)}</select></label>
+    {sharedKeys && agent && <label>Key<select name="key" aria-label="Key" value={chosenKey} disabled={!keys} onChange={event => {
+      const next = keys?.find(item => item.id === event.target.value)
+      setKey(event.target.value)
+      if (next) switchProvider(next.provider)
+    }}>
+      {!chosenKey && <option value="">{keysFailed ? 'Could not load the keys' : !keys ? 'Loading keys…' : missingKey(provider, sharedKeys)}</option>}
+      {providerIds.map(id => {
+        const own = keys?.filter(item => item.provider === id) ?? []
+        return own.length ? <optgroup key={id} label={providerNames[id]}>{own.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</optgroup> : null
+      })}
+    </select></label>}
+    <label>Provider<select name="provider" aria-label="Provider" value={provider} onChange={event => switchProvider(event.target.value as Provider)}>{providerIds.map(id => <option key={id} value={id}>{providerNames[id]}</option>)}</select></label>
     <div className="model-picker">
       {typed ? <label>Model ID<input key={provider} name="model" defaultValue={current ?? defaultId ?? ''} maxLength={100} required /></label>
         : <label>Model<select name="model" aria-label="Model" value={selected} required onChange={event => setModel(event.target.value)}>
@@ -221,40 +281,6 @@ function ModelFields({ agent }: { agent?: Agent }) {
     </div>
     {notice && <p className="hint" role="status">{notice}</p>}
   </>
-}
-
-function SharedKeyPicker({ agent, manager }: { agent: Agent; manager: KeyManager }) {
-  type SharedKey = { id: string; name: string; provider: string; selected: boolean }
-  const [keys, setKeys] = useState<SharedKey[]>([])
-  const [busy, setBusy] = useState(true)
-  const [error, setError] = useState('')
-  const path = '/agents/' + agent.id + '/cloud-keys'
-  useEffect(() => {
-    let current = true
-    setBusy(true)
-    void api<SharedKey[]>(path).then(items => { if (current) setKeys(items) })
-      .catch(() => { if (current) setError('Could not load shared keys.') })
-      .finally(() => { if (current) setBusy(false) })
-    return () => { current = false }
-  }, [path])
-  const choices = keys.filter(key => key.provider === agent.provider)
-  const chosen = choices.find(key => key.selected)?.id ?? ''
-  return <label>Shared {providerNames[agent.provider]} key
-    <select value={chosen} disabled={busy} onChange={async event => {
-      const next = event.target.value
-      setBusy(true)
-      setError('')
-      try {
-        await api(path, { key: next || chosen, remove: !next })
-        setKeys(await api<SharedKey[]>(path))
-      } catch { setError('Could not update the agent key.') }
-      finally { setBusy(false) }
-    }}>
-      <option value="">{busy ? 'Loading…' : choices.length ? manager === 'desktop' ? 'The first ' + providerNames[agent.provider] + ' key' : 'No key assigned' : manager === 'desktop' ? 'Add a key in the desktop app: OpenBorg → Model keys' : 'Share a key with this computer in OpenBorg Cloud'}</option>
-      {choices.map(key => <option key={key.id} value={key.id}>{key.name}</option>)}
-    </select>
-    {error && <span role="alert" className="error">{error}</span>}
-  </label>
 }
 
 function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; saved: (agent: Agent) => void }) {
@@ -269,16 +295,20 @@ function EditModel({ agent, close, saved }: { agent: Agent; close: () => void; s
       setPending(true)
       setError('')
       try {
-        saved(await api<Agent>('/agents/' + agent.id + '/model', Object.fromEntries(new FormData(event.currentTarget))))
+        const { key, ...model } = Object.fromEntries(new FormData(event.currentTarget))
+        const updated = await api<Agent>('/agents/' + agent.id + '/model', model)
+        // The key is kept by OpenBorg Cloud or the desktop app, which the agent's choice is sent to.
+        if (sharedKeys && typeof key === 'string' && key) await api('/agents/' + agent.id + '/cloud-keys', { key, remove: false })
+        saved(updated)
       } catch (failure) {
         setError((failure as Error).message)
       } finally {
         setPending(false)
       }
     }}>
-      <h2 id="model-title">Agent model</h2>
+      <h2 id="model-title">Agent key and model</h2>
       <ModelFields agent={agent} />
-      {sharedKeys && <SharedKeyPicker agent={agent} manager={sharedKeys} />}
+      <KeySource />
       {error && <p role="alert" className="error">{error}</p>}
       <div className="actions"><button type="button" onClick={close}>Cancel</button><button className="primary" disabled={pending}>Save model</button></div>
     </form>
@@ -605,6 +635,12 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
   const [teamInbox, setTeamInbox] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [editingModel, setEditingModel] = useState(false)
+  const [keysVersion, setKeysVersion] = useState(0)
+  const keySource = useKeySource()
+  const { keys: agentKeys } = useAgentKeys(keySource && keySource !== 'env' ? agent.id : undefined, keysVersion)
+  // The key and model the agent's model calls use, shown under its name.
+  const keyLabel = keySource === 'env' ? providerNames[agent.provider] + ' key from .env'
+    : keySource && agentKeys ? keyInUse(agentKeys, agent.provider, keySource)?.name ?? 'No ' + providerNames[agent.provider] + ' key' : undefined
   const [sharingFile, setSharingFile] = useState<string>()
   const [deleting, setDeleting] = useState(false)
   const [renaming, setRenaming] = useState(false)
@@ -874,8 +910,8 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
             </svg>
           </button>
         </div>
-        <button className="model-trigger" aria-haspopup="dialog" aria-label={`Change model (${agent.model})`} onClick={() => setEditingModel(true)}>
-          <span>{agent.model}</span> <span aria-hidden="true">⌄</span>
+        <button className="model-trigger" aria-haspopup="dialog" aria-label={`Change key and model (${keyLabel ? keyLabel + ', ' : ''}${agent.model})`} onClick={() => setEditingModel(true)}>
+          <span>{keyLabel && <><span className="model-key">{keyLabel}</span> · </>}<span>{agent.model}</span></span> <span aria-hidden="true">⌄</span>
         </button>
       </div>
       <div className="workspace-toolbar">
@@ -929,7 +965,7 @@ function Workspace({ agent, onUpdate, onDelete, linkedRun, onLinkedRun }: {
     {files && <Files agentId={agent.id} close={() => setFiles(false)} request={api} />}
     {renaming && <RenameAgent agent={agent} close={() => setRenaming(false)} saved={updated => { onUpdate(updated); setRenaming(false) }} />}
     {exporting && <StateExport agent={agent} canExport={computer.status === 'stopped' && !running} close={() => setExporting(false)} />}
-    {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setEditingModel(false) }} />}
+    {editingModel && <EditModel agent={agent} close={() => setEditingModel(false)} saved={updated => { onUpdate(updated); setKeysVersion(version => version + 1); setEditingModel(false) }} />}
     {sharingFile && <SlackFileShare agent={agent.id} run={sharingFile} close={() => setSharingFile(undefined)} request={api} />}
     {editingSlack && <SlackChannelSettings agent={agent} close={() => setEditingSlack(false)} />}
     {editingLimits && <TaskLimits agent={agent} close={() => setEditingLimits(false)} />}
@@ -1276,6 +1312,7 @@ function App() {
       </section>
       <section aria-label="Security and data">
         <h3>Security and data</h3>
+        <KeySource />
         {passkeysAvailable && <button aria-labelledby="settings-passkeys" aria-describedby="help-passkeys" onClick={() => { settingsDialog.current?.close(); setManageKeys(true) }}><strong id="settings-passkeys">Passkeys</strong><small id="help-passkeys">Set up passwordless sign-in to this instance.</small></button>}
         <button aria-labelledby="settings-export-settings" aria-describedby="help-export-settings" onClick={() => { settingsDialog.current?.close(); setExportSettings(true) }}><strong id="settings-export-settings">Export settings</strong><small id="help-export-settings">Download the installation database.</small></button>
         <button aria-labelledby="settings-shared-folder" aria-describedby="help-shared-folder" onClick={() => { settingsDialog.current?.close(); setSharedSwitch(true) }}><strong id="settings-shared-folder">Shared folder</strong><small id="help-shared-folder">Turn the folder that agents share on or off for all agents.</small></button>
