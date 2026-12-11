@@ -1160,6 +1160,50 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const settingsDialog = useRef<HTMLDialogElement>(null)
   const accountMenu = useRef<HTMLDetailsElement>(null)
+  // The version this server runs, shown at the foot of the sidebar, and whether it still answers. The workspace says
+  // when it does not, such as while OpenBorg restarts or Docker is stopped, and when it answers again.
+  const [version, setVersion] = useState('')
+  const [connection, setConnection] = useState<'up' | 'down' | 'back'>('up')
+  useEffect(() => {
+    let timer: number | undefined
+    let down = false
+    let checking = false
+    let ended = false
+    async function check() {
+      if (checking || ended) return
+      checking = true
+      window.clearTimeout(timer)
+      let answered = false
+      try {
+        const response = await fetch('/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+        answered = response.ok
+        if (answered) setVersion(String((await response.json()).version ?? ''))
+      } catch {
+        // Not answering.
+      }
+      checking = false
+      if (ended) return
+      if (!answered) {
+        down = true
+        setConnection('down')
+      } else if (down) {
+        down = false
+        setConnection('back')
+        window.setTimeout(() => setConnection(now => now === 'back' ? 'up' : now), 3000)
+      }
+      timer = window.setTimeout(() => void check(), down ? 3000 : 15000)
+    }
+    const again = () => void check()
+    void check()
+    window.addEventListener('online', again)
+    window.addEventListener('focus', again)
+    return () => {
+      ended = true
+      window.clearTimeout(timer)
+      window.removeEventListener('online', again)
+      window.removeEventListener('focus', again)
+    }
+  }, [])
   const [mcpKeys, setMcpKeys] = useState(false)
   const [systemLog, setSystemLog] = useState(false)
   const [sharedSwitch, setSharedSwitch] = useState(false)
@@ -1291,6 +1335,10 @@ function App() {
               }}>Sign out</button>
             </div>
           </details>
+          {version && <p className="sidebar-version">OpenBorg {version}</p>}
+          {connection !== 'up' && <p className={'connection ' + connection} role="status">
+            <span aria-hidden="true" />{connection === 'down' ? 'OpenBorg is not answering. Reconnecting…' : 'Reconnected'}
+          </p>}
         </div>
       </div>
     </aside>

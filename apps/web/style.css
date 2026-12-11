@@ -206,6 +206,7 @@ h3 {
 .sidebar-account summary::-webkit-details-marker { display: none; }
 .sidebar-account[open] .sidebar-chevron { transform: rotate(180deg); }
 .sidebar-account-actions { display: grid; padding-left: 1.5rem; }
+.sidebar-version { margin: .4rem 0 0; padding: 0 .75rem; color: var(--muted); font-size: .75rem; }
 .sidebar-link:hover, .sidebar-account-actions button:hover, .sidebar nav button:hover { background: #223036; }
 .workspace-settings { padding: 1rem 1.1rem; max-height: 90dvh; }
 .workspace-settings section { margin-top: .8rem; }
@@ -1177,3 +1178,15 @@ dialog::backdrop {
 }
 .key-source { margin: .35rem 0 0; color: var(--muted); font-size: .82rem; }
 .workspace-settings .key-source { padding: 0 .55rem; }
+
+/* Whether the server answers: a small notice at the top of the workspace. */
+.connection {
+  position: fixed; top: .75rem; left: 50%; transform: translateX(-50%); z-index: 1000; margin: 0;
+  display: flex; align-items: center; gap: .5rem; padding: .45rem 1rem; border-radius: 999px;
+  font-size: .875rem; box-shadow: 0 4px 16px #0006; color: #ffd27a; background: #2a2618; border: 1px solid #5a4a20;
+}
+.connection > span { width: .5rem; height: .5rem; border-radius: 50%; background: currentColor; animation: connection-pulse 1.2s ease-in-out infinite; }
+.connection.back { color: #5bdbcd; background: #142a29; border-color: #24524d; }
+.connection.back > span { animation: none; }
+@keyframes connection-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .connection > span { animation: none; } }

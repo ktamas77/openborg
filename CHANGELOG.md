@@ -9,6 +9,8 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 - **Start OpenBorg** works when the app is opened from the Finder with Docker's macOS keychain credential store. Docker could not find `docker-credential-osxkeychain` on the app's short `PATH` and stopped the image download. The app now runs Docker with its usual folders and the folder the `docker` command links to, as with OrbStack.
 - The button says **Open OpenBorg** while the app's OpenBorg runs.
 - The launcher window takes the height of its content, so the server form and notes are never cut off.
+- The sidebar shows which OpenBorg version the server runs, under Settings and Account.
+- When the server stops answering, such as while OpenBorg restarts or Docker is stopped, the workspace shows *OpenBorg is not answering. Reconnecting…* at the top, checks again every few seconds, and says *Reconnected* when it answers.
 
 ## 1.31.1
 

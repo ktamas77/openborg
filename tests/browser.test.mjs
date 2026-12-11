@@ -158,6 +158,16 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('button', { name: 'Add passkey' }).click()
   await page.getByText(keyLabel, { exact: true }).waitFor()
   await page.getByRole('button', { name: 'Close', exact: true }).click()
+  // The sidebar says which version the server runs.
+  const { version } = await (await fetch(origin + '/health')).json()
+  await page.getByText('OpenBorg ' + version, { exact: true }).waitFor()
+  // When the server stops answering the workspace says so, and says when it answers again.
+  await page.route('**/health', route => route.abort())
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await page.getByRole('status').getByText('OpenBorg is not answering. Reconnecting…', { exact: true }).waitFor()
+  await page.unroute('**/health')
+  await page.getByRole('status').getByText('Reconnected', { exact: true }).waitFor({ timeout: 10_000 })
+  await page.getByText('Reconnected', { exact: true }).waitFor({ state: 'hidden', timeout: 10_000 })
   await page.locator('.sidebar-account summary').click()
   await page.getByRole('button', { name: 'Sign out', exact: true }).click()
 
