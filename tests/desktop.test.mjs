@@ -64,11 +64,15 @@ async function openWorkspace(t, { withEnvPassword = false } = {}) {
 
 test('the launcher names itself and says when Docker cannot run OpenBorg on this computer', async t => {
   // A Docker whose engine does not answer, as when Docker Desktop or OrbStack is not running.
-  const { launcher } = await openLauncher(t, { DOCKER_HOST: 'unix:///nonexistent/openborg-test-docker.sock', OPENBORG_DESKTOP_KEY_PORT: '4071' })
+  const { electron, launcher } = await openLauncher(t, { DOCKER_HOST: 'unix:///nonexistent/openborg-test-docker.sock', OPENBORG_DESKTOP_KEY_PORT: '4071' })
   assert.equal(await launcher.title(), 'OpenBorg Launcher')
   await launcher.getByRole('heading', { name: 'OpenBorg Launcher', exact: true }).waitFor()
   const note = launcher.locator('#docker')
-  await note.getByText('Docker is not running. Start Docker Desktop or OrbStack, then connect.', { exact: true }).waitFor()
+  await note.getByText('Docker is not running. Start Docker Desktop or OrbStack, then connect.', { exact: true }).waitFor().catch(async error => {
+    // What the launcher was told, for a failure on a computer where Docker answers differently.
+    const said = await electron.evaluate(() => process.getBuiltinModule('node:child_process').execFileSync('sh', ['-c', 'echo "DOCKER_HOST=$DOCKER_HOST PATH=$PATH"; docker info --format "{{.ServerVersion}}" 2>&1; echo "exit=$?"'], { encoding: 'utf8' }))
+    throw new Error(error.message + '\nDocker said: ' + said + '\nThe launcher was told: ' + JSON.stringify(await launcher.evaluate(() => window.openborgLauncher.own())))
+  })
   assert.equal(await launcher.getByRole('button', { name: 'Start OpenBorg', exact: true }).isDisabled(), true)
   // Connecting to this computer says the same, instead of Docker's own words.
   await fillServer(launcher, 'http://localhost:4999')
