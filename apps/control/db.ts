@@ -31,6 +31,8 @@ const schema = `
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS halt_state text NOT NULL DEFAULT 'enabled'
         CHECK (halt_state IN ('enabled','stopping','halted'));
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS work_paused boolean NOT NULL DEFAULT false;
+      -- Whether the owner left the agent's computer on. With OPENBORG_COMPUTERS_ON it starts again with OpenBorg.
+      ALTER TABLE agents ADD COLUMN IF NOT EXISTS computer_on boolean NOT NULL DEFAULT true;
       ALTER TABLE agents ADD COLUMN IF NOT EXISTS browser_profile text NOT NULL DEFAULT 'default';
       CREATE TABLE IF NOT EXISTS browser_profiles (
         id uuid PRIMARY KEY, agent_id uuid NOT NULL REFERENCES agents(id), name text NOT NULL,

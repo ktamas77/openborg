@@ -32,8 +32,8 @@ export const keyManager = (env: Environment = process.env) => env.OPENBORG_KEY_M
 export function relayFailure(failure: { unreachable: boolean; status?: number }, provider: string, env: Environment = process.env) {
   const desktop = keyManager(env) === 'desktop'
   if (failure.unreachable) return desktop ? 'Open the OpenBorg desktop app. It keeps the model keys for this OpenBorg.' : 'OpenBorg Cloud could not be reached for the model key. Try again.'
-  if (failure.status === 402 && desktop) return 'This ' + provider + ' key reached its daily request limit. Raise it in the OpenBorg desktop app: OpenBorg → Model keys.'
-  if (failure.status === 403) return desktop ? 'Add ' + (/^[aeioux]/i.test(provider) ? 'an ' : 'a ') + provider + ' key in the OpenBorg desktop app: OpenBorg → Model keys.' : 'Choose a shared ' + provider + ' key for this agent in its model settings.'
+  if (failure.status === 402 && desktop) return 'This ' + provider + ' key reached its daily request limit. Raise it in the OpenBorg desktop app: OpenBorg → Key vault.'
+  if (failure.status === 403) return desktop ? 'Add ' + (/^[aeioux]/i.test(provider) ? 'an ' : 'a ') + provider + ' key in the OpenBorg desktop app: OpenBorg → Key vault.' : 'Choose a shared ' + provider + ' key for this agent in its model settings.'
 }
 
 export function relayRoute(relay: ManagedRoute | undefined, agent: string, provider: Provider): ManagedRoute | undefined {

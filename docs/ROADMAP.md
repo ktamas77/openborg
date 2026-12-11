@@ -150,6 +150,8 @@ Owner decision 2026-12-10: OpenBorg gets model keys three ways. OpenBorg Cloud k
 
 Since 1.26.0 the desktop app keeps the keys, lets the owner choose one per agent, and relays the model calls of the local OpenBorg. Since 1.27.0 it stays in the tray while it keeps keys, can open at login, and keeps OpenAI-compatible keys with their endpoints. Since 1.28.0 it logs each relayed call, can cap a key's requests per day, can ask for Touch ID on a Mac before keys change, and asks before keeping keys unencrypted on Linux. A Windows Hello or Linux equivalent waits for an Electron API.
 
+Owner decision 2026-12-11: the desktop app is the easy way to run OpenBorg locally. Since 1.31.0 its launcher's **Start OpenBorg** makes and runs an OpenBorg in Docker with no `.env` file, address or password, keeps its secrets with the model keys, and keeps agents' computers on. Installing with Docker or from source keeps the `.env` file and every setting for those who want them.
+
 **Evidence so far:** `tests/desktop.test.mjs` adds a key in the app, moves an installation's keys, chooses the key in the workspace and runs a task through the app, then gives the keys back. CI runs it on Linux against the installed `.deb`. It also checks the usage log, stops a task at a key's daily limit, refuses a change that Touch ID denies (macOS, with the prompt stubbed), and runs a compatible model fixture on the host through the app with every window closed, and turns **Open at login** on and off. On 2026-12-10 it passed on macOS with OrbStack, including a live run with a real Anthropic key that completed through the app.
 
 ## Native iOS and Android apps

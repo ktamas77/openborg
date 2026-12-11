@@ -2,6 +2,16 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.31.0
+
+2026-12-11
+
+- **Start OpenBorg** in the desktop app's launcher runs an OpenBorg on this computer without any setup: it generates the passwords and tokens and keeps them encrypted with the model keys, starts the Compose files of its own release in Docker on a free port from 4090, uses the app as the key manager, and opens the workspace signed in. There is no `.env` file, address, port or password to enter. It starts once a model key is in the vault, waits while Docker is not running, opens the same OpenBorg again on the app's next start, and brings it to the app's version after an update.
+- The launcher's **Key vault** button opens the model keys window, now called **Key vault** in the app's menus too. **Connect to another server…** keeps the address form for remote servers and OpenBorg installations you made yourself, which keep their `.env` file and password as before.
+- The Docker note in the launcher has an icon and shows whenever Docker is not running or not installed.
+- `OPENBORG_COMPUTERS_ON=1` keeps agents' computers on: a new agent's computer starts at once, and the computers the owner left on start again with OpenBorg. A computer the owner stops stays off. Installations made by the desktop app set it.
+- `OPENBORG_EGRESS_CONTAINER` names the egress container, so the desktop app's OpenBorg can run beside another one.
+
 ## 1.30.0
 
 2026-12-11

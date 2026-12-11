@@ -8,11 +8,13 @@ import { sharedFolderOn } from './workspace-files.ts'
 
 export async function changeComputer(agent: {
   id: string; resolution: string; browser_profile: string; shared_folder: string; computer_memory_mb: number | null; halt_state: string; work_paused: boolean
-}, action: 'start' | 'stop' | 'restart') {
+}, action: 'start' | 'stop' | 'restart', client: Pick<PoolClient, 'query'> = db) {
   if (agent.halt_state !== 'enabled') throw new RuntimeError(409, 'Resume the agent before changing its computer')
   const computer = await runtime('/agents/' + agent.id, 'POST', {
     action, resolution: agent.resolution, profile: agent.browser_profile, shared: agent.shared_folder, memory: agent.computer_memory_mb,
   })
+  // The owner's choice outlasts a restart of OpenBorg: a computer left on starts again with it.
+  await client.query('UPDATE agents SET computer_on = $2 WHERE id = $1', [agent.id, action !== 'stop'])
   return { ...computer, haltState: agent.halt_state, workPaused: agent.work_paused }
 }
 
@@ -59,3 +61,7 @@ export async function systemLoad(only: string[] | null = null, client: Pick<Pool
   const names = new Map(rows.map(agent => [agent.id, agent.name]))
   return { ...load, agents: load.agents.map(agent => ({ ...agent, name: names.get(agent.id) })) }
 }
+
+// Installations made by the desktop app keep agents' computers on: a new agent's computer starts at once, and the
+// ones the owner left on start again with OpenBorg. Others start a computer when a task or the owner needs it.
+export const computersOn = (env: Record<string, string | undefined> = process.env) => /^(1|true|yes)$/i.test(env.OPENBORG_COMPUTERS_ON ?? '')

@@ -31,7 +31,8 @@ services:
       build: .
       image: openborg-control:local
       restart: unless-stopped
-    container_name: openborg-egress
+    # The desktop app names it after its own installation, so it can run beside another one.
+    container_name: ${OPENBORG_EGRESS_CONTAINER:-openborg-egress}
     command: ["node", "apps/runtime-manager/egress.ts"]
     environment:
       OPENBORG_EGRESS_HOSTS: ${OPENBORG_EGRESS_HOSTS:-}
@@ -45,6 +46,7 @@ services:
     stop_grace_period: 40s
     environment:
       OPENBORG_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-openborg}
+      EGRESS_CONTAINER: ${OPENBORG_EGRESS_CONTAINER:-openborg-egress}
       OPENBORG_COMPUTER_MEMORY_MB: ${OPENBORG_COMPUTER_MEMORY_MB:-}
       OPENBORG_COMPUTER_CPUS: ${OPENBORG_COMPUTER_CPUS:-}
       RUNTIME_OWNER_TOKEN: ${RUNTIME_OWNER_TOKEN:?Generate an owner runtime token}
@@ -80,6 +82,7 @@ services:
       OPENBORG_CLOUD_SETTINGS: ${OPENBORG_CLOUD_SETTINGS:-}
       OPENBORG_SETTINGS_TOKEN: ${OPENBORG_SETTINGS_TOKEN:-}
       OPENBORG_KEY_MANAGER: ${OPENBORG_KEY_MANAGER:-}
+      OPENBORG_COMPUTERS_ON: ${OPENBORG_COMPUTERS_ON:-}
       ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-6}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6.2-sol}
       XAI_MODEL: ${XAI_MODEL:-grok-4.7}

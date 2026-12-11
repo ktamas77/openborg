@@ -28,6 +28,11 @@ function packageConfig(platform, signed, env) {
 module.exports = { packageConfig }
 
 if (require.main === module) {
+  // The app starts the OpenBorg of its own release from these Compose files.
+  const { copyFileSync } = require('node:fs')
+  const { join } = require('node:path')
+  copyFileSync(join(__dirname, '../../docker-compose.yml'), join(__dirname, 'docker-compose.yml'))
+  copyFileSync(join(__dirname, '../../infrastructure/deployment/compose.images.yml'), join(__dirname, 'compose.images.yml'))
   Promise.resolve().then(() => require('electron-builder').build({
     config: packageConfig(process.platform, process.argv.includes('--signed'), process.env), publish: 'never',
   })).catch(error => { console.error(error.message); process.exitCode = 1 })

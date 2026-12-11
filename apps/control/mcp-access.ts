@@ -106,7 +106,7 @@ function mcpTools(hash: string, access: Access, origin: string) {
   }, ({ agent_id, action }) => useKey(hash, 'computer', agent_id, async (_key, client) => {
     const { rows: [agent] } = await client.query(`SELECT id,resolution,browser_profile,${sharedAccessSql} AS shared_folder,computer_memory_mb,halt_state,work_paused FROM agents WHERE id=$1 FOR UPDATE`, [agent_id])
     if (!agent) throw new RuntimeError(404, 'Agent not found')
-    return changeComputer(agent, action)
+    return changeComputer(agent, action, client)
   }))
   if (access.scopes.includes('computer')) server.registerTool('set_computer_memory', {
     description: 'Set how much memory the computer of an allowed agent gets, in megabytes, or null for what every computer gets. read_system_load shows what a running computer uses of it. More memory reaches a running computer at once, without a restart. Less applies when the computer next starts, and waits is then true. standard is what every computer gets, and host is the memory Docker has, which is the most one computer can be given.',

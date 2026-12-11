@@ -3,8 +3,11 @@
 const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('openborgLauncher', {
   connect: address => ipcRenderer.invoke('openborg:connect', address),
-  // Why Docker cannot run an OpenBorg on this computer, or an empty string when it can.
-  docker: () => ipcRenderer.invoke('openborg:docker'),
+  // The app's own OpenBorg: how many model keys it has, whether it was made, and what keeps Docker from running it.
+  own: () => ipcRenderer.invoke('openborg:own'),
+  start: () => ipcRenderer.invoke('openborg:start'),
+  vault: () => ipcRenderer.invoke('openborg:vault'),
+  changed: look => ipcRenderer.on('openborg:changed', () => look()),
   // What the app is doing while a connection takes longer, such as starting a local OpenBorg.
   progress: show => ipcRenderer.on('openborg:status', (_event, text) => show(String(text))),
   // The installed version and what the update button offers now. Choosing it checks, updates or restarts.

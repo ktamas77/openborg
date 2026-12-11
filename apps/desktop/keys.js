@@ -50,11 +50,11 @@ function showUsage(usage) {
 }
 
 async function show() {
-  const { keys: items, usage, installation, problem, keychain, openAtLogin, touchId } = await keys.state()
+  const { keys: items, usage, installation, own, problem, keychain, openAtLogin, touchId } = await keys.state()
   document.querySelector('#touch-id-field').hidden = touchId === undefined
   document.querySelector('#touch-id').checked = touchId === true
   showUsage(usage)
-  document.querySelector('#login-field').hidden = !installation
+  document.querySelector('#login-field').hidden = !installation && !own
   document.querySelector('#login').checked = openAtLogin
   if (problem) status.textContent = problem
   document.querySelector('#keychain').hidden = keychain
@@ -82,9 +82,10 @@ async function show() {
     return item
   }))
   if (!items.length) list.replaceChildren(Object.assign(document.createElement('li'), { textContent: 'No keys yet.' }))
-  document.querySelector('#install').textContent = installation
-    ? 'The OpenBorg on port ' + installation.port + ' (' + installation.folder + ') uses these keys. The app stays in the tray while its windows are closed; quit it there.'
-    : 'Move the provider keys of an OpenBorg in Docker here. They leave its .env file, and it sends model calls through this app.'
+  document.querySelector('#install').textContent = (own ? 'The OpenBorg this app runs, on port ' + own.port + ', uses these keys. ' : '') + (installation
+    ? 'The OpenBorg on port ' + installation.port + ' (' + installation.folder + ') uses these keys. '
+    : 'To use them for an OpenBorg in Docker that you installed yourself, move its provider keys here. They leave its .env file, and it sends model calls through this app. ')
+    + (installation || own ? 'The app stays in the tray while its windows are closed; quit it there.' : '')
   document.querySelector('#connect').hidden = !!installation
   document.querySelector('#disconnect').hidden = !installation
 }

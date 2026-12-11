@@ -569,7 +569,7 @@ test('the owner can use passkeys, isolated computers, and desktop takeover from 
   await page.getByRole('button', { name: /^Change key and model / }).click()
   const model = page.getByRole('dialog', { name: 'Agent key and model' })
   await model.getByText("The model keys come from this installation's .env file.", { exact: true }).waitFor()
-  await model.getByText('To keep them in the OpenBorg desktop app instead, choose Use these keys under Model keys in the app.', { exact: true }).waitFor()
+  await model.getByText('To keep them in the OpenBorg desktop app instead, choose Use these keys in the Key vault of the app.', { exact: true }).waitFor()
   await model.getByLabel('Provider', { exact: true }).selectOption('openai')
   const modelPicker = model.getByLabel('Model', { exact: true })
   assert.ok((await modelPicker.boundingBox()).height >= 39)

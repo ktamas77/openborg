@@ -12,7 +12,7 @@ import { openborgVersion } from './version.ts'
 import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
 import { continuePrompt, notStopped, stoppedTask, taskLimitDefaults, taskLimits } from './task-limits.ts'
-import { agentMemory, changeComputer, memoryAmount, sharedFolderSwitch, systemLoad } from './computer.ts'
+import { agentMemory, changeComputer, computersOn, memoryAmount, sharedFolderSwitch, systemLoad } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
 import { backupRoutes } from './backup.ts'
@@ -296,6 +296,7 @@ app.post('/api/agents', async (request, reply) => {
     'INSERT INTO agents (id, name, instructions, provider, model, resolution) VALUES ($1,$2,$3,$4,$5,$6) RETURNING id,name,provider,model,resolution',
     [randomUUID(), name, instructions, provider, resolveModel(provider, model), resolution],
   )
+  if (computersOn()) void startComputer(result.rows[0].id)
   return reply.code(201).send(result.rows[0])
 })
 app.delete<{ Params: { id: string } }>('/api/agents/:id', async (request, reply) => {
@@ -439,7 +440,7 @@ app.get<{ Params: { id: string } }>('/api/agents/:id/computer', async request =>
 })
 app.post<{ Params: { id: string } }>('/api/agents/:id/computer', async request => {
   const body = z.object({ action: z.enum(['start', 'stop', 'restart']) }).parse(request.body)
-  return lockAgent(request.params.id, agent => changeComputer(agent, body.action))
+  return lockAgent(request.params.id, (agent, client) => changeComputer(agent, body.action, client))
 })
 // Dismisses the workspace's notice that the computer started again by itself, on every device at once.
 app.delete<{ Params: { id: string } }>('/api/agents/:id/computer/restarted', async request => {
@@ -676,5 +677,36 @@ app.server.on('upgrade', async (req, socket, head) => {
 await migrate()
 await app.register(staticFiles, { root: fileURLToPath(new URL('../web/dist', import.meta.url)) })
 await app.listen({ host: '0.0.0.0', port: 4080 })
+if (computersOn()) void startWantedComputers()
+
+// Starts an agent's computer without holding up the request that made the agent. A failure is written down, and the
+// owner can start it from the workspace.
+async function startComputer(id: string) {
+  try {
+    await lockAgent(id, (agent, client) => changeComputer(agent, 'start', client))
+  } catch (error) {
+    systemLog('warn', 'computer.start-failed', { agent: id, message: (error as Error).message })
+  }
+}
+
+// When OpenBorg starts, the computers the owner left on start too, one at a time. The runtime manager may come up a
+// little later, so each is tried again for a minute or two.
+async function startWantedComputers() {
+  const { rows } = await db.query<{ id: string }>("SELECT id FROM agents WHERE computer_on AND halt_state = 'enabled' ORDER BY created_at")
+  for (const { id } of rows) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await lockAgent(id, (agent, client) => changeComputer(agent, 'start', client))
+        break
+      } catch (error) {
+        if (attempt >= 24 || (error instanceof RuntimeError && error.status < 500)) {
+          systemLog('warn', 'computer.start-failed', { agent: id, message: (error as Error).message })
+          break
+        }
+        await new Promise(resolve => setTimeout(resolve, 5000))
+      }
+    }
+  }
+}
 systemLog('info', 'service.started', { version: openborgVersion })
 void recoverLifecycleChanges()

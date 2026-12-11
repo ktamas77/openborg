@@ -103,6 +103,7 @@ jobs:
           node --env-file=.env tests/shared-folder.mjs
           node --env-file=.env tests/computer-memory.mjs
           node --env-file=.env tests/computer-lifecycle.mjs
+          node --env-file=.env tests/computers-on.mjs
           node tests/desktop-local-start.mjs
           node tests/agent-desktop-start.mjs
           docker compose exec -T dispatcher node --input-type=module -e '
@@ -129,7 +130,11 @@ jobs:
           sudo apt-get install -y "$PWD"/apps/desktop/dist/*.deb
           desktop=$(readlink -f "$(command -v openborg-desktop)")
           test -x "$desktop"
-          OPENBORG_TEST_LOCAL_START=1 OPENBORG_TEST_DESKTOP_PATH="$desktop" xvfb-run -a node --env-file=.env --test tests/desktop.test.mjs
+          # Start OpenBorg runs the images of the app's version, which are these until the release publishes them.
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          docker tag openborg-control:local "ktamas77/openborg:$version"
+          docker tag openborg-agent:local "ktamas77/openborg-agent:$version"
+          OPENBORG_TEST_LOCAL_START=1 OPENBORG_TEST_DESKTOP_START=1 OPENBORG_TEST_DESKTOP_PATH="$desktop" xvfb-run -a node --env-file=.env --test tests/desktop.test.mjs
       - name: Back up and restore the disposable deployment
         env:
           OPENBORG_TEST_RUNNER: ${{ runner.environment }}

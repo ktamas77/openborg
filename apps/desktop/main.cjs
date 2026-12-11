@@ -2,12 +2,12 @@
 
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, net, Notification, safeStorage, session, shell, systemPreferences, Tray } = require('electron')
 const { createServer } = require('node:http')
-const { readFileSync, writeFileSync } = require('node:fs')
+const { existsSync, readFileSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { connectedEnv, disconnectedEnv, envKeys, keyServer, openStore, providers } = require('./model-keys.cjs')
-const { answering, changeEnv, dockerAdvice, dockerBridge, dockerState, localInstall, localPassword, startLocal } = require('./local.cjs')
+const { connectedEnv, disconnectedEnv, envKeys, keyServer, managerEnv, openStore, providers } = require('./model-keys.cjs')
+const { answering, changeEnv, dockerAdvice, dockerBridge, dockerState, freePort, localInstall, localPassword, newOwn, ownCompose, ownEnv, startLocal, startOwn } = require('./local.cjs')
 const { loginItem, startedHidden } = require('./login.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
@@ -30,7 +30,8 @@ let keysWindow
 let keyStore
 let keyProblem // Why OpenBorg cannot reach the keys, shown in the model keys window.
 // Where OpenBorg in Docker reaches this app for its model keys. The port stays the same so that its .env stays right.
-const keyPort = 4070
+// Tests on a computer whose own app holds it use another.
+const keyPort = Number(process.env.OPENBORG_DESKTOP_KEY_PORT) || 4070
 const keysURL = pathToFileURL(join(__dirname, 'keys.html')).href
 const login = loginItem({ app })
 let tray
@@ -38,7 +39,7 @@ let tray
 // While the app keeps the keys of an installation, OpenBorg needs it running, so it stays in the tray (the menu bar on
 // macOS) when its windows close, and can start at login.
 function updateTray() {
-  if (!keyStore?.state().installation) {
+  if (!keyStore?.state().installation && !keyStore?.state().own) {
     tray?.destroy()
     tray = undefined
     return
@@ -47,7 +48,7 @@ function updateTray() {
   tray.setToolTip('OpenBorg keeps the model keys for the OpenBorg on this computer')
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open OpenBorg', click: showWindow },
-    { label: 'Model keys…', click: openKeys },
+    { label: 'Key vault…', click: openKeys },
     { label: 'Open at login', type: 'checkbox', checked: login.enabled(), click: item => { login.set(item.checked); updateTray() } },
     { type: 'separator' },
     { label: 'Quit OpenBorg', role: 'quit' },
@@ -97,12 +98,16 @@ async function serveBridge() {
 function openKeys() {
   if (keysWindow) return keysWindow.focus()
   keysWindow = new BrowserWindow({
-    title: 'Model keys', width: 600, height: 760, minWidth: 380, minHeight: 420,
+    title: 'Key vault', width: 600, height: 760, minWidth: 380, minHeight: 420,
     backgroundColor: '#12191c', autoHideMenuBar: true,
     webPreferences: { ...securePreferences, preload: join(__dirname, 'keys-preload.cjs') }
   })
   restrictNavigation(keysWindow.webContents)
-  keysWindow.once('closed', () => { keysWindow = undefined })
+  keysWindow.once('closed', () => {
+    keysWindow = undefined
+    // The launcher offers Start OpenBorg once there is a key.
+    if (launcher && !launcher.isDestroyed()) launcher.webContents.send('openborg:changed')
+  })
   void keysWindow.loadURL(keysURL)
 }
 
@@ -138,6 +143,7 @@ async function ownerPresent(reason) {
 const keyActions = {
   state: () => ({
     keys: keys().list(), usage: keys().usage(30), installation: keys().state().installation, problem: keyProblem,
+    own: keys().state().own && { port: keys().state().own.port },
     keychain: hasKeychain(), openAtLogin: login.enabled(),
     touchId: touchIdAvailable() ? keys().state().touchId === true : undefined,
   }),
@@ -216,7 +222,7 @@ const fromLauncher = event => launcher && event.sender === launcher.webContents
 function showUpdate(state) {
   const update = { id: 'update', label: updateLabel(state), enabled: state.phase !== 'downloading', click: () => void updates.act() }
   const mac = process.platform === 'darwin'
-  const modelKeys = { id: 'model-keys', label: 'Model keys…', click: openKeys }
+  const modelKeys = { id: 'model-keys', label: 'Key vault…', click: openKeys }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ label: 'OpenBorg', submenu: [
       { role: 'about', label: 'About OpenBorg' }, update, { type: 'separator' }, modelKeys, { type: 'separator' }, { role: 'services' }, { type: 'separator' },
@@ -302,18 +308,8 @@ ipcMain.handle('openborg:sign-in-locally', async event => {
   if (!response.ok) throw new Error(response.status === 401 ? 'The password in .env does not match. Restart OpenBorg after changing it.' : 'Sign-in failed.')
 })
 
-// Whether Docker can run an OpenBorg on this computer, worded for the launcher. Empty when it can.
-ipcMain.handle('openborg:docker', async event => {
-  if (!fromLauncher(event)) throw new Error('Ask from the OpenBorg launcher.')
-  return dockerAdvice[await dockerState()] ?? ''
-})
-ipcMain.handle('openborg:connect', async (event, input) => {
-  if (!fromLauncher(event) || typeof input !== 'string') throw new Error('Connect from the OpenBorg launcher.')
-  let url
-  try { url = parseServer(input) } catch (error) {
-    throw new Error(error instanceof TypeError ? 'Enter a complete server address.' : error.message)
-  }
-  if (workspace) throw new Error('Close the current workspace to connect to another server.')
+// The workspace window for a server, not shown until its page loads.
+function workspaceWindow(url) {
   const storage = session.fromPartition('persist:openborg-workspaces')
   storage.setPermissionCheckHandler(() => false)
   storage.setPermissionRequestHandler((_contents, _permission, decide) => decide(false))
@@ -355,6 +351,17 @@ ipcMain.handle('openborg:connect', async (event, input) => {
     workspace = undefined
     launcher?.show()
   })
+  return window
+}
+
+ipcMain.handle('openborg:connect', async (event, input) => {
+  if (!fromLauncher(event) || typeof input !== 'string') throw new Error('Connect from the OpenBorg launcher.')
+  let url
+  try { url = parseServer(input) } catch (error) {
+    throw new Error(error instanceof TypeError ? 'Enter a complete server address.' : error.message)
+  }
+  if (workspace) throw new Error('Close the current workspace to connect to another server.')
+  const window = workspaceWindow(url)
   let problem
   try {
     await window.loadURL(url.href).catch(async failure => {
@@ -372,6 +379,73 @@ ipcMain.handle('openborg:connect', async (event, input) => {
     if (!window.isDestroyed()) window.destroy()
     throw new Error(problem ? `Nothing answers at ${url.origin}. ${problem}`
       : `Could not open ${url.origin}. Check the server address, network and certificate.`)
+  }
+})
+
+// The app's own OpenBorg: what the launcher needs to offer Start OpenBorg.
+ipcMain.handle('openborg:own', async event => {
+  if (!fromLauncher(event)) throw new Error('Ask from the OpenBorg launcher.')
+  let count = 0
+  let problem = keyProblem
+  try { count = keys().list().length } catch (error) { problem = error.message }
+  return { keys: count, made: !!keyStore?.state().own, docker: dockerAdvice[await dockerState()] ?? '', problem }
+})
+
+ipcMain.handle('openborg:vault', event => {
+  if (!fromLauncher(event)) throw new Error('Open the Key vault from the OpenBorg launcher.')
+  openKeys()
+})
+
+// The Compose files of the release this app belongs to: packaged with the app, or from the checkout it runs from.
+function composeFiles() {
+  const places = { 'docker-compose.yml': '../../docker-compose.yml', 'compose.images.yml': '../../infrastructure/deployment/compose.images.yml' }
+  return Object.fromEntries(ownCompose.map(name => {
+    const file = [join(__dirname, name), join(__dirname, places[name])].find(path => existsSync(path))
+    if (!file) throw new Error('This copy of the app has no OpenBorg to start. Connect to a server instead.')
+    return [name, readFileSync(file)]
+  }))
+}
+
+// Makes the app's own OpenBorg the first time, starts it, and opens it signed in. Nobody types an address, port or
+// password: the app keeps them with the model keys.
+ipcMain.handle('openborg:start', async event => {
+  if (!fromLauncher(event)) throw new Error('Start OpenBorg from the launcher.')
+  if (workspace) throw new Error('Close the current workspace first.')
+  if (!keys().list().length) throw new Error('Add a model key in the Key vault first.')
+  await serveBridge()
+  if (keyProblem) throw new Error(keyProblem)
+  const say = text => { if (!event.sender.isDestroyed()) event.sender.send('openborg:status', text) }
+  let own = keys().state().own
+  say(own ? 'Starting OpenBorg…' : 'Setting up OpenBorg. The first start downloads it, which takes a few minutes…')
+  if (!own) {
+    own = newOwn(await freePort(), process.env.OPENBORG_DESKTOP_PROJECT || undefined)
+    // Kept before the first start, which makes the database with these secrets.
+    keys().set('own', own)
+    updateTray()
+  }
+  const problem = await startOwn(own, {
+    folder: join(app.getPath('userData'), 'openborg'), files: composeFiles(),
+    env: ownEnv(own, { version: app.getVersion(), manager: managerEnv({ address: 'http://host.docker.internal:' + keyPort, tokens: keys().state().tokens }) }),
+  })
+  if (problem) throw new Error(problem)
+  const url = new URL('http://localhost:' + own.port)
+  say('Opening OpenBorg…')
+  const late = await answering(url.origin, 120)
+  if (late) throw new Error(late)
+  const window = workspaceWindow(url)
+  try {
+    const response = await window.webContents.session.fetch(url.origin + '/api/login', {
+      method: 'POST', headers: { 'content-type': 'application/json', origin: url.origin },
+      body: JSON.stringify({ password: own.secrets.OPENBORG_PASSWORD }),
+    })
+    if (!response.ok) throw new Error('OpenBorg did not accept the app’s sign-in (HTTP ' + response.status + ').')
+    await window.loadURL(url.href)
+    window.show()
+    launcher.hide()
+    return url.origin
+  } catch (error) {
+    if (!window.isDestroyed()) window.destroy()
+    throw error
   }
 })
 

@@ -36,6 +36,7 @@ test('the installed desktop client opens the OpenBorg workspace', { timeout: 600
   const resources = await electron.evaluate(() => process.resourcesPath)
   assert.match(await readFile(join(resources, 'app-update.yml'), 'utf8'), /^provider: github$/m)
   await launcher.getByText(/^Version \d+\.\d+\.\d+$/).waitFor()
+  await launcher.getByText('Connect to another server…', { exact: true }).click()
   await launcher.getByLabel('Server address').fill(origin)
   const opening = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()

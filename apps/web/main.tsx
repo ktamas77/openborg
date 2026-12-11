@@ -164,8 +164,8 @@ function useSharedKeys(): KeyManager | undefined {
 // the desktop app on the same computer makes the switch.
 const keySources = {
   cloud: ['OpenBorg Cloud keeps the model keys.', 'Change them in your OpenBorg Cloud account.'],
-  desktop: ['The OpenBorg desktop app on this computer keeps the model keys.', 'To use the .env file again, choose Give the keys back to its .env file under Model keys in the app.'],
-  env: ["The model keys come from this installation's .env file.", 'To keep them in the OpenBorg desktop app instead, choose Use these keys under Model keys in the app.'],
+  desktop: ['The OpenBorg desktop app on this computer keeps the model keys.', 'Add and change them in its Key vault.'],
+  env: ["The model keys come from this installation's .env file.", 'To keep them in the OpenBorg desktop app instead, choose Use these keys in the Key vault of the app.'],
 }
 function KeySource() {
   const source = useKeySource()
@@ -195,7 +195,7 @@ function keyInUse(keys: SharedKey[], provider: Provider, manager: KeyManager) {
   return own.find(key => key.selected) ?? (manager === 'desktop' ? own[0] : undefined)
 }
 const missingKey = (provider: Provider, manager: KeyManager) => manager === 'desktop'
-  ? 'No ' + providerNames[provider] + ' key: add one in the desktop app, OpenBorg → Model keys'
+  ? 'No ' + providerNames[provider] + ' key: add one in the desktop app, OpenBorg → Key vault'
   : 'No ' + providerNames[provider] + ' key: share one with this computer in OpenBorg Cloud'
 
 function ModelFields({ agent }: { agent?: Agent }) {

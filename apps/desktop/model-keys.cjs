@@ -174,15 +174,20 @@ const withoutVariables = (text, names) => text.split(/\r?\n/)
   .join('\n').replace(/\n*$/, '\n').replace(/^\n$/, '')
 
 // The .env that hands an installation's keys to this app: the provider keys out, the way to reach the app in.
-function connectedEnv(text, { address, tokens }) {
+// The settings that send an installation's key lookups and model calls to this app.
+const managerEnv = ({ address, tokens }) => ({
+  OPENBORG_KEY_MANAGER: 'desktop',
+  OPENBORG_CLOUD_SETTINGS: address + '/settings',
+  OPENBORG_SETTINGS_TOKEN: tokens.settings,
+  OPENBORG_CLOUD_RELAY: address + '/relay',
+  OPENBORG_RELAY_TOKEN: tokens.relay,
+})
+
+function connectedEnv(text, manager) {
   const rest = withoutVariables(text, [...Object.values(providers).map(provider => provider.env), ...managerVariables])
   return rest + [
-    managedNote + ' Disconnect in OpenBorg → Model keys to put them back here.',
-    'OPENBORG_KEY_MANAGER=desktop',
-    'OPENBORG_CLOUD_SETTINGS=' + address + '/settings',
-    'OPENBORG_SETTINGS_TOKEN=' + tokens.settings,
-    'OPENBORG_CLOUD_RELAY=' + address + '/relay',
-    'OPENBORG_RELAY_TOKEN=' + tokens.relay,
+    managedNote + ' Disconnect in OpenBorg → Key vault to put them back here.',
+    ...Object.entries(managerEnv(manager)).map(([name, value]) => name + '=' + value),
   ].join('\n') + '\n'
 }
 
@@ -291,4 +296,4 @@ function keyServer(store, { send, upstreams = {} } = {}) {
   }
 }
 
-module.exports = { connectedEnv, destination, disconnectedEnv, envKeys, keyServer, openStore, providers }
+module.exports = { managerEnv, connectedEnv, destination, disconnectedEnv, envKeys, keyServer, openStore, providers }

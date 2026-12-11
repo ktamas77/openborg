@@ -1,6 +1,6 @@
 {
   "name": "openborg-desktop",
-  "version": "1.30.0",
+  "version": "1.31.0",
   "description": "Watch and control your OpenBorg agents from a desktop app.",
   "author": "OpenBorg contributors <1231708+ktamas77@users.noreply.github.com>",
   "homepage": "https://github.com/ktamas77/openborg",
@@ -42,6 +42,8 @@
       "launcher.html",
       "launcher.js",
       "launcher.css",
+      "docker-compose.yml",
+      "compose.images.yml",
       "port.png"
     ],
     "mac": {
