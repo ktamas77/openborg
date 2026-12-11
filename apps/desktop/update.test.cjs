@@ -140,3 +140,24 @@ test('desktop refuses a download without OpenBorg’s signature, says why, and k
   // The menu offers the update again, and choosing it downloads again rather than installing what was refused.
   assert.equal(updateLabel(updates.state()), 'Update to 1.18.0…')
 })
+
+test('desktop says so when the system refuses to install the update after the owner chose to restart', async () => {
+  const { updater, updates, seen } = setup(['Update', 'Restart Now', 'Close', 'Restart Now', 'Close'])
+  updater.emit('update-available', { version: '1.18.0' })
+  await updates.act()
+  updater.emit('update-downloaded', { version: '1.18.0' })
+  await settle()
+  assert.deepEqual(updater.calls, ['download', 'install'])
+  // Squirrel.Mac refuses an app whose signature does not satisfy the installed copy's, as for a copy built locally.
+  updater.emit('error', new Error('Code signature at URL file:///cache/OpenBorg.app/ did not pass validation: code failed to satisfy specified code requirement(s)'))
+  await settle()
+  const shown = seen.dialogs.at(-1)
+  assert.deepEqual([shown.type, shown.message], ['error', 'Could not update OpenBorg'])
+  assert.match(shown.detail, /not installed from an official release\. Download the installer from the releases page/)
+  assert.equal(updates.state().phase, 'ready')
+  // Any other failure after the restart is reported with its own message.
+  await updates.act()
+  updater.emit('error', new Error('ShipIt could not be launched'))
+  await settle()
+  assert.match(seen.dialogs.at(-1).detail, /^ShipIt could not be launched\n\nThis version keeps working\./)
+})

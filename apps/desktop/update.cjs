@@ -34,7 +34,10 @@ function watchUpdates({ updater, version, dialog, notify, open, show, verify }) 
       detail: 'Restart the app to finish updating, now or later from the OpenBorg menu. Your agents keep running.',
       buttons: ['Restart Now', 'Later'], defaultId: 0, cancelId: 1,
     })
-    if (response === 0) updater.quitAndInstall()
+    if (response !== 0) return
+    // The owner chose to restart, so they hear if the system refuses to install the update and the app stays open.
+    asked = true
+    updater.quitAndInstall()
   }
 
   async function offer() {
@@ -99,9 +102,14 @@ function watchUpdates({ updater, version, dialog, notify, open, show, verify }) 
     // The current app is untouched, so the owner can try again or install by hand.
     if (state.phase === 'downloading') set({ phase: 'available', version: state.version })
     if (!manual) return
+    // macOS installs an update only when it carries the installed app's signature. A copy built on this computer has
+    // none that a release can match, so the owner learns to install the release by hand once.
+    const unsigned = /code requirement|did not pass validation|code signature/i.test(String(error?.message ?? error))
     const { response } = await dialog({
       type: 'error', message: 'Could not update OpenBorg',
-      detail: firstLine(error) + '\n\nThis version keeps working. You can also download the installer from the releases page.',
+      detail: unsigned
+        ? 'macOS installs an update only when it carries the same signature as the installed app, and this copy of OpenBorg was not installed from an official release. Download the installer from the releases page and install it once; later updates then install from inside the app.\n\nThis version keeps working.'
+        : firstLine(error) + '\n\nThis version keeps working. You can also download the installer from the releases page.',
       buttons: ['Open Releases Page', 'Close'], defaultId: 1, cancelId: 1,
     })
     if (response === 0) open(releases)
