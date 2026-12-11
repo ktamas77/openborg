@@ -109,6 +109,8 @@ test('Start OpenBorg makes an OpenBorg on this computer, without a .env file or 
     await rm(profile, { recursive: true, force: true })
   })
   electron = await launch()
+  // Linux without a keyring asks before it keeps keys unencrypted; the owner agrees.
+  await electron.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 0 }) })
   const launcher = await electron.firstWindow()
   const start = launcher.getByRole('button', { name: 'Start OpenBorg', exact: true })
   await launcher.getByText('Add a model key in the Key vault to start.', { exact: true }).waitFor()

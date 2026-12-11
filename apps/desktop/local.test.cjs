@@ -89,6 +89,8 @@ test('desktop tells whether Docker is running, stopped or missing', async () => 
   assert.equal(await dockerState(async () => { throw new Error('Docker says: Cannot connect to the Docker daemon at unix:///nope.sock. Is the docker daemon running?') }), 'stopped')
   assert.equal(await dockerState(async () => { throw new Error('Docker was not found on this computer.') }), 'missing')
   assert.equal(await dockerState(async () => { throw new Error('Docker did not answer.') }), 'stopped', 'A Docker that does not answer in time is not ready')
+  // As on GitHub's Ubuntu runners: the CLI succeeds with no version when its engine is unreachable.
+  assert.equal(await dockerState(async () => '\n'), 'stopped')
 })
 
 test('desktop shows the error Docker gave, not its progress', () => {

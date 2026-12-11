@@ -38,8 +38,8 @@ function dockerProblem(message) {
 // Whether Docker answers: running, stopped (installed but its engine does not answer), or missing.
 async function dockerState(run = docker) {
   try {
-    await run(['info', '--format', '{{.ServerVersion}}'], 8_000)
-    return 'running'
+    // Some Docker CLIs print nothing and succeed when the engine does not answer, so only a version counts.
+    return (await run(['info', '--format', '{{.ServerVersion}}'], 8_000)).trim() ? 'running' : 'stopped'
   } catch (error) {
     return dockerProblem(error.message) ?? 'stopped'
   }
