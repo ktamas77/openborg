@@ -2,6 +2,12 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.31.1
+
+2026-12-11
+
+- The release of 1.31.0, with the same features. Its tag was pushed, but no release was published, because a launcher test expected Docker to answer on GitHub's Windows runners. The test now expects the Docker note exactly when Docker on the test machine does not answer.
+
 ## 1.31.0
 
 2026-12-11

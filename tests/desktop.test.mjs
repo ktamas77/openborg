@@ -80,11 +80,15 @@ test('the launcher names itself and says when Docker cannot run OpenBorg on this
   await launcher.locator('#status').getByText(/Docker is not running\. Start Docker Desktop or OrbStack, then connect\.$/).waitFor({ timeout: 60_000 })
 })
 
-test('the launcher says nothing about Docker when it runs, and asks for a model key before it starts OpenBorg', async t => {
+test('the launcher shows the Docker note only when Docker does not answer, and asks for a model key before it starts OpenBorg', async t => {
   const { launcher } = await openLauncher(t, { OPENBORG_DESKTOP_KEY_PORT: '4071' })
   await launcher.getByRole('heading', { name: 'OpenBorg Launcher', exact: true }).waitFor()
+  // The hint shows once the launcher's check has answered.
   await launcher.getByText('Add a model key in the Key vault to start.', { exact: true }).waitFor()
-  assert.equal(await launcher.locator('#docker').isVisible(), false)
+  // Docker answers on Linux and macOS test machines, but not on GitHub's Windows runners.
+  let version = ''
+  try { version = execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch {}
+  assert.equal(await launcher.locator('#docker').isVisible(), !version, 'Docker ' + (version || 'does not answer'))
   assert.equal(await launcher.getByRole('button', { name: 'Start OpenBorg', exact: true }).isDisabled(), true)
   // The address form waits under its link.
   assert.equal(await launcher.getByLabel('Server address').isVisible(), false)
