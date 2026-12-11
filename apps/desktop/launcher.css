@@ -33,3 +33,4 @@ button.link { background: none; color: #5bdbcd; padding: 0; font-weight: 400; te
 .keys table { width: 100%; border-collapse: collapse; font-size: .875rem; }
 .keys th, .keys td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid #263a3f; }
 .keys th { color: #b4c5c7; font-weight: 650; }
+p.problem { color: #ffd27a; border-left: 3px solid #ffd27a; padding-left: 10px; }

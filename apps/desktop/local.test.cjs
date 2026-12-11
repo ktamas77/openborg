@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict')
 const test = require('node:test')
 const { join } = require('node:path')
-const { answering, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal } = require('./local.cjs')
+const { answering, composeFiles, dockerState, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal } = require('./local.cjs')
 
 const container = (project, port, service = 'api') => ({
   Config: { Labels: { 'com.docker.compose.project': project, 'com.docker.compose.service': service } },
@@ -71,8 +71,24 @@ test('desktop says why it could not start a local installation', async () => {
   assert.match(none, /^Docker has no OpenBorg installed on port 4080\. /)
   const other = await startLocal('4100', async args => args[0] === 'ps' ? 'aaa\n' : args[0] === 'inspect' ? JSON.stringify(installed) : assert.fail('Nothing to start'))
   assert.match(other, /^Docker has no OpenBorg installed on port 4100\. /)
-  const stopped = await startLocal('4080', async () => { throw new Error('Docker says: Cannot connect to the Docker daemon.') })
-  assert.equal(stopped, 'Docker says: Cannot connect to the Docker daemon.')
+  // With Docker stopped or missing, the owner learns what to start or install, not Docker's own words.
+  const stopped = await startLocal('4080', async () => { throw new Error('Docker says: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?') })
+  assert.equal(stopped, 'Docker is not running. Start Docker Desktop or OrbStack, then connect.')
+  const windows = await startLocal('4080', async () => { throw new Error('Docker says: error during connect: Get "http://%2F%2F.%2Fpipe%2FdockerDesktopLinuxEngine/v1.47/containers/json": open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.') })
+  assert.equal(windows, 'Docker is not running. Start Docker Desktop or OrbStack, then connect.')
+  const newer = await startLocal('4080', async () => { throw new Error('Docker says: failed to connect to the docker API at unix:///Users/owner/.orbstack/run/docker.sock; check if the path is correct and if the daemon is running: dial unix /Users/owner/.orbstack/run/docker.sock: connect: no such file or directory') })
+  assert.equal(newer, 'Docker is not running. Start Docker Desktop or OrbStack, then connect.')
+  const missing = await startLocal('4080', async () => { throw new Error('Docker was not found on this computer.') })
+  assert.equal(missing, 'Docker is not installed on this computer. To run OpenBorg here, install Docker Desktop or OrbStack.')
+  const refused = await startLocal('4080', async () => { throw new Error('Docker says: permission denied') })
+  assert.equal(refused, 'Docker says: permission denied', 'Other errors keep Docker\u2019s words')
+})
+
+test('desktop tells whether Docker is running, stopped or missing', async () => {
+  assert.equal(await dockerState(async args => { assert.deepEqual(args.slice(0, 1), ['info']); return '29.1.0\n' }), 'running')
+  assert.equal(await dockerState(async () => { throw new Error('Docker says: Cannot connect to the Docker daemon at unix:///nope.sock. Is the docker daemon running?') }), 'stopped')
+  assert.equal(await dockerState(async () => { throw new Error('Docker was not found on this computer.') }), 'missing')
+  assert.equal(await dockerState(async () => { throw new Error('Docker did not answer.') }), 'stopped', 'A Docker that does not answer in time is not ready')
 })
 
 test('desktop shows the error Docker gave, not its progress', () => {

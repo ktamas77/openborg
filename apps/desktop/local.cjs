@@ -21,9 +21,31 @@ function dockerSaid(stderr) {
   return String(stderr).split('\n').map(line => line.trim()).filter(Boolean).at(-1)
 }
 
+const notFound = 'Docker was not found on this computer.'
+// What to tell the owner when Docker cannot run a local OpenBorg, from Docker's own error.
+const dockerAdvice = {
+  missing: 'Docker is not installed on this computer. To run OpenBorg here, install Docker Desktop or OrbStack.',
+  stopped: 'Docker is not running. Start Docker Desktop or OrbStack, then connect.',
+}
+function dockerProblem(message) {
+  if (message === notFound) return 'missing'
+  // Older and newer Docker CLIs on macOS and Linux, and Docker Desktop's named pipe on Windows.
+  if (/Cannot connect to the Docker daemon|failed to connect to the docker API|daemon is running|error during connect|docker_engine|dockerDesktopLinuxEngine/i.test(message)) return 'stopped'
+  return undefined
+}
+// Whether Docker answers: running, stopped (installed but its engine does not answer), or missing.
+async function dockerState(run = docker) {
+  try {
+    await run(['info', '--format', '{{.ServerVersion}}'], 8_000)
+    return 'running'
+  } catch (error) {
+    return dockerProblem(error.message) ?? 'stopped'
+  }
+}
+
 function docker(args, timeout = 20_000) {
   const command = dockerCommand()
-  if (!command) return Promise.reject(new Error('Docker was not found on this computer.'))
+  if (!command) return Promise.reject(new Error(notFound))
   return new Promise((resolve, reject) => {
     execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20 }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout)
@@ -89,7 +111,7 @@ async function startLocal(port, run = docker, exists = existsSync) {
     }
     return undefined
   } catch (error) {
-    return error.message
+    return dockerAdvice[dockerProblem(error.message)] ?? error.message
   }
 }
 
@@ -173,4 +195,4 @@ async function answering(origin, seconds = 90, request = fetch) {
   return 'Docker started OpenBorg, but it is not answering yet. Connect again in a moment.'
 }
 
-module.exports = { answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

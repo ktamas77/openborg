@@ -2,6 +2,13 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.30.0
+
+2026-12-11
+
+- The desktop app's first window is now called **OpenBorg Launcher**.
+- For an OpenBorg on this computer, the launcher says when Docker Desktop or OrbStack is not running, or Docker is not installed, and clears the note once Docker answers. Connecting with Docker stopped says the same, instead of Docker's own error, for older and newer Docker versions and for Docker Desktop on Windows.
+
 ## 1.29.0
 
 2026-12-10 · [Release v1.29.0](https://github.com/ktamas77/openborg/releases/tag/v1.29.0)

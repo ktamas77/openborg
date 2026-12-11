@@ -18,7 +18,7 @@ const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 const composeFiles = process.env.COMPOSE_FILE ? [] : ['-f', 'docker-compose.yml', '-f', 'tests/compose.yml']
 
 // Starts the desktop app with its own profile.
-async function openLauncher(t) {
+async function openLauncher(t, env = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'openborg-desktop-'))
   let electron
   t.after(async () => {
@@ -30,7 +30,7 @@ async function openLauncher(t) {
     executablePath: installer || requireDesktop('electron'),
     args: [...(installer ? [] : [fileURLToPath(desktop)]), '--user-data-dir=' + profile],
     // A Linux autostart entry goes to this profile, not the computer's own.
-    env: { ...process.env, XDG_CONFIG_HOME: profile },
+    env: { ...process.env, XDG_CONFIG_HOME: profile, ...env },
     chromiumSandbox: true,
   })
   return { electron, launcher: await electron.firstWindow(), profile }
@@ -55,6 +55,31 @@ async function openWorkspace(t, { withEnvPassword = false } = {}) {
   await page.getByLabel('Owner password').waitFor({ state: 'hidden' })
   return { electron, page }
 }
+
+test('the launcher names itself and says when Docker cannot run a local OpenBorg', async t => {
+  // A Docker whose engine does not answer, as when Docker Desktop or OrbStack is not running.
+  const { launcher } = await openLauncher(t, { DOCKER_HOST: 'unix:///nonexistent/openborg-test-docker.sock' })
+  assert.equal(await launcher.title(), 'OpenBorg Launcher')
+  await launcher.getByRole('heading', { name: 'OpenBorg Launcher', exact: true }).waitFor()
+  const note = launcher.locator('#docker')
+  await note.getByText('Docker is not running. Start Docker Desktop or OrbStack, then connect.', { exact: true }).waitFor()
+  // Connecting to this computer says the same, instead of Docker's own words.
+  await launcher.getByLabel('Server address').fill('http://localhost:4999')
+  await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
+  await launcher.locator('#status').getByText(/Docker is not running\. Start Docker Desktop or OrbStack, then connect\.$/).waitFor({ timeout: 60_000 })
+  // A server elsewhere does not need Docker here.
+  await launcher.getByLabel('Server address').fill('https://openborg.example')
+  await launcher.getByLabel('Server address').dispatchEvent('change')
+  await note.waitFor({ state: 'hidden' })
+})
+
+test('the launcher says nothing about Docker when it runs', async t => {
+  const { launcher } = await openLauncher(t)
+  await launcher.getByRole('heading', { name: 'OpenBorg Launcher', exact: true }).waitFor()
+  // The check runs when the window opens; give it time to answer before looking.
+  await launcher.waitForTimeout(3000)
+  assert.equal(await launcher.locator('#docker').isVisible(), false)
+})
 
 test('the desktop client opens links to other sites in the system browser', { timeout: 60_000 }, async t => {
   const { electron, page } = await openWorkspace(t)

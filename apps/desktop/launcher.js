@@ -16,6 +16,32 @@ window.openborgLauncher.updates(({ label, busy, version }) => {
 })
 update.addEventListener('click', () => { void window.openborgLauncher.update() })
 
+// For an OpenBorg on this computer, say when Docker cannot run it, and clear that once Docker answers.
+const dockerNote = document.querySelector('#docker')
+const local = () => {
+  try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(address.value).hostname) } catch { return false }
+}
+let checking
+async function checkDocker() {
+  if (!local()) { dockerNote.hidden = true; return }
+  if (checking) return
+  checking = true
+  try {
+    const advice = await window.openborgLauncher.docker()
+    dockerNote.textContent = advice
+    dockerNote.hidden = !advice
+  } catch {
+    dockerNote.hidden = true
+  } finally {
+    checking = false
+  }
+}
+void checkDocker()
+address.addEventListener('change', () => { void checkDocker() })
+window.addEventListener('focus', () => { void checkDocker() })
+// While Docker is down, look again every few seconds, so the note goes away when it starts.
+setInterval(() => { if (!dockerNote.hidden && !document.hidden) void checkDocker() }, 4000)
+
 form.addEventListener('submit', async event => {
   event.preventDefault()
   button.disabled = true

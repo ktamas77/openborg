@@ -7,7 +7,7 @@ const { homedir } = require('node:os')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { connectedEnv, disconnectedEnv, envKeys, keyServer, openStore, providers } = require('./model-keys.cjs')
-const { answering, changeEnv, dockerBridge, localInstall, localPassword, startLocal } = require('./local.cjs')
+const { answering, changeEnv, dockerAdvice, dockerBridge, dockerState, localInstall, localPassword, startLocal } = require('./local.cjs')
 const { loginItem, startedHidden } = require('./login.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
@@ -259,7 +259,7 @@ function restrictNavigation(contents, allowed = () => false, origin) {
 
 function openLauncher() {
   launcher = new BrowserWindow({
-    title: 'OpenBorg', width: 500, height: 420, minWidth: 380, minHeight: 380,
+    title: 'OpenBorg Launcher', width: 500, height: 460, minWidth: 380, minHeight: 400,
     backgroundColor: '#12191c', autoHideMenuBar: true,
     webPreferences: { ...securePreferences, preload: join(__dirname, 'preload.cjs') }
   })
@@ -302,6 +302,11 @@ ipcMain.handle('openborg:sign-in-locally', async event => {
   if (!response.ok) throw new Error(response.status === 401 ? 'The password in .env does not match. Restart OpenBorg after changing it.' : 'Sign-in failed.')
 })
 
+// Whether Docker can run an OpenBorg on this computer, worded for the launcher. Empty when it can.
+ipcMain.handle('openborg:docker', async event => {
+  if (!fromLauncher(event)) throw new Error('Ask from the OpenBorg launcher.')
+  return dockerAdvice[await dockerState()] ?? ''
+})
 ipcMain.handle('openborg:connect', async (event, input) => {
   if (!fromLauncher(event) || typeof input !== 'string') throw new Error('Connect from the OpenBorg launcher.')
   let url
