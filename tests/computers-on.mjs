@@ -5,7 +5,10 @@ import { ownerClient, waitFor } from './owner-client.mjs'
 // With OPENBORG_COMPUTERS_ON, as in installations the desktop app makes, an agent's computer starts when the agent is
 // made and starts again with OpenBorg, unless the owner stopped it.
 const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
-const compose = (env, ...args) => execFileSync('docker', ['compose', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } })
+// The deployment's Compose files: COMPOSE_FILE when it names them, as it does for a second local stack. Without the
+// test overlay, a recreated API would lose the fixtures the other tests use.
+const files = process.env.COMPOSE_FILE ? [] : ['-f', 'docker-compose.yml', '-f', 'tests/compose.yml']
+const compose = (env, ...args) => execFileSync('docker', ['compose', ...files, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ...env } })
 const healthy = () => waitFor(async () => (await fetch(origin + '/health').catch(() => undefined))?.ok, 'OpenBorg', 180_000)
 const owner = ownerClient(origin)
 const status = async agent => (await owner.request('/api/agents/' + agent.id + '/computer')).status
