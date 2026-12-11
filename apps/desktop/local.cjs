@@ -53,9 +53,24 @@ async function dockerState(run = docker) {
   }
 }
 
+// The Docker context the app uses once it has started a Docker itself. Until then, Docker's current context.
+let context
+function useContext(name) { context = name }
+
+// The name of the Docker context in use, and the names of all contexts, or nothing when Docker's command is missing.
+async function dockerContexts(run = docker) {
+  try {
+    const all = (await run(['context', 'ls', '--format', '{{.Name}}'])).split(/\s+/).filter(Boolean)
+    return { current: context ?? (await run(['context', 'show'])).trim(), all }
+  } catch {
+    return undefined
+  }
+}
+
 function docker(args, timeout = 20_000, env = undefined) {
   const command = dockerCommand()
   if (!command) return Promise.reject(new Error(notFound))
+  if (context) env = { DOCKER_CONTEXT: context, ...env }
   return new Promise((resolve, reject) => {
     execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, env: { ...process.env, ...env, PATH: dockerPath(command) } }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout)
@@ -258,4 +273,4 @@ async function startOwn(own, { folder, files, env }, run = docker) {
   }
 }
 
-module.exports = { dockerPath, freePort, newOwn, ownCompose, ownEnv, startOwn, dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { dockerContexts, dockerPath, useContext, freePort, newOwn, ownCompose, ownEnv, startOwn, dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

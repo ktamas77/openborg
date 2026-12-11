@@ -7,7 +7,8 @@ const { homedir } = require('node:os')
 const { join } = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { connectedEnv, disconnectedEnv, envKeys, keyServer, managerEnv, openStore, providers } = require('./model-keys.cjs')
-const { answering, changeEnv, dockerAdvice, dockerBridge, dockerState, freePort, localInstall, localPassword, newOwn, ownCompose, ownEnv, startLocal, startOwn } = require('./local.cjs')
+const { answering, changeEnv, dockerAdvice, dockerBridge, dockerContexts, dockerState, freePort, localInstall, localPassword, newOwn, ownCompose, ownEnv, startLocal, startOwn, useContext } = require('./local.cjs')
+const dockers = require('./docker-runtime.cjs')
 const { loginItem, startedHidden } = require('./login.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
@@ -354,6 +355,88 @@ function workspaceWindow(url) {
   return window
 }
 
+// The Docker that runs OpenBorg on this computer, and the owner's choices about it.
+let dockerChoices
+const ownerChoices = () => dockerChoices ??= dockers.choices(join(app.getPath('userData'), 'docker.json'))
+let localDocker
+
+// The Docker the app would start, or its name when it would ask. Nothing when DOCKER_HOST names another engine, which
+// the app cannot tell how to start, or when no Docker it knows is installed.
+function startableDocker() {
+  if (process.env.DOCKER_HOST) return undefined
+  const found = dockers.installed()
+  const chosen = found.find(docker => docker.kind === ownerChoices().runtime) ?? (found.length === 1 ? found[0] : undefined)
+  return found.length ? { found, chosen, name: chosen?.name ?? found.map(docker => docker.name).join(' or ') } : undefined
+}
+
+// When Docker does not answer, starts the Docker installed here, and asks which one when there are several. Resolves to
+// a sentence saying why it could not, or to nothing when Docker answers or the app knows no Docker to start.
+async function ensureDocker(show) {
+  const startable = startableDocker()
+  const contexts = startable && await dockerContexts()
+  const current = startable && dockers.fromContext(contexts?.current, startable.found, process.platform)
+  if (await dockerState() === 'running') {
+    localDocker = current
+    return undefined
+  }
+  if (!startable) return undefined
+  const { found } = startable
+  let chosen = startable.chosen
+  if (!chosen) {
+    const options = {
+      type: 'question', noLink: true, message: 'Which Docker should run OpenBorg?',
+      detail: 'Docker is not running. The app starts the one you choose, then OpenBorg.',
+      buttons: [...found.map(docker => docker.name), 'Cancel'], cancelId: found.length,
+      defaultId: Math.max(0, found.findIndex(docker => docker.kind === current?.kind)),
+      checkboxLabel: 'Always start this one', checkboxChecked: true,
+    }
+    const { response, checkboxChecked } = await (launcher ? dialog.showMessageBox(launcher, options) : dialog.showMessageBox(options))
+    if (response >= found.length) return dockerAdvice.stopped
+    chosen = found[response]
+    if (checkboxChecked) ownerChoices().save({ runtime: chosen.kind })
+  }
+  // A Colima profile other than the default one is the one the current context names.
+  if (current?.kind === chosen.kind) chosen = current
+  show('Starting ' + chosen.name + '…')
+  try {
+    await dockers.start(chosen)
+  } catch (error) {
+    if (ownerChoices().runtime === chosen.kind) ownerChoices().save({ runtime: undefined })
+    return chosen.name + ' did not start. ' + error.message
+  }
+  const name = dockers.contextOf(chosen)
+  if (contexts?.all.includes(name) && contexts.current !== name) useContext(name)
+  for (let second = 0; second < 180; second += 2) {
+    if (await dockerState() === 'running') {
+      localDocker = chosen
+      return undefined
+    }
+    await new Promise(resolve => setTimeout(resolve, 2000))
+  }
+  return chosen.name + ' started, but Docker is not answering yet. Try again in a moment.'
+}
+
+// Once OpenBorg on this computer is open, offers to start its Docker when the owner signs in to the computer, unless
+// that is already so, the owner turned it off in that Docker's settings, or the owner said no here before.
+async function offerStartAtSignIn(parent) {
+  try {
+    if (process.env.DOCKER_HOST) return
+    const docker = localDocker ?? dockers.fromContext((await dockerContexts())?.current, dockers.installed(), process.platform)
+    if (!docker || ownerChoices().declined.includes(docker.kind) || await dockers.signInStart(docker) !== 'unset') return
+    if (parent.isDestroyed()) return
+    const { response } = await dialog.showMessageBox(parent, {
+      type: 'question', noLink: true, defaultId: 0, cancelId: 1,
+      message: 'Start ' + docker.name + ' when you sign in to this computer?',
+      detail: 'OpenBorg on this computer is then ready without starting Docker first. ' + dockers.signInPlace(docker, process.platform),
+      buttons: ['Start at sign-in', 'No'],
+    })
+    if (response !== 0) return ownerChoices().save({ declined: [...ownerChoices().declined, docker.kind] })
+    await dockers.startAtSignIn(docker)
+  } catch (error) {
+    dialog.showErrorBox('Start Docker at sign-in', error.message)
+  }
+}
+
 ipcMain.handle('openborg:connect', async (event, input) => {
   if (!fromLauncher(event) || typeof input !== 'string') throw new Error('Connect from the OpenBorg launcher.')
   let url
@@ -367,13 +450,17 @@ ipcMain.handle('openborg:connect', async (event, input) => {
     await window.loadURL(url.href).catch(async failure => {
       // Nothing listens on this computer. OpenBorg may be installed in Docker and stopped, so start it and open it again.
       if (failure.code !== 'ERR_CONNECTION_REFUSED' || !loopback(url)) throw failure
-      if (!event.sender.isDestroyed()) event.sender.send('openborg:status', 'Starting OpenBorg on this computer…')
+      const show = text => { if (!event.sender.isDestroyed()) event.sender.send('openborg:status', text) }
+      problem = await ensureDocker(show)
+      if (problem) throw failure
+      show('Starting OpenBorg on this computer…')
       problem = await startLocal(url.port || '80') ?? await answering(url.origin)
       if (problem) throw failure
       await window.loadURL(url.href)
     })
     window.show()
     launcher.hide()
+    if (loopback(url)) void offerStartAtSignIn(window)
     return url.origin
   } catch {
     if (!window.isDestroyed()) window.destroy()
@@ -391,7 +478,11 @@ ipcMain.handle('openborg:own', async event => {
   const own = keyStore?.state().own
   // Whether it already runs, so the launcher offers to open it rather than start it.
   const running = !!own && await fetch('http://localhost:' + own.port + '/health', { signal: AbortSignal.timeout(1500) }).then(response => response.ok, () => false)
-  return { keys: count, made: !!own, running, docker: dockerAdvice[await dockerState()] ?? '', problem }
+  const state = await dockerState()
+  // A stopped Docker the app can start does not keep Start OpenBorg from working: the app starts it first.
+  const startable = state === 'stopped' ? startableDocker() : undefined
+  const docker = startable ? 'Docker is not running. The launcher starts ' + startable.name + ' when you start or connect.' : dockerAdvice[state] ?? ''
+  return { keys: count, made: !!own, running, docker, dockerStarts: !!startable, problem }
 })
 
 // The launcher grows and shrinks with what it shows, such as the server form or a note about Docker.
@@ -425,6 +516,8 @@ ipcMain.handle('openborg:start', async event => {
   await serveBridge()
   if (keyProblem) throw new Error(keyProblem)
   const say = text => { if (!event.sender.isDestroyed()) event.sender.send('openborg:status', text) }
+  const stopped = await ensureDocker(say)
+  if (stopped) throw new Error(stopped)
   let own = keys().state().own
   say(own ? 'Starting OpenBorg…' : 'Setting up OpenBorg. The first start downloads it, which takes a few minutes…')
   if (!own) {
@@ -452,6 +545,7 @@ ipcMain.handle('openborg:start', async event => {
     await window.loadURL(url.href)
     window.show()
     launcher.hide()
+    void offerStartAtSignIn(window)
     return url.origin
   } catch (error) {
     if (!window.isDestroyed()) window.destroy()

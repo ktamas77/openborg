@@ -14,16 +14,17 @@ const workspace = 'openborg-workspace-' + id
 function fixture(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), 'openborg-backup-command-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
+  // bash before 4.1, which macOS ships, does not stop at a failed [[ ]] under set -e, so each check exits itself.
   writeFileSync(join(directory, 'docker'), `#!/usr/bin/env bash
 set -eu
 case "$1 $2" in
   'create --name')
-    [[ "$3" == 'openborg-maintenance-lock' ]]
+    [[ "$3" == 'openborg-maintenance-lock' ]] || exit 1
     mkdir "$TEST_DOCKER_DIR/maintenance"
     printf 'fixture-lock\\n'
     ;;
   'rm -v')
-    [[ "$3" == '--' && "$4" == 'fixture-lock' ]]
+    [[ "$3" == '--' && "$4" == 'fixture-lock' ]] || exit 1
     rmdir "$TEST_DOCKER_DIR/maintenance"
     ;;
   'compose ps')
@@ -38,7 +39,7 @@ case "$1 $2" in
   'volume ls') [[ "$TEST_DOCKER_ERROR" != 'list' ]] ;;
   'volume inspect') test -e "$TEST_DOCKER_DIR/$3" ;;
   'volume create')
-    [[ "$TEST_DOCKER_ERROR" != 'create' || "$3" != '${workspace}' ]]
+    [[ "$TEST_DOCKER_ERROR" != 'create' || "$3" != '${workspace}' ]] || exit 1
     if [[ "$TEST_DOCKER_ERROR" == 'block-create' && "$3" == '${home}' ]]; then
       touch "$TEST_DOCKER_DIR/restore-entered"
       until [[ -e "$TEST_DOCKER_DIR/continue" ]]; do sleep 0.02; done

@@ -238,7 +238,7 @@ restore() {
       seen_shared=true
     elif [[ "$file" == *.tar.gz ]] && volume_name "${file%.tar.gz}"; then
       volume=${file%.tar.gz}
-      [[ " ${volumes[*]} " != *" $volume "* ]] || fail "Duplicate volume: $volume"
+      [[ " ${volumes[*]-} " != *" $volume "* ]] || fail "Duplicate volume: $volume"
       docker volume inspect "$volume" >/dev/null 2>&1 && fail "Volume already exists: $volume"
       volumes+=("$volume")
     else
@@ -255,7 +255,7 @@ restore() {
       fail 'The shared folder already has files. Restore needs an empty one.'
   fi
   local restored=()
-  for volume in "${volumes[@]}"; do
+  for volume in ${volumes[@]+"${volumes[@]}"}; do
     if docker volume create "$volume" >/dev/null; then
       restored+=("$volume")
       if docker run --rm -i --network none --read-only --entrypoint tar \
