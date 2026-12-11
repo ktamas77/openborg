@@ -7,6 +7,8 @@ contextBridge.exposeInMainWorld('openborgLauncher', {
   own: () => ipcRenderer.invoke('openborg:own'),
   start: () => ipcRenderer.invoke('openborg:start'),
   vault: () => ipcRenderer.invoke('openborg:vault'),
+  // The height the launcher's content needs, so the window shows all of it.
+  fit: height => ipcRenderer.send('openborg:fit', height),
   changed: look => ipcRenderer.on('openborg:changed', () => look()),
   // What the app is doing while a connection takes longer, such as starting a local OpenBorg.
   progress: show => ipcRenderer.on('openborg:status', (_event, text) => show(String(text))),

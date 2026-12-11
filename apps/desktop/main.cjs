@@ -388,7 +388,17 @@ ipcMain.handle('openborg:own', async event => {
   let count = 0
   let problem = keyProblem
   try { count = keys().list().length } catch (error) { problem = error.message }
-  return { keys: count, made: !!keyStore?.state().own, docker: dockerAdvice[await dockerState()] ?? '', problem }
+  const own = keyStore?.state().own
+  // Whether it already runs, so the launcher offers to open it rather than start it.
+  const running = !!own && await fetch('http://localhost:' + own.port + '/health', { signal: AbortSignal.timeout(1500) }).then(response => response.ok, () => false)
+  return { keys: count, made: !!own, running, docker: dockerAdvice[await dockerState()] ?? '', problem }
+})
+
+// The launcher grows and shrinks with what it shows, such as the server form or a note about Docker.
+ipcMain.on('openborg:fit', (event, height) => {
+  if (!fromLauncher(event) || !Number.isFinite(height)) return
+  const [width] = launcher.getContentSize()
+  launcher.setContentSize(width, Math.min(900, Math.max(400, Math.ceil(height))))
 })
 
 ipcMain.handle('openborg:vault', event => {

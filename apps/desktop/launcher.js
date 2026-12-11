@@ -12,6 +12,9 @@ address.value = saved || 'http://localhost:4080'
 // Someone who connected to a server before sees that form again.
 other.open = !!saved && localStorage.getItem('openborg-last') !== 'own'
 launcher.progress(text => { status.textContent = text })
+// The window takes the height of its content, so nothing is cut off at the bottom.
+const content = document.querySelector('main')
+new ResizeObserver(() => launcher.fit(content.getBoundingClientRect().height)).observe(content)
 const say = error => { status.textContent = String(error.message ?? error).replace(/^.*Error: /, '') }
 
 const update = document.querySelector('#update')
@@ -43,6 +46,7 @@ async function check() {
       needs.hidden = own.keys > 0 && !own.problem
       ready = !own.docker && own.keys > 0 && !own.problem
       start.disabled = busy || !ready
+      start.textContent = own.running ? 'Open OpenBorg' : 'Start OpenBorg'
       return own
     } finally {
       checking = undefined

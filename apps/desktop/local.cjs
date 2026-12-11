@@ -3,19 +3,27 @@
 const { execFile } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
 const { createServer } = require('node:net')
-const { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } = require('node:fs')
+const { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } = require('node:fs')
 const { homedir } = require('node:os')
-const { delimiter, isAbsolute, join } = require('node:path')
+const { delimiter, dirname, isAbsolute, join } = require('node:path')
 
 // A desktop app does not get the shell's PATH, so also look where Docker installs its command.
+const dockerFolders = env => [
+  ...(env.PATH || '').split(delimiter),
+  '/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', join(homedir(), '.docker', 'bin'), join(homedir(), '.orbstack', 'bin'),
+  'C:\\Program Files\\Docker\\Docker\\resources\\bin',
+].filter(Boolean)
 function dockerCommand(env = process.env, platform = process.platform, exists = existsSync) {
   const name = platform === 'win32' ? 'docker.exe' : 'docker'
-  const folders = [
-    ...(env.PATH || '').split(delimiter),
-    '/usr/local/bin', '/opt/homebrew/bin', '/usr/bin', join(homedir(), '.docker', 'bin'), join(homedir(), '.orbstack', 'bin'),
-    'C:\\Program Files\\Docker\\Docker\\resources\\bin',
-  ]
-  return folders.filter(Boolean).map(folder => join(folder, name)).find(path => exists(path))
+  return dockerFolders(env).map(folder => join(folder, name)).find(path => exists(path))
+}
+
+// The PATH Docker runs with. Docker runs helpers by name from it, such as docker-credential-osxkeychain when it pulls
+// an image, and they sit beside the docker command: in those folders, or where its link leads, as with OrbStack.
+function dockerPath(command, env = process.env, real = realpathSync) {
+  let target = command
+  try { target = real(command) } catch {}
+  return [...new Set([...dockerFolders(env), dirname(command), dirname(target)])].join(delimiter)
 }
 
 // What went wrong, from what Docker printed. Compose prints its progress first ("Container … Starting") and the error last.
@@ -49,7 +57,7 @@ function docker(args, timeout = 20_000, env = undefined) {
   const command = dockerCommand()
   if (!command) return Promise.reject(new Error(notFound))
   return new Promise((resolve, reject) => {
-    execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, ...env && { env: { ...process.env, ...env } } }, (error, stdout, stderr) => {
+    execFile(command, args, { timeout, windowsHide: true, maxBuffer: 8 << 20, env: { ...process.env, ...env, PATH: dockerPath(command) } }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout)
       const said = dockerSaid(stderr)
       reject(new Error(said ? 'Docker says: ' + said : 'Docker did not answer.'))
@@ -250,4 +258,4 @@ async function startOwn(own, { folder, files, env }, run = docker) {
   }
 }
 
-module.exports = { freePort, newOwn, ownCompose, ownEnv, startOwn, dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { dockerPath, freePort, newOwn, ownCompose, ownEnv, startOwn, dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

@@ -90,8 +90,11 @@ test('the launcher shows the Docker note only when Docker does not answer, and a
   try { version = execFileSync('docker', ['info', '--format', '{{.ServerVersion}}'], { encoding: 'utf8', timeout: 8000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch {}
   assert.equal(await launcher.locator('#docker').isVisible(), !version, 'Docker ' + (version || 'does not answer'))
   assert.equal(await launcher.getByRole('button', { name: 'Start OpenBorg', exact: true }).isDisabled(), true)
-  // The address form waits under its link.
+  // The address form waits under its link, and the window grows to show all of it.
   assert.equal(await launcher.getByLabel('Server address').isVisible(), false)
+  await launcher.getByText('Connect to another server…', { exact: true }).click()
+  await launcher.waitForFunction(() => document.querySelector('footer').getBoundingClientRect().bottom <= window.innerHeight)
+  assert.ok(await launcher.getByRole('button', { name: 'Connect', exact: true }).isVisible())
 })
 
 test('Start OpenBorg makes an OpenBorg on this computer, without a .env file or password, and opens it again next time', {
@@ -101,7 +104,8 @@ test('Start OpenBorg makes an OpenBorg on this computer, without a .env file or 
   const profile = await mkdtemp(join(tmpdir(), 'openborg-desktop-'))
   const installer = process.env.OPENBORG_TEST_DESKTOP_PATH
   // The app's own key port may be held by an OpenBorg desktop app on this computer, so the test uses another.
-  const env = { ...process.env, XDG_CONFIG_HOME: profile, OPENBORG_DESKTOP_PROJECT: project, OPENBORG_DESKTOP_KEY_PORT: '4071' }
+  // An app opened from the Finder or a desktop menu gets the system's short PATH, not the shell's.
+  const env = { ...process.env, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', XDG_CONFIG_HOME: profile, OPENBORG_DESKTOP_PROJECT: project, OPENBORG_DESKTOP_KEY_PORT: '4071' }
   const launch = () => _electron.launch({
     executablePath: installer || requireDesktop('electron'),
     args: [...(installer ? [] : [fileURLToPath(desktop)]), '--user-data-dir=' + profile], env, chromiumSandbox: true,
@@ -146,6 +150,10 @@ test('Start OpenBorg makes an OpenBorg on this computer, without a .env file or 
   assert.deepEqual((await readdir(folder)).sort(), ['compose.images.yml', 'docker-compose.yml'])
   const running = execFileSync('docker', ['compose', '-p', project, 'ps', '--format', '{{.Service}}'], { encoding: 'utf8' }).split(/\s+/).filter(Boolean).sort()
   assert.deepEqual(running, ['api', 'db', 'dispatcher', 'egress', 'runtime'])
+
+  // While it runs, the launcher offers to open it.
+  await page.close()
+  await launcher.getByRole('button', { name: 'Open OpenBorg', exact: true }).waitFor()
 
   // Opening the app again opens the same OpenBorg again, signed in.
   await electron.close()

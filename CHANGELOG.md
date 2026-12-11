@@ -2,6 +2,14 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.31.2
+
+2026-12-11
+
+- **Start OpenBorg** works when the app is opened from the Finder with Docker's macOS keychain credential store. Docker could not find `docker-credential-osxkeychain` on the app's short `PATH` and stopped the image download. The app now runs Docker with its usual folders and the folder the `docker` command links to, as with OrbStack.
+- The button says **Open OpenBorg** while the app's OpenBorg runs.
+- The launcher window takes the height of its content, so the server form and notes are never cut off.
+
 ## 1.31.1
 
 2026-12-11 · [Release v1.31.1](https://github.com/ktamas77/openborg/releases/tag/v1.31.1)

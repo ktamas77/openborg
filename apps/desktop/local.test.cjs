@@ -224,3 +224,15 @@ test('desktop makes its own OpenBorg with fresh secrets, and starts it from its 
     server.close()
   }
 })
+
+test('desktop runs Docker with a PATH that finds its helpers, as when the app is opened from the Finder', () => {
+  const { dockerPath } = require('./local.cjs')
+  const { delimiter } = require('node:path')
+  // OrbStack links /usr/local/bin/docker into its app, beside docker-credential-osxkeychain.
+  const orbstack = '/Applications/OrbStack.app/Contents/MacOS/xbin'
+  const folders = dockerPath('/usr/local/bin/docker', { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' }, () => orbstack + '/docker').split(delimiter)
+  for (const folder of ['/usr/bin', '/usr/local/bin', '/opt/homebrew/bin', orbstack]) assert.ok(folders.includes(folder), folder)
+  assert.equal(new Set(folders).size, folders.length)
+  // A command that is not a link still works.
+  assert.ok(dockerPath('/custom/docker', { PATH: '' }, () => { throw new Error('ENOENT') }).split(delimiter).includes('/custom'))
+})
