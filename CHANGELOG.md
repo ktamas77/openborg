@@ -4,7 +4,7 @@ Every version of OpenBorg, newest first, with the day it reached `main`. A versi
 
 ## 1.31.1
 
-2026-12-11
+2026-12-11 · [Release v1.31.1](https://github.com/ktamas77/openborg/releases/tag/v1.31.1)
 
 - The release of 1.31.0, with the same features. Its tag was pushed, but no release was published, because a launcher test expected Docker to answer on GitHub's Windows runners. The test now expects the Docker note exactly when Docker on the test machine does not answer.
 
