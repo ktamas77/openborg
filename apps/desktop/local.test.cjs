@@ -14,7 +14,7 @@ const installed = [container('openborg-demo', '4090'), container('openborg', '40
 test('desktop finds the Docker command outside the PATH a desktop app gets', () => {
   const homebrew = join('/opt/homebrew/bin', 'docker')
   assert.equal(dockerCommand({ PATH: '/usr/sbin' }, 'darwin', path => path === homebrew), homebrew)
-  assert.equal(dockerCommand({ PATH: '/custom' }, 'linux', path => path === join('/custom', 'docker')), join('/custom', 'docker'))
+  assert.equal(dockerCommand({ PATH: '/custom' }, 'linux', path => path === '/custom/docker'), '/custom/docker')
   assert.equal(dockerCommand({}, 'linux', () => false), undefined)
 })
 

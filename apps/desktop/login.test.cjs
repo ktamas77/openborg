@@ -2,7 +2,6 @@
 
 const assert = require('node:assert/strict')
 const { test } = require('node:test')
-const { join } = require('node:path')
 const { loginItem, startedHidden } = require('./login.cjs')
 
 test('on Linux the app starts at login through an XDG autostart entry', () => {
@@ -15,9 +14,9 @@ test('on Linux the app starts at login through an XDG autostart entry', () => {
   const login = loginItem({ app, platform: 'linux', env: { XDG_CONFIG_HOME: '/home/owner/.config' }, files: fake })
   assert.equal(login.enabled(), false)
   login.set(true)
-  const entry = files.get(join('/home/owner/.config', 'autostart', 'openborg-desktop.desktop'))
+  const entry = files.get('/home/owner/.config/autostart/openborg-desktop.desktop')
   assert.match(entry, /^\[Desktop Entry\]\nType=Application\nName=OpenBorg\n/)
-  assert.match(entry, /^Exec="\/opt\/OpenBorg\/openborg \\"desktop\\"" --hidden$/m)
+  assert.match(entry, /^Exec="\/opt\/OpenBorg\/openborg \\"desktop\\"" "--hidden"$/m)
   assert.equal(login.enabled(), true)
   login.set(false)
   assert.equal(login.enabled(), false)

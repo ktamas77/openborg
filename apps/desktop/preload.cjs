@@ -3,7 +3,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('openborgLauncher', {
   connect: address => ipcRenderer.invoke('openborg:connect', address),
-  // The app's own OpenBorg: how many model keys it has, whether it was made, and what keeps Docker from running it.
+  // The app's own OpenBorg: how many model keys it has, whether it was made, and what keeps Docker from running it,
+  // or, with dockerStarts, the stopped Docker the app starts first.
   own: () => ipcRenderer.invoke('openborg:own'),
   start: () => ipcRenderer.invoke('openborg:start'),
   vault: () => ipcRenderer.invoke('openborg:vault'),

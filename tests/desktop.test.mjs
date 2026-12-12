@@ -269,6 +269,78 @@ test('the desktop client starts a stopped local OpenBorg when it connects', {
   await assert.rejects(page.evaluate(() => window.openborgDesktop.signInLocally()), /Sign in from OpenBorg on this computer/)
 })
 
+test('the launcher starts the Docker the owner chooses, then the stopped local OpenBorg, and offers to start that Docker at sign-in', {
+  timeout: 120_000, skip: process.platform === 'win32' && 'The stand-in Docker and Colima are shell scripts',
+}, async t => {
+  // A stand-in docker command whose engine answers once the stand-in colima has started it, and only through the colima
+  // context, which Colima creates on its first start, as it does for real. It records each call with the context it
+  // ran in, and knows one stopped OpenBorg, published on `port`.
+  const bin = await mkdtemp(join(tmpdir(), 'openborg-docker-start-'))
+  const port = await new Promise(resolve => { const probe = createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)) }) })
+  const server = createServer((request, response) => response.end(request.url === '/health' ? 'ok' : '<!doctype html><title>OpenBorg</title><h1>Stand-in OpenBorg</h1>'))
+  t.after(async () => {
+    server.close()
+    await rm(bin, { recursive: true, force: true })
+  })
+  const container = JSON.stringify([{ Config: { Labels: { 'com.docker.compose.project': 'openborg-docker-start' } }, HostConfig: { PortBindings: { '4080/tcp': [{ HostPort: String(port) }] } } }])
+  await writeFile(join(bin, 'docker'), `#!/bin/sh
+here=$(dirname "$0")
+echo "\${DOCKER_CONTEXT:-current} $*" >> "$here/docker-calls"
+case "$1" in
+  info) [ -e "$here/up" ] && [ "$DOCKER_CONTEXT" = colima ] && echo 27.0.0 && exit 0
+    echo 'Cannot connect to the Docker daemon at unix:///nonexistent/docker.sock. Is the docker daemon running?' >&2; exit 1 ;;
+  context) if [ "$2" = ls ]; then echo default; if [ -e "$here/up" ]; then echo colima; fi; else echo default; fi ;;
+  ps) if [ "$2" = -aq ]; then echo stand-in-api; else printf 'api\\t\\ndb\\t\\n'; fi ;;
+  inspect) echo '${container}' ;;
+  compose) touch "$here/compose-started" ;;
+  *) echo "unexpected: $*" >&2; exit 1 ;;
+esac
+`, { mode: 0o755 })
+  await writeFile(join(bin, 'colima'), '#!/bin/sh\necho "$*" >> "$(dirname "$0")/colima-calls"\ntouch "$(dirname "$0")/up"\n', { mode: 0o755 })
+
+  const { electron, launcher, profile } = await openLauncher(t, { PATH: bin + ':' + process.env.PATH, DOCKER_HOST: '', OPENBORG_DESKTOP_KEY_PORT: '4071' })
+  // Two Dockers are installed, whatever this computer has, and the owner picks Colima and says yes to sign-in. The app
+  // starts Colima for real; reading and writing the computer's sign-in settings is the unit tests' part.
+  await electron.evaluate(({ app, dialog }, { colima, answers }) => {
+    const dockers = process.mainModule.require('node:module').createRequire(app.getAppPath() + '/')('./docker-runtime.cjs')
+    const seen = globalThis.dockerTest = { asked: [], signIn: [] }
+    dockers.installed = () => [
+      { kind: 'orbstack', name: 'OrbStack', app: '/nonexistent/OrbStack.app' },
+      { kind: 'colima', name: 'Colima', command: colima, profile: 'default' },
+    ]
+    dockers.signInStart = async () => 'unset'
+    dockers.startAtSignIn = async docker => { seen.signIn.push(docker.kind) }
+    dialog.showMessageBox = async (...given) => {
+      const options = given.at(-1)
+      seen.asked.push({ message: options.message, buttons: options.buttons })
+      return { response: options.buttons.indexOf(answers[options.message]), checkboxChecked: true }
+    }
+  }, { colima: join(bin, 'colima'), answers: { 'Which Docker should run OpenBorg?': 'Colima', 'Start Colima when you sign in to this computer?': 'Start at sign-in' } })
+
+  const opening = electron.waitForEvent('window')
+  await fillServer(launcher, 'http://localhost:' + port)
+  await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
+  // OpenBorg answers once Compose has started it.
+  await waitFor(() => readFile(join(bin, 'compose-started')).then(() => true, () => false), 'Compose to start OpenBorg', 60_000)
+  server.listen(port, '127.0.0.1')
+  const page = await opening
+  await page.getByRole('heading', { name: 'Stand-in OpenBorg' }).waitFor({ timeout: 60_000 })
+  const seen = () => electron.evaluate(() => globalThis.dockerTest)
+  await waitFor(async () => (await seen()).signIn.length, 'the sign-in offer', 15_000)
+
+  assert.deepEqual((await seen()).asked, [
+    { message: 'Which Docker should run OpenBorg?', buttons: ['OrbStack', 'Colima', 'Cancel'] },
+    { message: 'Start Colima when you sign in to this computer?', buttons: ['Start at sign-in', 'No'] },
+  ])
+  assert.deepEqual((await seen()).signIn, ['colima'])
+  assert.equal(await readFile(join(bin, 'colima-calls'), 'utf8'), 'start\n')
+  // Once Colima runs, the app uses its context, and Compose starts the stopped OpenBorg's own services there.
+  const calls = (await readFile(join(bin, 'docker-calls'), 'utf8')).trim().split('\n')
+  assert.ok(calls.includes('colima compose -p openborg-docker-start start api db'), calls.join('\n'))
+  // Always start this one: the choice is kept for next time.
+  assert.equal(JSON.parse(await readFile(join(profile, 'docker.json'), 'utf8')).runtime, 'colima')
+})
+
 test('the desktop app connects no OpenBorg when another program holds the port for its keys', { timeout: 60_000 }, async t => {
   const squatter = createServer((_request, response) => response.end())
   await new Promise((resolve, reject) => squatter.once('error', reject).listen(4070, '127.0.0.1', resolve))

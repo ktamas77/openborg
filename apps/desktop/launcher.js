@@ -44,7 +44,7 @@ async function check() {
       const needs = document.querySelector('#needs-key')
       needs.textContent = own.problem || 'Add a model key in the Key vault to start.'
       needs.hidden = own.keys > 0 && !own.problem
-      ready = !own.docker && own.keys > 0 && !own.problem
+      ready = (!own.docker || own.dockerStarts) && own.keys > 0 && !own.problem
       start.disabled = busy || !ready
       start.textContent = own.running ? 'Open OpenBorg' : 'Start OpenBorg'
       return own
