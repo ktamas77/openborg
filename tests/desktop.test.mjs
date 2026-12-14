@@ -17,12 +17,15 @@ const origin = process.env.OPENBORG_ORIGIN ?? 'http://localhost:4080'
 // The deployment's Compose files: COMPOSE_FILE when it names them, as it does for a second local stack.
 const composeFiles = process.env.COMPOSE_FILE ? [] : ['-f', 'docker-compose.yml', '-f', 'tests/compose.yml']
 
-// Starts the desktop app with its own profile.
-async function openLauncher(t, env = {}) {
+// Starts the desktop app with its own profile. Quitting leaves the local OpenBorg running unless a test asks otherwise:
+// the question would wait for an answer nobody gives.
+async function openLauncher(t, env = {}, { onQuit = 'nothing' } = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'openborg-desktop-'))
+  if (onQuit !== 'ask') await writeFile(join(profile, 'quit.json'), JSON.stringify({ onQuit }))
   let electron
+  let closed = false
   t.after(async () => {
-    await electron?.close()
+    if (!closed) await electron?.close()
     await rm(profile, { recursive: true, force: true })
   })
   const installer = process.env.OPENBORG_TEST_DESKTOP_PATH
@@ -33,6 +36,7 @@ async function openLauncher(t, env = {}) {
     env: { ...process.env, XDG_CONFIG_HOME: profile, ...env },
     chromiumSandbox: true,
   })
+  electron.once('close', () => { closed = true })
   return { electron, launcher: await electron.firstWindow(), profile }
 }
 
@@ -43,8 +47,8 @@ async function fillServer(launcher, address) {
 }
 
 // Starts the desktop app, connects to the server, and signs in.
-async function openWorkspace(t, { withEnvPassword = false } = {}) {
-  const { electron, launcher } = await openLauncher(t)
+async function openWorkspace(t, { withEnvPassword = false, onQuit } = {}) {
+  const { electron, launcher, profile } = await openLauncher(t, {}, { onQuit })
   await fillServer(launcher, origin)
   const opening = electron.waitForEvent('window')
   await launcher.getByRole('button', { name: 'Connect', exact: true }).click()
@@ -59,7 +63,7 @@ async function openWorkspace(t, { withEnvPassword = false } = {}) {
     assert.equal((await signingIn).status(), 200, 'Owner sign-in')
   }
   await page.getByLabel('Owner password').waitFor({ state: 'hidden' })
-  return { electron, page }
+  return { electron, page, profile }
 }
 
 test('the launcher names itself and says when Docker cannot run OpenBorg on this computer', async t => {
@@ -267,6 +271,46 @@ test('the desktop client starts a stopped local OpenBorg when it connects', {
   await page.evaluate(() => history.pushState(null, '', '/'))
   assert.equal(await page.evaluate(() => window.openborgDesktop.localPassword()), undefined)
   await assert.rejects(page.evaluate(() => window.openborgDesktop.signInLocally()), /Sign in from OpenBorg on this computer/)
+})
+
+test('quitting asks what to do with the local OpenBorg, stops its agents’ computers, and remembers the choice', {
+  timeout: 180_000, skip: !process.env.OPENBORG_TEST_LOCAL_START && 'Set OPENBORG_TEST_LOCAL_START=1 where the deployment runs in local Docker',
+}, async t => {
+  const owner = ownerClient(origin)
+  await owner.login()
+  const agent = await owner.request('/api/agents', { name: 'Quit ' + Date.now() }, 201)
+  const computer = '/api/agents/' + agent.id + '/computer'
+  t.after(() => owner.request(computer, { action: 'stop' }).catch(() => {}))
+  await owner.request(computer, { action: 'start' })
+  await waitFor(async () => (await owner.request(computer)).status === 'running', 'the computer to start', 120_000)
+
+  const { electron, profile } = await openWorkspace(t, { withEnvPassword: true, onQuit: 'ask' })
+  // The owner answers the question: stop the computers, and remember it. The question names the server it is about.
+  await electron.evaluate(({ dialog }) => {
+    globalThis.quitQuestions = []
+    dialog.showMessageBox = async (...args) => {
+      const options = args.at(-1)
+      globalThis.quitQuestions.push({ message: options.message, buttons: options.buttons, checkbox: options.checkboxLabel, detail: options.detail })
+      return { response: 0, checkboxChecked: true }
+    }
+  })
+  const quitting = electron.waitForEvent('close')
+  // The question is read before the app goes away.
+  const question = electron.evaluate(() => new Promise(done => {
+    const check = () => globalThis.quitQuestions.length ? done(globalThis.quitQuestions[0]) : setTimeout(check, 50)
+    check()
+  })).catch(() => undefined)
+  await electron.evaluate(({ app }) => { setTimeout(() => app.quit(), 0) })
+  const asked = await question
+  await quitting
+  assert.ok(asked, 'The app asked before it quit')
+  assert.equal(asked.message, 'Stop OpenBorg on this computer as you quit?')
+  assert.deepEqual(asked.buttons, ['Stop agents’ computers', 'Stop OpenBorg', 'Keep running', 'Cancel'])
+  assert.equal(asked.checkbox, 'Remember my choice')
+  assert.match(asked.detail, new RegExp('localhost:' + new URL(origin).port))
+  assert.equal((await owner.request(computer)).status, 'stopped', 'The agent’s computer stopped as the app quit')
+  assert.equal((await fetch(origin + '/health')).status, 200, 'OpenBorg itself keeps running')
+  assert.deepEqual(JSON.parse(await readFile(join(profile, 'quit.json'), 'utf8')), { onQuit: 'computers' })
 })
 
 test('the desktop app connects no OpenBorg when another program holds the port for its keys', { timeout: 60_000 }, async t => {

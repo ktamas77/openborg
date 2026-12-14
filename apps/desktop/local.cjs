@@ -258,4 +258,4 @@ async function startOwn(own, { folder, files, env }, run = docker) {
   }
 }
 
-module.exports = { dockerPath, freePort, newOwn, ownCompose, ownEnv, startOwn, dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }
+module.exports = { docker, dockerPath, freePort, newOwn, ownCompose, ownEnv, startOwn, dockerAdvice, dockerState, answering, applyEnv, changeEnv, dockerBridge, writeEnv, localInstall, composeFiles, coreServices, dockerCommand, dockerSaid, localPassword, localProject, startLocal }

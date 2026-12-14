@@ -152,6 +152,8 @@ Since 1.26.0 the desktop app keeps the keys, lets the owner choose one per agent
 
 Owner decision 2026-12-11: the desktop app is the easy way to run OpenBorg locally. Since 1.31.0 its launcher's **Start OpenBorg** makes and runs an OpenBorg in Docker with no `.env` file, address or password, keeps its secrets with the model keys, and keeps agents' computers on. Installing with Docker or from source keeps the `.env` file and every setting for those who want them.
 
+Since 1.32.0 quitting the app asks whether to stop the local OpenBorg's agent computers, the whole OpenBorg, or nothing, and can remember the answer; `tests/desktop.test.mjs` answers the question in the installed `.deb` and checks that the computer stopped and OpenBorg kept running.
+
 **Evidence so far:** `tests/desktop.test.mjs` adds a key in the app, moves an installation's keys, chooses the key in the workspace and runs a task through the app, then gives the keys back. CI runs it on Linux against the installed `.deb`. It also checks the usage log, stops a task at a key's daily limit, refuses a change that Touch ID denies (macOS, with the prompt stubbed), and runs a compatible model fixture on the host through the app with every window closed, and turns **Open at login** on and off. On 2026-12-10 it passed on macOS with OrbStack, including a live run with a real Anthropic key that completed through the app.
 
 ## Native iOS and Android apps

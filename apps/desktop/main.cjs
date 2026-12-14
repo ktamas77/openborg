@@ -11,6 +11,7 @@ const { answering, changeEnv, dockerAdvice, dockerBridge, dockerState, freePort,
 const { loginItem, startedHidden } = require('./login.cjs')
 const { externalLink, loopback, parseServer, sameOrigin } = require('./server.cjs')
 const { updateLabel, watchUpdates } = require('./update.cjs')
+const { localPorts, onQuit, quitChoice, quitChoices, quitLabels, runningPorts } = require('./quit.cjs')
 const { checkDownload, releaseFolder } = require('./update-signature.cjs')
 
 app.enableSandbox()
@@ -50,10 +51,62 @@ function updateTray() {
     { label: 'Open OpenBorg', click: showWindow },
     { label: 'Key vault…', click: openKeys },
     { label: 'Open at login', type: 'checkbox', checked: login.enabled(), click: item => { login.set(item.checked); updateTray() } },
+    quitMenu(),
     { type: 'separator' },
     { label: 'Quit OpenBorg', role: 'quit' },
   ]))
 }
+
+// The owner's choice for quitting, which the menus can change.
+let quitSetting
+const quitting = () => quitSetting ??= quitChoice(join(app.getPath('userData'), 'quit.json'))
+function quitMenu() {
+  return { id: 'on-quit', label: 'When quitting', submenu: quitChoices.map(choice => ({
+    label: quitLabels[choice], type: 'radio', checked: quitting().get() === choice,
+    click: () => { quitting().set(choice); refreshMenus() },
+  })) }
+}
+const refreshMenus = () => {
+  updateTray()
+  if (updates) showUpdate(updates.state())
+}
+
+// What to do with the OpenBorgs on this computer that run, when the owner quits. Asks unless the owner chose before.
+// Resolves to false when the owner would rather not quit.
+async function stopOnQuit() {
+  const own = keyStore?.state().own
+  const ports = await runningPorts(localPorts({ own, installation: keyStore?.state().installation, workspace: workspace && !workspace.isDestroyed() ? workspaceServer : undefined }))
+  if (!ports.length) return true
+  let choice = quitting().get()
+  if (choice === 'ask') {
+    const where = ports.map(port => 'localhost:' + port).join(', ')
+    const options = [quitLabels.computers, quitLabels.openborg, quitLabels.nothing, 'Cancel']
+    const { response, checkboxChecked } = await dialog.showMessageBox({
+      type: 'question', noLink: true, defaultId: 0, cancelId: 3, buttons: options, checkboxLabel: 'Remember my choice',
+      message: 'Stop OpenBorg on this computer as you quit?',
+      detail: 'OpenBorg at ' + where + ' keeps running after the app quits. ' + quitLabels.computers + ' frees the memory of their desktops and browsers; a computer that runs a task keeps running, and a computer starts again when a routine, Slack or MCP needs it. ' + quitLabels.openborg + ' also stops routines, Slack and MCP, and ends running tasks, until OpenBorg starts again. Files and browser sign-ins stay. Change this later under When quitting.',
+    })
+    if (response === 3) return false
+    choice = quitChoices[response + 1]
+    if (checkboxChecked) quitting().set(choice)
+  }
+  if (choice === 'nothing') return true
+  for (const window of BrowserWindow.getAllWindows()) window.hide()
+  const notes = await onQuit(choice, ports, { ownPort: own?.port && String(own.port), ownPassword: own?.secrets.OPENBORG_PASSWORD })
+  if (notes.length) await dialog.showMessageBox({ type: 'warning', noLink: true, message: 'OpenBorg did not stop everything', detail: notes.join('\n'), buttons: ['Quit'] })
+  return true
+}
+
+let quitAsked = false
+app.on('before-quit', event => {
+  if (quitAsked) return
+  event.preventDefault()
+  quitAsked = true
+  stopOnQuit().then(quit => {
+    if (quit) app.quit()
+    else quitAsked = false
+  }, () => app.quit())
+})
 
 function showWindow() {
   const open = [workspace, launcher].find(window => window && !window.isDestroyed())
@@ -225,12 +278,12 @@ function showUpdate(state) {
   const modelKeys = { id: 'model-keys', label: 'Key vault…', click: openKeys }
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ label: 'OpenBorg', submenu: [
-      { role: 'about', label: 'About OpenBorg' }, update, { type: 'separator' }, modelKeys, { type: 'separator' }, { role: 'services' }, { type: 'separator' },
+      { role: 'about', label: 'About OpenBorg' }, update, { type: 'separator' }, modelKeys, quitMenu(), { type: 'separator' }, { role: 'services' }, { type: 'separator' },
       { role: 'hide', label: 'Hide OpenBorg' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' },
       { role: 'quit', label: 'Quit OpenBorg' },
     ] }] : []),
     { role: 'fileMenu' }, { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' },
-    ...(mac ? [] : [{ label: 'Help', submenu: [modelKeys, update] }]),
+    ...(mac ? [] : [{ label: 'Help', submenu: [modelKeys, quitMenu(), update] }]),
   ]))
   if (launcher && !launcher.isDestroyed()) {
     launcher.webContents.send('openborg:update', { label: update.label, busy: !update.enabled, version: app.getVersion() })
@@ -461,8 +514,15 @@ ipcMain.handle('openborg:start', async event => {
 
 app.whenReady().then(() => {
   // A copy that runs from source has no release to compare with, and its updater answers that it does not update.
+  // Installing an update restarts the app, and the agents keep running through it, as the update says.
+  const updater = require('electron-updater').autoUpdater
+  const install = updater.quitAndInstall.bind(updater)
+  updater.quitAndInstall = (...options) => {
+    quitAsked = true
+    return install(...options)
+  }
   updates = watchUpdates({
-    updater: require('electron-updater').autoUpdater, version: app.getVersion(),
+    updater, version: app.getVersion(),
     dialog: askAboutUpdate, notify: notifyAboutUpdate, open: address => shell.openExternal(address), show: showUpdate,
     verify: ({ downloadedFile, version }) => checkDownload({
       file: downloadedFile, version, fetch: net.fetch, publicKey: readFileSync(join(__dirname, 'update-key.pem')),

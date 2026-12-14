@@ -2,6 +2,12 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.32.0
+
+2026-12-14
+
+- When you quit the desktop app while an OpenBorg on this computer runs, it asks what to do with it: **Stop agents’ computers** frees their memory and leaves OpenBorg running for routines, Slack and MCP, **Stop OpenBorg** stops all of it, and **Keep running** changes nothing. **Remember my choice** keeps the answer, and **When quitting** in the tray and the app menu changes it. A computer that runs a task or is under your control keeps running. A server elsewhere is never touched, and installing an update does not ask.
+
 ## 1.31.2
 
 2026-12-11 · [Release v1.31.2](https://github.com/ktamas77/openborg/releases/tag/v1.31.2)
