@@ -11,7 +11,7 @@ import { fileFolder, maxWorkspaceBytes, maxWorkspaceRequest, sharedAccess, share
 import { clipboardLimit, clipboardRequest, clipboardText } from '../control/clipboard.ts'
 import { failureText, logChanged, logCleared, logService, sparing, systemLog } from '../control/system-log.ts'
 import { openborgVersion } from '../control/version.ts'
-import { computerLimits, memoryRange, stillFull, usageFrom, withMemory, type Sample, type Usage } from '../control/computer-usage.ts'
+import { budgetText, computerLimits, computersBudget, fitsBudget, memoryRange, stillFull, usageFrom, withMemory, type Sample, type Usage } from '../control/computer-usage.ts'
 
 // Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
 // When OpenBorg stops, its computers stop with it, so none keeps using the host's processors and memory unseen.
@@ -26,6 +26,7 @@ if (Object.values(tokens).some(value => !value || value.length < 32) || tokens.o
 const egress = process.env.EGRESS_CONTAINER ?? 'openborg-egress'
 const image = process.env.AGENT_IMAGE ?? 'openborg-agent:local'
 const limits = computerLimits(process.env)
+const budget = computersBudget(process.env, limits)
 const seccomp = JSON.stringify(JSON.parse(readFileSync(new URL('../../infrastructure/agent-image/chromium-seccomp.json', import.meta.url), 'utf8')))
 const workspace = '/workspace'
 const desk = 'borgdesk'
@@ -315,10 +316,17 @@ function computerShared(mounts: { Destination: string; RW: boolean }[] | undefin
 // Docker changes these limits on a computer as it is, so a new setting needs no new computer. Less memory waits
 // until the computer is stopped: taken from a running one, it can end the browser and the pages open in it.
 // Answers whether the computer still waits for its setting.
+// More memory for a running computer waits too when it would take all computers past their budget.
 async function applyLimits(id: string, current: { State: { Running: boolean }; HostConfig: { Memory?: number; NanoCpus?: number } }, wanted: typeof limits) {
   if (current.HostConfig.Memory === wanted.Memory && current.HostConfig.NanoCpus === wanted.NanoCpus) return false
   if (current.State.Running && wanted.Memory < (current.HostConfig.Memory ?? 0)) return true
-  await computer(id).update(wanted)
+  if (current.State.Running && wanted.Memory > (current.HostConfig.Memory ?? 0)) {
+    if (!await admitted(async () => {
+      if (!fitsBudget(budget, (await runningMemory(id)).bytes, wanted.Memory)) return false
+      await computer(id).update(wanted)
+      return true
+    })) return true
+  } else await computer(id).update(wanted)
   // A reading from the moment before is shown with the new limit, so the workspace does not say almost full once more.
   const last = readings.get('openborg-agent-' + id)
   if (last) last.usage.memoryLimit = wanted.Memory
@@ -335,6 +343,40 @@ async function stopComputers() {
 }
 
 const project = process.env.OPENBORG_COMPOSE_PROJECT ?? 'openborg'
+
+// The memory limits of this installation's running computers other than the given agent's, and how many they are. A
+// computer that Docker is starting again after a failure holds its memory as well.
+async function runningMemory(except: string) {
+  const running = (await docker.listContainers({ all: true, filters: { label: ['org.openborg.agent'], status: ['running', 'restarting'] } }))
+    .filter(item => (item.Labels['org.openborg.installation'] ?? item.Labels['com.docker.compose.project']) === project
+      && item.Labels['org.openborg.agent'] !== except)
+  const limits = await Promise.all(running.map(async item => (await docker.getContainer(item.Id).inspect()).HostConfig.Memory ?? 0))
+  return { bytes: limits.reduce((sum, bytes) => sum + bytes, 0), computers: running.length }
+}
+// One computer at a time is weighed against the budget and started, so two that each fit alone cannot both start.
+let admission: Promise<unknown> = Promise.resolve()
+function admitted<T>(step: () => Promise<T>): Promise<T> {
+  const turn = admission.then(step)
+  admission = turn.catch(() => {})
+  return turn
+}
+// Starts a stopped computer when it fits next to the running ones. One that does not fit is refused with what is
+// running and what the budget is, and is written to the system log once for each change of what is running.
+const startWithin = (id: string, memory: number) => admitted(async () => {
+  if (budget !== undefined) {
+    const { bytes, computers } = await runningMemory(id)
+    if (!fitsBudget(budget, bytes, memory)) {
+      if (logChanged('computers:budget', id + ' ' + bytes)) {
+        systemLog('warn', 'computer.memory-budget', {
+          agent: id, megabytes: memory / 2 ** 20, running: computers, used: bytes / 2 ** 20, budget: budget / 2 ** 20,
+        })
+      }
+      throw new Refused(507, budgetText(budget, bytes, computers, memory))
+    }
+    logCleared('computers:budget')
+  }
+  await computer(id).start()
+})
 
 // A computer restarts by itself when its desktop fails, such as when its browser runs out of memory. It does not
 // come back when Docker or the host restarts, so only OpenBorg starts it.
@@ -385,7 +427,7 @@ async function start(id: string, resolution: string, profile: string, shared: Sh
       },
     })
   }
-  await computer(id).start()
+  await startWithin(id, wanted.Memory)
 }
 
 app.addHook('onRequest', async (request, reply) => {
@@ -399,7 +441,7 @@ app.addHook('onRequest', async (request, reply) => {
     return reply.code(401).send({ error: 'Unauthorized' })
   }
 })
-class FolderRefused extends Error {
+class Refused extends Error {
   status: number
   constructor(status: number, message: string) {
     super(message)
@@ -408,7 +450,7 @@ class FolderRefused extends Error {
 }
 app.setErrorHandler((error, request, reply) => {
   if (error instanceof z.ZodError) return reply.code(400).send({ error: 'Invalid runtime request' })
-  if (error instanceof FolderRefused) return reply.code(error.status).send({ error: error.message })
+  if (error instanceof Refused) return reply.code(error.status).send({ error: error.message })
   // What Docker said is the reason a computer did not start or stop. The owner's page only learns that it failed.
   systemLog('error', 'request.failed', {
     method: request.method, route: request.routeOptions.url, agent: (request.params as { id?: string }).id, message: failureText(error),
@@ -438,7 +480,8 @@ app.post('/usage', async request => {
   ])
   const running = new Set(computers.map(item => item.Labels['org.openborg.agent']))
   return {
-    host: { cpus: info.NCPU, memory: info.MemTotal },
+    // budget is what all running computers may have together, when the operator set it.
+    host: { cpus: info.NCPU, memory: info.MemTotal, budget },
     agents: await Promise.all(agents.filter(id => running.has(id)).map(async id => ({ id, ...await computerUsage(id), restarted: restarted.get(id) }))),
     // A computer made from an image that Compose built carries the project's label too, and is not a service.
     services: (await Promise.all(services.filter(item => !item.Labels['org.openborg.agent']).map(async item => ({
@@ -446,8 +489,11 @@ app.post('/usage', async request => {
     })))).sort((a, b) => a.name.localeCompare(b.name)),
   }
 })
-// What every computer gets unless the owner chose an amount for its agent, and what Docker has for all of them.
-app.get('/memory', async () => ({ standard: limits.Memory / 2 ** 20, host: Math.floor((await docker.info()).MemTotal / 2 ** 20) }))
+// What every computer gets unless the owner chose an amount for its agent, what Docker has for all of them, and what
+// all running computers may have together when the operator set that.
+app.get('/memory', async () => ({
+  standard: limits.Memory / 2 ** 20, host: Math.floor((await docker.info()).MemTotal / 2 ** 20), budget: budget && budget / 2 ** 20,
+}))
 // The owner chose how much memory this agent's computer gets, or went back to what every computer gets. A computer
 // that exists gets it now, so one that is almost full has room without starting again. One that is being started
 // or stopped at this moment gets it the next time it starts, as does a running one that is to get less.
@@ -522,8 +568,8 @@ async function folderPath(id: string, query: unknown, writing = false) {
   if (folder === 'workspace') return workspace
   const access = computerShared((await computer(id).inspect()).Mounts)
   // The agent may have the folder, or the API would not have asked. Its computer was started without it.
-  if (access === 'off') throw new FolderRefused(409, 'Restart the computer to give it the shared folder')
-  if (writing && access !== 'write') throw new FolderRefused(403, 'This agent can read the shared folder but not change it')
+  if (access === 'off') throw new Refused(409, 'Restart the computer to give it the shared folder')
+  if (writing && access !== 'write') throw new Refused(403, 'This agent can read the shared folder but not change it')
   return sharedFolder
 }
 app.get<{ Params: { id: string } }>('/agents/:id/files', async (request, reply) => {

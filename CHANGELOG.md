@@ -2,6 +2,13 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.32.0
+
+2026-12-14
+
+- Set `OPENBORG_COMPUTERS_MEMORY_MB` to cap the memory all running agent computers have together, so a small host or Docker virtual machine never runs out of memory as a whole. Before a computer starts, OpenBorg adds up the memory limits of the running ones, and a computer that does not fit is not started. **Start** says what runs and what the budget is. A routine, Slack, MCP, or delegated task waits with *Waiting for memory*, tries again every 30 seconds without using up its attempts, and runs once another computer stops. More memory for a running computer that would not fit waits until it next starts. Empty, the default, sets no budget, as before. See [Memory for all computers](docs/DEPLOYMENT.md#memory-for-all-computers).
+- **Settings → System load** and `read_system_load` show the budget, and the system log records a computer that did not fit as `computer.memory-budget`.
+
 ## 1.31.2
 
 2026-12-11 · [Release v1.31.2](https://github.com/ktamas77/openborg/releases/tag/v1.31.2)

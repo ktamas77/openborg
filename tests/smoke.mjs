@@ -645,6 +645,36 @@ if (process.env.OPENBORG_TEST_RECOVERY === '1') {
   await call(base + '/computer', { action: 'stop' })
   console.log('Computer memory and processor limits follow the setting')
 
+  // All running computers together get no more than the budget. Room for one 1.5 GB computer: the second is refused
+  // with what runs, and a routine for it waits without using up its attempts until the first one stops.
+  execFileSync('docker', ['compose', '-f', 'docker-compose.yml', '-f', 'tests/compose.yml', 'up', '-d', '--wait', 'runtime'], {
+    encoding: 'utf8', timeout: 90000, env: { ...process.env, OPENBORG_COMPUTERS_MEMORY_MB: '2048' },
+  })
+  await call(secondPath + '/computer', { action: 'start' })
+  assert.equal((await call(base + '/computer', { action: 'start' }, { status: 507 })).error,
+    'Not enough memory for this computer. 1 running computer has 1,536 MB of the 2,048 MB all computers may use, and this one needs 1,536 MB. Stop a computer, or raise OPENBORG_COMPUTERS_MEMORY_MB.')
+  assert.equal(guestRunning(agent.id), false)
+  assert.equal((await call('/api/usage')).host.budget, 2048 * 2 ** 20)
+  await call(base + '/memory', { megabytes: 3072 }, { status: 400 })
+  const budgetName = 'Routine waiting for memory'
+  await call('/api/automations', {
+    name: budgetName, agent: agent.id, prompt: profilePrompt, kind: 'once', when: new Date(Date.now() + 1500).toISOString(),
+  }, { status: 201 })
+  const budgetRun = () => call('/api/automations').then(list => list.history.find(item => item.name === budgetName))
+  const waiting = await until(async () => (await budgetRun())?.error?.startsWith('Waiting for memory. Not enough memory') && budgetRun(), 'a routine waiting for memory', 60000)
+  await wait(31000)
+  const stillWaiting = await budgetRun()
+  assert.equal(stillWaiting.run_id, waiting.run_id)
+  assert.match(stillWaiting.status, /^(queued|running)$/)
+  assert.ok(stillWaiting.ready_attempts <= 1, 'Waiting for memory uses up no attempts')
+  await call(secondPath + '/computer', { action: 'stop' })
+  const done = await until(async () => (await budgetRun())?.status === 'completed' && budgetRun(), 'the routine after memory was freed', 120000)
+  assert.equal((await getRun(done.run_id)).output, profile)
+  assert.match(compose('logs', '--no-color', 'runtime'), /computer\.memory-budget/)
+  await call(base + '/computer', { action: 'stop' })
+  compose('up', '-d', '--wait', 'runtime')
+  console.log('Running computers stay within the memory budget, and a task waits for room')
+
   const restartDispatcher = () => compose('up', '-d', 'dispatcher')
   compose('stop', 'dispatcher')
   assert.match(sendCredential.id, /^[a-f0-9-]{36}$/)

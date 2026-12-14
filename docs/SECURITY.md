@@ -96,7 +96,7 @@ An OpenAI-compatible endpoint is a deployment setting. Use an endpoint you trust
 
 Emergency stop disables new runs, fences the active lease, cancels the provider request, stops worker execution, and closes desktop and terminal sessions for that agent. State persists across API restarts and existing volumes are preserved. A third-party request already accepted may finish. Slack proposals expire on cancellation. Unconfirmed writes require review and are never replayed automatically. Sheets writes use RAW input so approved strings are stored as literal values. Dispatcher recovery fences orphaned worker execution before another agent run can use that desktop. Test cross-agent access denial, public port exposure, monitor-only input rejection, resource exhaustion, secret disclosure through tool results, and malicious page instructions before release.
 
-Distribute pinned images, scan dependencies, and run backup restore drills. Use the filesystem quota procedure for persistent storage. The runtime manager also caps each guest’s tmpfs, memory, CPU, processes, and log growth. See the [deployment guide](DEPLOYMENT.md#network-and-storage-limits).
+Distribute pinned images, scan dependencies, and run backup restore drills. Use the filesystem quota procedure for persistent storage. The runtime manager also caps each guest’s tmpfs, memory, CPU, processes, and log growth, and with `OPENBORG_COMPUTERS_MEMORY_MB` the memory all running guests have together, so many computers cannot exhaust the host or Docker VM and take OpenBorg’s own services down with them. See the [deployment guide](DEPLOYMENT.md#network-and-storage-limits).
 
 
 ## Agent-to-agent access

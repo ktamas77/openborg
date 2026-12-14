@@ -28,6 +28,31 @@ export function computerLimits(env: Record<string, string | undefined>) {
   }
   return { Memory: Number(megabytes) * 2 ** 20, MemorySwap: Number(megabytes) * 2 ** 21, NanoCpus: Math.round(Number(processors) * 1e9) }
 }
+// The memory all running computers of this installation may be given together, in bytes, or undefined for no such
+// limit. Docker runs out of memory as a whole when computers that each fit their own limit together do not fit the
+// host or the Docker VM, and then it ends processes of any computer or service. With this limit a computer that does
+// not fit is not started, and a task for it waits.
+export function computersBudget(env: Record<string, string | undefined>, each: { Memory: number }) {
+  const megabytes = env.OPENBORG_COMPUTERS_MEMORY_MB
+  if (!megabytes) return undefined
+  if (!/^\d{4,7}$/.test(megabytes) || Number(megabytes) < memoryRange.least || Number(megabytes) > 4 * memoryRange.most) {
+    throw new Error(`OPENBORG_COMPUTERS_MEMORY_MB must be a whole number of megabytes from ${memoryRange.least} to ${4 * memoryRange.most}`)
+  }
+  if (Number(megabytes) * 2 ** 20 < each.Memory) {
+    throw new Error('OPENBORG_COMPUTERS_MEMORY_MB must be at least the memory of one computer, OPENBORG_COMPUTER_MEMORY_MB')
+  }
+  return Number(megabytes) * 2 ** 20
+}
+// Whether a computer that is to have `wanted` bytes fits next to the running computers, which have `others` bytes
+// together. Without a budget every computer fits.
+export const fitsBudget = (budget: number | undefined, others: number, wanted: number) => budget === undefined || others + wanted <= budget
+// What a task or the owner reads when a computer does not fit. Megabytes, as the setting is written.
+export function budgetText(budget: number, others: number, computers: number, wanted: number) {
+  const mb = (bytes: number) => Math.round(bytes / 2 ** 20).toLocaleString('en-US') + ' MB'
+  return `Not enough memory for this computer. ${computers === 1 ? '1 running computer has' : computers + ' running computers have'} ` +
+    `${mb(others)} of the ${mb(budget)} all computers may use, and this one needs ${mb(wanted)}. ` +
+    'Stop a computer, or raise OPENBORG_COMPUTERS_MEMORY_MB.'
+}
 // The memory the owner chose for one agent's computer, in place of what every computer gets. Swap stays as much again.
 export const withMemory = <T extends { Memory: number; MemorySwap: number }>(limits: T, megabytes?: number | null): T =>
   megabytes ? { ...limits, Memory: megabytes * 2 ** 20, MemorySwap: megabytes * 2 ** 21 } : limits

@@ -208,6 +208,7 @@ Still open:
 - Decide whether a computer should get more than 1,536 MB by default. Two tabs of one large site filled it on the test machine. More memory for each computer lowers how many run on a small host. Since 1.21.0 the owner gives the agents that need it more, so the default can stay small. Live check: `claude-sonnet-4-6` set 3,072 MB and went back to the default over MCP, 5 of 5 with the load questions.
 - Let one agent’s computer have its own processors. 1.21.0 lets the owner choose one agent’s memory in **Agent settings → Computer memory** and over MCP. Processors still apply to every computer.
 - Show swap. A computer at its memory limit swaps before it runs out, and the figures do not say so.
+- Size the memory budget for all computers by itself from what Docker has. 1.32.0 adds `OPENBORG_COMPUTERS_MEMORY_MB`, which the operator sets: the runtime manager refuses a computer that does not fit, and a routine, Slack, MCP, or delegated task waits for room without using up its attempts. Compose CI checks the refusal, the waiting routine, and that it runs once the other computer stops. Still open: a default from Docker’s memory, a setting in the desktop app and under **Settings**, stopping the computer idle longest to make room, and queueing a task sent from the workspace.
 
 ## Architecture follow-ups
 

@@ -37,7 +37,7 @@ export const memoryAmount = z.number().int().min(memoryRange.least).max(memoryRa
 // here or through an MCP key that may. The runtime manager knows the first and what Docker has, and gives a computer
 // that exists its new amount. More reaches a running computer at once. Less waits until it is stopped.
 export async function agentMemory(id: string, change?: { megabytes: number | null }, client: Pick<PoolClient, 'query'> = db) {
-  const amounts = await runtime<{ standard: number; host: number }>('/memory')
+  const amounts = await runtime<{ standard: number; host: number; budget?: number }>('/memory')
   if (!change) {
     const { rows: [agent] } = await client.query<{ megabytes: number | null }>('SELECT computer_memory_mb AS megabytes FROM agents WHERE id=$1', [id])
     return { megabytes: agent.megabytes, ...amounts }
@@ -45,6 +45,10 @@ export async function agentMemory(id: string, change?: { megabytes: number | nul
   // As much as Docker has is no limit at all, and a computer without one can take the memory OpenBorg itself runs in.
   if (change.megabytes && change.megabytes > amounts.host) {
     throw new RuntimeError(400, `Docker has ${amounts.host} MB of memory. Choose less, or give Docker more memory.`)
+  }
+  // A computer larger than what all computers may have together would never start.
+  if (change.megabytes && amounts.budget && change.megabytes > amounts.budget) {
+    throw new RuntimeError(400, `All computers may use ${amounts.budget} MB together. Choose less, or raise OPENBORG_COMPUTERS_MEMORY_MB.`)
   }
   await client.query('UPDATE agents SET computer_memory_mb=$2 WHERE id=$1', [id, change.megabytes])
   const { waits } = await runtime<{ waits: boolean }>('/agents/' + id + '/memory', 'POST', { memory: change.megabytes })

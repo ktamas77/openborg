@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { computerLimits, memoryChoices, memoryRange, memoryText, nearlyFull, processorText, stillFull, usageFrom, withMemory } from '../apps/control/computer-usage.ts'
+import { budgetText, computerLimits, computersBudget, fitsBudget, memoryChoices, memoryRange, memoryText, nearlyFull, processorText, stillFull, usageFrom, withMemory } from '../apps/control/computer-usage.ts'
 
 const MiB = 2 ** 20
 const reading = (cpu: number, usage: number, cache = 0, limit = 1536 * MiB) => ({
@@ -126,4 +126,27 @@ test('a reading at the edges stays a number the workspace can show', () => {
   // More processors than one computer has is what a service without a limit can show.
   assert.equal(usageFrom(reading(1e9 + 8e9, 0), first.sample, 6000).usage.cpu, 800)
   assert.equal(processorText(800), '800%')
+})
+
+test('all running computers together get no more than the budget the installation sets', () => {
+  const every = computerLimits({})
+  // Without a setting there is no budget, as before, and every computer fits.
+  assert.equal(computersBudget({}, every), undefined)
+  assert.equal(computersBudget({ OPENBORG_COMPUTERS_MEMORY_MB: '' }, every), undefined)
+  assert.equal(fitsBudget(undefined, 500 * 1024 * MiB, 1536 * MiB), true)
+  assert.equal(computersBudget({ OPENBORG_COMPUTERS_MEMORY_MB: '4096' }, every), 4096 * MiB)
+  assert.equal(computersBudget({ OPENBORG_COMPUTERS_MEMORY_MB: '1048576' }, every), 1048576 * MiB)
+  for (const megabytes of ['512', '4g', '-4096', '4096.5', '0x1000', '99999999']) {
+    assert.throws(() => computersBudget({ OPENBORG_COMPUTERS_MEMORY_MB: megabytes }, every), /OPENBORG_COMPUTERS_MEMORY_MB must be a whole number of megabytes from 1024 to 1048576/, megabytes)
+  }
+  // A budget smaller than one computer would never start any, so it stops the service instead.
+  assert.throws(() => computersBudget({ OPENBORG_COMPUTERS_MEMORY_MB: '1024' }, every), /at least the memory of one computer/)
+  assert.equal(computersBudget({ OPENBORG_COMPUTERS_MEMORY_MB: '1536' }, every), 1536 * MiB)
+  // A computer fits when it and the running ones together are within the budget, exactly as well.
+  assert.equal(fitsBudget(3072 * MiB, 1536 * MiB, 1536 * MiB), true)
+  assert.equal(fitsBudget(3072 * MiB, 1536 * MiB, 1537 * MiB), false)
+  assert.equal(fitsBudget(2048 * MiB, 0, 1536 * MiB), true)
+  assert.equal(budgetText(2048 * MiB, 1536 * MiB, 1, 1536 * MiB),
+    'Not enough memory for this computer. 1 running computer has 1,536 MB of the 2,048 MB all computers may use, and this one needs 1,536 MB. Stop a computer, or raise OPENBORG_COMPUTERS_MEMORY_MB.')
+  assert.match(budgetText(4096 * MiB, 3072 * MiB, 2, 2048 * MiB), /^Not enough memory for this computer\. 2 running computers have 3,072 MB of the 4,096 MB/)
 })

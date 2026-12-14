@@ -54,6 +54,9 @@ const watched = <T>(part: string, work: Promise<T>) => work.then(result => {
   return result
 }, failure => { if (!shutdown.signal.aborted && logChanged(part, 'failed')) systemLog('error', part + '.failed', { message: failureText(failure) }) })
 
+// Tasks that wait for memory for their computer, and the last reason each was written down with. Such a task is
+// tried again every half minute, and the system log gets it once for each change of what it waits for.
+const memoryWaits = new Map<string, string>()
 async function execute(run: Run) {
   const base = '/agents/' + run.agent_id
   const abort = new AbortController()
@@ -83,8 +86,10 @@ async function execute(run: Run) {
   let key: string | undefined
   let status = 'completed'
   let error: string | undefined
+  // The computer did not fit in the memory all computers may use. The task waits for room without using up its attempts.
+  let waitsForMemory = false
   const began = Date.now()
-  systemLog('info', 'task.started', {
+  if (!memoryWaits.has(run.id)) systemLog('info', 'task.started', {
     run: run.id, agent: run.agent_id, provider: run.provider, model: run.model, attempt: run.ready_attempts,
     source: run.automation_id ? 'automation' : run.mcp_key_id ? 'mcp' : run.slack_binding ? 'slack' : run.team_path.length ? 'agent' : 'owner',
   })
@@ -245,6 +250,10 @@ async function execute(run: Run) {
       status = 'cancelled'
     } else if (failure instanceof TaskAsked) {
       question = failure.question
+    } else if (preparing && !signal.aborted && failure instanceof RuntimeError && failure.status === 507) {
+      status = 'queued'
+      waitsForMemory = true
+      error = 'Waiting for memory. ' + failure.message
     } else if (preparing && !signal.aborted && run.ready_attempts < 3 &&
         failure instanceof RuntimeError && [409, 503].includes(failure.status)) {
       status = 'queued'
@@ -291,7 +300,9 @@ async function execute(run: Run) {
         limit_reached = CASE WHEN cancel_requested THEN NULL ELSE $6::text END,
         question = CASE WHEN cancel_requested THEN NULL ELSE $7::jsonb END,
         finished_at = CASE WHEN $3 = 'queued' AND NOT cancel_requested THEN NULL ELSE now() END,
-        available_at = CASE WHEN $3 = 'queued' THEN now() + ($5::int * interval '5 seconds') ELSE available_at END
+        available_at = CASE WHEN $3 <> 'queued' THEN available_at WHEN $8 THEN now() + interval '30 seconds'
+          ELSE now() + ($5::int * interval '5 seconds') END,
+        ready_attempts = ready_attempts - CASE WHEN $8 THEN 1 ELSE 0 END
       WHERE id = $1 RETURNING id, agent_id, status, automation_id, shared_conversation)
       INSERT INTO notification_outbox (run_id,credential_id,channel,state,shared_conversation)
       SELECT f.id,COALESCE(a.notification_credential,b.credential_id),COALESCE(a.notification_channel,b.channel),'pending',f.shared_conversation
@@ -306,9 +317,13 @@ async function execute(run: Run) {
         AND NOT EXISTS (SELECT 1 FROM sheets_approvals w WHERE w.run_id=f.id AND w.status='uncertain')
         AND ((a.notification_credential IS NOT NULL AND a.notification_channel IS NOT NULL) OR b.id IS NOT NULL)
       ON CONFLICT DO NOTHING
-    `, [run.id, output, status, error ? filter.redact(error) : null, run.ready_attempts, limitReached ?? null, question ? JSON.stringify(question) : null])
-    // The reason is one of the fixed sentences above, never what a provider or a tool sent back.
-    systemLog(status === 'completed' || status === 'cancelled' ? 'info' : 'warn', 'task.ended', {
+    `, [run.id, output, status, error ? filter.redact(error) : null, run.ready_attempts, limitReached ?? null, question ? JSON.stringify(question) : null, waitsForMemory])
+    // The reason is one of the fixed sentences above, never what a provider or a tool sent back. A task that waits for
+    // memory comes back every half minute and is written down once for each change of what it waits for.
+    const waited = memoryWaits.get(run.id)
+    if (waitsForMemory) memoryWaits.set(run.id, error ?? '')
+    else memoryWaits.delete(run.id)
+    if (!waitsForMemory || waited !== error) systemLog(status === 'completed' || status === 'cancelled' ? 'info' : 'warn', 'task.ended', {
       run: run.id, agent: run.agent_id, status, seconds: Math.round((Date.now() - began) / 1000), limit: limitReached,
       reason: error && filter.redact(error), asked: !!question || undefined,
     })

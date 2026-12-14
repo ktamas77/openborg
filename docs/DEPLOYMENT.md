@@ -61,10 +61,22 @@ To give every computer more, set these in `.env` and run `docker compose up -d r
 | `OPENBORG_COMPUTERS_ON` | `1` keeps agents' computers on: a new agent's computer starts at once, and the computers the owner left on start again with OpenBorg. A computer the owner stops stays off. Empty, the default, starts a computer only when a task or the owner needs it. Installations made by the desktop app set it. |
 | `OPENBORG_COMPUTER_MEMORY_MB` | Memory for one computer in megabytes, a whole number from 1024 to 262144. The default is 1536. |
 | `OPENBORG_COMPUTER_CPUS` | Processors for one computer, from 1 to 256, such as `2` or `1.5`. The default is 2. |
+| `OPENBORG_COMPUTERS_MEMORY_MB` | Memory all running computers may have together, in megabytes, from 1024 to 1048576 and at least `OPENBORG_COMPUTER_MEMORY_MB`. Empty, the default, sets no such limit. See [Memory for all computers](#memory-for-all-computers). |
 
 Applying them restarts the runtime manager, which stops the running computers. Each one gets the new limits when it starts again for a task or when you choose **Start**. It is not rebuilt, so its home, browser profile, and workspace stay; open pages do not.
 
 Count the memory for all computers that run at once against what Docker has, with about 400 MB for OpenBorg’s own services. On macOS and Windows, Docker runs containers in a Linux virtual machine with its own memory and processors. Docker Desktop sets them under **Settings → Resources** on macOS and through the WSL 2 settings on Windows. The host shows that machine as one process, such as `com.apple.Virtualization.VirtualMachine` on a Mac, a name every program that uses Apple’s virtual machines shares, or `vmmem` on Windows. Its use is that of everything running in Docker. **System load** shows OpenBorg’s part of it.
+
+### Memory for all computers
+
+Each computer’s limit keeps one computer from taking the memory of the others. It does not stop several computers that each fit their own limit from needing more together than Docker has. Docker then runs out of memory as a whole and ends processes in any computer or service, and computers that restart in that state can keep failing together. With `OPENBORG_COMPUTERS_MEMORY_MB`, OpenBorg counts the memory limits of the running computers before it starts one more, and refuses a computer that does not fit:
+
+- **Start** in the workspace, `set_computer` over MCP, and the API answer `507` with what runs and what the budget is.
+- A routine, Slack, MCP, or delegated task whose computer does not fit stays queued with *Waiting for memory* and tries again every 30 seconds. Waiting does not use up its three attempts to set up the computer. It starts once another computer stops, such as when you choose **Stop**. **Cancel** ends it.
+- More memory for one agent’s running computer waits until it next starts when it would not fit. An amount larger than the budget is refused.
+- **Settings → System load** shows the budget, and the system log records a refused computer as `computer.memory-budget`, once for each change of what runs.
+
+Set the budget to what Docker has less about 400 MB for OpenBorg’s services. With 2 GB for Docker, as in a small virtual machine, `OPENBORG_COMPUTER_MEMORY_MB=1024` and `OPENBORG_COMPUTERS_MEMORY_MB=1536` let one computer run at a time. A task sent from the workspace needs its computer started first, as before, so it is not queued.
 
 A task that reaches a limit stops, shows as **Stopped** in the conversation, and names the limit. Choose **Continue** on that task or send a follow-up. The agent then reads the stopped task’s request and the reply it had written so far, and its files and browser are as it left them. The steps it took are not replayed to the model. An MCP client can do the same with `continue_task`.
 
