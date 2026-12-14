@@ -265,6 +265,11 @@ const schema = `
       CREATE TABLE IF NOT EXISTS passkey_challenges (
         id uuid PRIMARY KEY, guard text NOT NULL, challenge text NOT NULL, expires_at timestamptz NOT NULL
       );
+      -- After how many minutes without use OpenBorg stops an agent's computer, for all agents. 0 keeps computers on.
+      -- No row means the standard 30 minutes.
+      CREATE TABLE IF NOT EXISTS computer_idle_stop (
+        singleton boolean PRIMARY KEY CHECK (singleton), minutes int NOT NULL CHECK (minutes = 0 OR minutes BETWEEN 5 AND 1440)
+      );
 `
 
 // The version is derived from the DDL, so any change to it runs it again on a database that applied an earlier one.

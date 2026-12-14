@@ -2,6 +2,7 @@ import type { PoolClient } from 'pg'
 import { z } from 'zod'
 import { memoryRange } from './computer-usage.ts'
 import { db } from './db.ts'
+import { idleMinutesSql, idleRange } from './idle-stop.ts'
 import { runtime, RuntimeError } from './runtime.ts'
 import { systemLog } from './system-log.ts'
 import { sharedFolderOn } from './workspace-files.ts'
@@ -28,6 +29,40 @@ export async function sharedFolderSwitch(enabled?: boolean, client: Pick<PoolCli
   await client.query('INSERT INTO shared_folder (singleton, enabled) VALUES (true, $1) ON CONFLICT (singleton) DO UPDATE SET enabled = EXCLUDED.enabled', [enabled])
   systemLog('info', enabled ? 'shared-folder.turned-on' : 'shared-folder.turned-off')
   return { enabled }
+}
+
+// Minutes without use before computers stop, or 0 to keep them on.
+export const idleMinutes = z.union([z.literal(0), z.int().min(idleRange.least).max(idleRange.most)])
+
+// After how many minutes without use an agent's computer stops, for all agents. 0 keeps computers on. It is on with
+// the standard time until the owner changes it.
+export async function idleStopSetting(minutes?: number, client: Pick<PoolClient, 'query'> = db) {
+  const { rows: [was] } = await client.query<{ minutes: number }>('SELECT ' + idleMinutesSql + ' AS minutes')
+  if (minutes === undefined || minutes === was.minutes) return was
+  await client.query('INSERT INTO computer_idle_stop (singleton, minutes) VALUES (true, $1) ON CONFLICT (singleton) DO UPDATE SET minutes = EXCLUDED.minutes', [minutes])
+  systemLog('info', 'computer.idle-stop-set', { minutes })
+  return { minutes }
+}
+
+// Stops the computers nobody has used for the owner's time. An agent with a task that runs or waits to run keeps its
+// computer, and the runtime manager keeps one that a task, the owner or a viewer is using, and one that is starting or
+// stopping. A stopped computer stays off when OpenBorg starts again, until a task or the owner needs it. Without
+// seconds, the owner's setting decides. With a list of agents, only their computers are looked at. Answers the
+// agents whose computers stopped.
+export async function stopIdleComputers(seconds?: number, client: Pick<PoolClient, 'query'> = db, only: string[] | null = null) {
+  const { rows: [setting] } = await client.query<{ minutes: number }>('SELECT ' + idleMinutesSql + ' AS minutes')
+  const after = seconds ?? setting.minutes * 60
+  if (!after) return []
+  const { rows } = await client.query<{ id: string }>(`
+    SELECT a.id FROM agents a WHERE a.halt_state = 'enabled' AND ($1::uuid[] IS NULL OR a.id = ANY($1)) AND NOT EXISTS (
+      SELECT 1 FROM runs r WHERE r.agent_id = a.id AND (r.status = 'running' OR (r.status = 'queued' AND r.available_at <= now() AND NOT a.work_paused))
+    ) ORDER BY a.created_at LIMIT 1000`, [only])
+  if (!rows.length) return []
+  const { stopped } = await runtime<{ stopped: string[] }>('/idle', 'POST', { agents: rows.map(agent => agent.id), seconds: after })
+  if (!stopped.length) return stopped
+  await client.query('UPDATE agents SET computer_on = false WHERE id = ANY($1)', [stopped])
+  for (const agent of stopped) systemLog('info', 'computer.idle-stopped', { agent, minutes: Math.round(after / 60) })
+  return stopped
 }
 
 // The megabytes of memory an agent's computer may be given, or null for what every computer gets.

@@ -20,6 +20,7 @@ import { AgentActivity, Automations } from './automations.tsx'
 import { Files } from './files.tsx'
 import { ComputerMemory } from './computer-memory.tsx'
 import { SharedFolder, SharedFolderSwitch } from './shared-folder.tsx'
+import { IdleStop } from './idle-stop.tsx'
 import { DownloadDesktop } from './desktop-downloads.tsx'
 import { TeamInbox, TeamSettings, type Team } from './teamwork.tsx'
 import type { Lease } from './computer-stream.ts'
@@ -1207,6 +1208,7 @@ function App() {
   const [mcpKeys, setMcpKeys] = useState(false)
   const [systemLog, setSystemLog] = useState(false)
   const [sharedSwitch, setSharedSwitch] = useState(false)
+  const [idleStop, setIdleStop] = useState(false)
   const [systemLoad, setSystemLoad] = useState(false)
   const [exportSettings, setExportSettings] = useState(false)
   const [slackWorkspaces, setSlackWorkspaces] = useState(false)
@@ -1366,6 +1368,7 @@ function App() {
         <button aria-labelledby="settings-shared-folder" aria-describedby="help-shared-folder" onClick={() => { settingsDialog.current?.close(); setSharedSwitch(true) }}><strong id="settings-shared-folder">Shared folder</strong><small id="help-shared-folder">Turn the folder that agents share on or off for all agents.</small></button>
         <button aria-labelledby="settings-system-log" aria-describedby="help-system-log" onClick={() => { settingsDialog.current?.close(); setSystemLog(true) }}><strong id="settings-system-log">System log</strong><small id="help-system-log">See what OpenBorg did and what went wrong.</small></button>
         <button aria-labelledby="settings-system-load" aria-describedby="help-system-load" onClick={() => { settingsDialog.current?.close(); setSystemLoad(true) }}><strong id="settings-system-load">System load</strong><small id="help-system-load">See how much processor and memory each computer uses.</small></button>
+        <button aria-labelledby="settings-idle-stop" aria-describedby="help-idle-stop" onClick={() => { settingsDialog.current?.close(); setIdleStop(true) }}><strong id="settings-idle-stop">Idle computers</strong><small id="help-idle-stop">Choose when computers nobody uses stop to free memory.</small></button>
       </section>
       <section aria-label="Apps">
         <h3>Apps</h3>
@@ -1391,6 +1394,7 @@ function App() {
     {systemLog && <SystemLog agents={agents} close={() => setSystemLog(false)} request={api} />}
     {sharedSwitch && <SharedFolderSwitch close={() => setSharedSwitch(false)} request={api} />}
     {systemLoad && <SystemLoad close={() => setSystemLoad(false)} request={api} />}
+    {idleStop && <IdleStop close={() => setIdleStop(false)} request={api} />}
     {slackWorkspaces && <SlackWorkspaces close={() => setSlackWorkspaces(false)} request={api} />}
     {vault && <Vault close={() => { setVault(false); setGoogleResult(undefined) }} agents={agents} request={api} googleResult={googleResult} />}
     {billing && <Billing close={() => setBilling(false)} />}

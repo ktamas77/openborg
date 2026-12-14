@@ -25,6 +25,7 @@ import { proposeAgentName } from './agent-name.ts'
 import { db, migrate } from './db.ts'
 import { teamActivity, teamRecipients, transferToAgent } from './teamwork.ts'
 import { runtime, RuntimeError } from './runtime.ts'
+import { stopIdleComputers } from './computer.ts'
 import { managedRelay, relayFailure, relayRoute } from './managed-cloud.ts'
 import { refreshDueCatalogs } from './catalog-store.ts'
 import { maintainVaultAudit, vaultAuditRetentionDays } from './audit-retention.ts'
@@ -372,6 +373,9 @@ try {
   let catalogRefresh: Promise<void> | undefined
   let catalogStartup = true
   let nextScheduleCheck = 0
+  // Computers nobody uses stop once a minute at most. Stopping takes a few seconds, so tasks are not held up by it.
+  let idleStop: Promise<unknown> | undefined
+  let nextIdleCheck = Date.now() + 60_000
   while (!shutdown.signal.aborted) {
     try {
       if (Date.now() >= nextScheduleCheck) {
@@ -383,6 +387,10 @@ try {
         }
         if (!notification) notification = watched('notifications', deliverNotification(shutdown.signal))
           .finally(() => { notification = undefined })
+        if (!idleStop && Date.now() >= nextIdleCheck) {
+          nextIdleCheck = Date.now() + 60_000
+          idleStop = watched('idle-computers', stopIdleComputers()).finally(() => { idleStop = undefined })
+        }
         await watched('schedules', scheduleDue())
         await watched('slack-queue', queueSlackRun())
       }

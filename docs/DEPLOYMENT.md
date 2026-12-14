@@ -53,12 +53,14 @@ To give one agent’s computer more, as for an agent that works on a large site,
 
 Computers belong to OpenBorg. When OpenBorg stops, for example with `docker compose stop` or when the runtime manager restarts, it stops every running computer of the installation, so none keeps using the host unseen. A computer restarts by itself only when its desktop fails, as when its browser runs out of memory. It does not come back when Docker or the host restarts; it starts when a task needs it or when you choose **Start**. Each computer is labelled with its installation, so a second installation on the same Docker keeps its own. The system log records the stop as `computers.stopped-with-openborg`.
 
+A computer nobody uses stops after 30 minutes, so the memory its desktop and browser hold goes back to the host. Its home, browser profile, and workspace stay; open pages do not. Choose another time, from 15 minutes to 4 hours, or **Never** under **Settings → Idle computers**. The setting holds for all agents and is part of a backup. A computer counts as in use while a task runs or waits to run on it, while the owner watches or controls its desktop or uses its terminal, and when its files or clipboard are used. Reading its status or load does not count. The dispatcher checks once a minute. A routine, a Slack message, an MCP client or another agent starts a stopped computer by itself; to send a task from the workspace, choose **Start** first. A computer that stopped this way stays off when OpenBorg starts again, also with `OPENBORG_COMPUTERS_ON`. The system log records each stop as `computer.idle-stopped` and each change of the setting as `computer.idle-stop-set`. The runtime manager remembers when a computer was last used only while it runs, so after an upgrade or restart of the runtime manager the time starts again.
+
 To give every computer more, set these in `.env` and run `docker compose up -d runtime`:
 
 | Setting | Meaning |
 | --- | --- |
 | `OPENBORG_EGRESS_CONTAINER` | The name of the egress container, `openborg-egress` by default. Set it to run a second installation beside another one, as the desktop app does. |
-| `OPENBORG_COMPUTERS_ON` | `1` keeps agents' computers on: a new agent's computer starts at once, and the computers the owner left on start again with OpenBorg. A computer the owner stops stays off. Empty, the default, starts a computer only when a task or the owner needs it. Installations made by the desktop app set it. |
+| `OPENBORG_COMPUTERS_ON` | `1` keeps agents' computers on: a new agent's computer starts at once, and the computers the owner left on start again with OpenBorg. A computer the owner stops, or that stopped because nobody used it, stays off. Empty, the default, starts a computer only when a task or the owner needs it. Installations made by the desktop app set it. |
 | `OPENBORG_COMPUTER_MEMORY_MB` | Memory for one computer in megabytes, a whole number from 1024 to 262144. The default is 1536. |
 | `OPENBORG_COMPUTER_CPUS` | Processors for one computer, from 1 to 256, such as `2` or `1.5`. The default is 2. |
 

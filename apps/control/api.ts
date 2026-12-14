@@ -12,7 +12,7 @@ import { openborgVersion } from './version.ts'
 import { confirmAgentName, finishAgentDeletion, requestAgentDeletion } from './delete-agent.ts'
 import { clipboardRequest, clipboardText } from './clipboard.ts'
 import { continuePrompt, notStopped, stoppedTask, taskLimitDefaults, taskLimits } from './task-limits.ts'
-import { agentMemory, changeComputer, computersOn, memoryAmount, sharedFolderSwitch, systemLoad } from './computer.ts'
+import { agentMemory, changeComputer, computersOn, idleMinutes, idleStopSetting, memoryAmount, sharedFolderSwitch, systemLoad } from './computer.ts'
 import { teamworkRoutes } from './teamwork.ts'
 import { agentName } from './agent-name.ts'
 import { backupRoutes } from './backup.ts'
@@ -383,6 +383,8 @@ app.post<{ Params: { id: string } }>('/api/agents/:id/memory', async request => 
 })
 app.get('/api/shared-folder', () => sharedFolderSwitch())
 app.post('/api/shared-folder', request => sharedFolderSwitch(z.object({ enabled: z.boolean() }).parse(request.body).enabled))
+app.get('/api/computer-idle-stop', () => idleStopSetting())
+app.post('/api/computer-idle-stop', request => idleStopSetting(z.object({ minutes: idleMinutes }).parse(request.body).minutes))
 app.get<{ Params: { id: string } }>('/api/agents/:id/limits', request => agentLimits(request.params.id))
 app.post<{ Params: { id: string } }>('/api/agents/:id/limits', request => agentLimits(request.params.id, request.body))
 async function cloudKeys(value: string, change?: { key: string; remove: boolean }) {

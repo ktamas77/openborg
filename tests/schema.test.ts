@@ -51,6 +51,8 @@ test('a new agent reads and changes the shared folder, and an upgrade keeps what
   assert.match(schema, /CREATE TABLE IF NOT EXISTS shared_folder \(singleton boolean PRIMARY KEY CHECK \(singleton\), enabled boolean NOT NULL\)/)
   // The switch has no row until the owner sets it, and no row reads as on.
   assert.doesNotMatch(schema, /INSERT INTO shared_folder/)
+  assert.match(schema, /CREATE TABLE IF NOT EXISTS computer_idle_stop \(\n\s+singleton boolean PRIMARY KEY CHECK \(singleton\), minutes int NOT NULL CHECK \(minutes = 0 OR minutes BETWEEN 5 AND 1440\)\n\s+\);/)
+  assert.doesNotMatch(schema, /INSERT INTO computer_idle_stop/)
 })
 
 test('an upgrade leaves every computer the memory it had until the owner chooses for an agent', async () => {

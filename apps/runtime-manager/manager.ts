@@ -12,6 +12,7 @@ import { clipboardLimit, clipboardRequest, clipboardText } from '../control/clip
 import { failureText, logChanged, logCleared, logService, sparing, systemLog } from '../control/system-log.ts'
 import { openborgVersion } from '../control/version.ts'
 import { computerLimits, memoryRange, stillFull, usageFrom, withMemory, type Sample, type Usage } from '../control/computer-usage.ts'
+import { idleLongEnough } from '../control/idle-stop.ts'
 
 // Node runs as the container's first process, which takes no signal it has not asked for, so a stop is answered here.
 // When OpenBorg stops, its computers stop with it, so none keeps using the host's processors and memory unseen.
@@ -88,6 +89,16 @@ function state(id: string) {
   }
   return lease
 }
+
+// When each computer was last used: by a task, the owner, a viewer, its files or its clipboard. The control plane asks
+// for the computers nobody has used for the owner's time to stop. Only this manager knows, and it forgets when it
+// restarts, so a computer counts as used when it is first seen.
+const lastUsed = new Map<string, number>()
+const used = (id: string) => { if (idSchema.safeParse(id).success) lastUsed.set(id, Date.now()) }
+// The routes that use a computer. Reading its status or what it uses does not.
+const usingRoutes = new Set(['/agents/:id/prepare', '/agents/:id/lease', '/agents/:id/lease/:key', '/agents/:id/lease/:key/renew',
+  '/agents/:id/tools/:key', '/agents/:id/clipboard/:key?', '/agents/:id/files', '/agents/:id/files/:name', '/agents/:id/import/:key'])
+const usesComputer = (method: string, route?: string) => !!route && (usingRoutes.has(route) || (route === '/agents/:id' && method === 'POST'))
 
 const sweep = setInterval(() => {
   for (const id of leases.keys()) state(id)
@@ -391,13 +402,18 @@ async function start(id: string, resolution: string, profile: string, shared: Sh
 app.addHook('onRequest', async (request, reply) => {
   if (request.url === '/health') return
   const route = request.routeOptions.url
-  const permission = route === '/agents/:id/tools/:key' || route === '/agents/:id/import/:key' || route === '/agents/:id/prepare' || route === '/agents/:id/recover' ? 'run'
+  const permission = route === '/agents/:id/tools/:key' || route === '/agents/:id/import/:key' || route === '/agents/:id/prepare' || route === '/agents/:id/recover' || route === '/idle' ? 'run'
     : route === '/agents/:id/lease/:key/renew' ? 'run'
     : route === '/agents/:id/lease' || route === '/agents/:id/lease/:key' ? undefined : 'owner'
   const header = request.headers.authorization
   if (permission ? !authorized(permission, header) : !authorized('owner', header) && !authorized('run', header)) {
     return reply.code(401).send({ error: 'Unauthorized' })
   }
+  if (usesComputer(request.method, route)) used((request.params as { id: string }).id)
+})
+// A request that took a while used the computer until it ended.
+app.addHook('onResponse', async request => {
+  if (usesComputer(request.method, request.routeOptions.url)) used((request.params as { id: string }).id)
 })
 class FolderRefused extends Error {
   status: number
@@ -581,6 +597,38 @@ app.post<{ Params: { id: string } }>('/agents/:id', async (request, reply) => {
   } finally {
     lifecycle.delete(id)
   }
+})
+// Stops the given agents' computers that nobody has used for the given time. The dispatcher asks once a minute for the
+// agents without a task, with the owner's setting. A computer that a task, the owner or a viewer has, or that is
+// starting or stopping, counts as used now. Answers the agents whose computers stopped.
+app.post('/idle', async request => {
+  const { agents, seconds } = z.object({ agents: z.array(idSchema).max(1000), seconds: z.int().min(1).max(86400) }).parse(request.body)
+  const running = new Set((await docker.listContainers({ filters: { label: ['org.openborg.agent'] } }))
+    .filter(item => (item.Labels['org.openborg.installation'] ?? item.Labels['com.docker.compose.project']) === project)
+    .map(item => item.Labels['org.openborg.agent']))
+  // Nothing waits between these checks and taking the computers, so no task or owner can get one in between.
+  const due = agents.filter(id => {
+    if (!running.has(id) || halted.has(id) || lifecycle.has(id)) return false
+    if (state(id) || watchers.get(id)?.size || pointerWatchers.get(id)?.size || !lastUsed.has(id)) {
+      used(id)
+      return false
+    }
+    return idleLongEnough(lastUsed.get(id)!, Date.now(), seconds)
+  })
+  for (const id of due) lifecycle.add(id)
+  // Each stop can wait ten seconds for the browser to close, so they run together.
+  const results = await Promise.all(due.map(async id => {
+    try {
+      await stop(id)
+      lastUsed.delete(id)
+      return id
+    } catch (failure) {
+      systemLog('warn', 'computer.idle-stop-failed', { agent: id, message: failureText(failure) })
+    } finally {
+      lifecycle.delete(id)
+    }
+  }))
+  return { stopped: results.filter(id => id !== undefined) }
 })
 app.post<{ Params: { id: string } }>('/agents/:id/halt', async (request, reply) => {
   const id = idSchema.parse(request.params.id)
@@ -855,6 +903,9 @@ app.server.on('upgrade', (req, socket, head) => {
       client.on('close', () => lease?.clients.delete(client))
     }
     client.on('error', () => client.terminate())
+    // Watching, controlling and the terminal use the computer, from when they open until they close.
+    used(id)
+    client.on('close', () => used(id))
     if (mode === 'pointer') {
       client.on('message', () => client.close(1008, 'Pointer stream is read only'))
       return

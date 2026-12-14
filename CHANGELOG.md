@@ -2,6 +2,12 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.32.0
+
+2026-12-14
+
+- An agent's computer that nobody has used for 30 minutes stops, so the memory its desktop and browser hold goes back to the host. Its files, browser sign-ins and history stay, and it starts again when a routine, a Slack message, an MCP client or another agent needs it, or when you choose **Start**. It stays off when OpenBorg starts again. Choose another time, from 15 minutes to 4 hours, or **Never** under **Settings → Idle computers**. A computer is in use while a task runs or waits to run on it, while you watch or control its desktop, and when you use its terminal, files or clipboard. The system log records each stop as `computer.idle-stopped`.
+
 ## 1.31.2
 
 2026-12-11 · [Release v1.31.2](https://github.com/ktamas77/openborg/releases/tag/v1.31.2)

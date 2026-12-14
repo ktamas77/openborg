@@ -103,6 +103,7 @@ jobs:
           node --env-file=.env tests/shared-folder.mjs
           node --env-file=.env tests/computer-memory.mjs
           node --env-file=.env tests/computer-lifecycle.mjs
+          node --env-file=.env tests/computer-idle-stop.mjs
           node --env-file=.env tests/computers-on.mjs
           node tests/desktop-local-start.mjs
           node tests/agent-desktop-start.mjs

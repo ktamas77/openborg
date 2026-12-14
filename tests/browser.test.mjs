@@ -1382,6 +1382,52 @@ test('every agent reads the shared folder, the owner lets one change it or turns
   assert.deepEqual(await request('/api/shared-folder'), { enabled: true })
 })
 
+test('the owner chooses when idle computers stop, or keeps them on, under Settings', { timeout: 60000 }, async t => {
+  const { login, request } = ownerClient(origin)
+  await login()
+  t.after(() => request('/api/computer-idle-stop', { minutes: 30 }))
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await visit(page, origin)
+  await page.getByLabel('Owner password').fill(ownerPassword)
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Idle computers' })
+  const time = dialog.getByLabel('Stop a computer nobody uses')
+
+  // On by default. The choice has the focus, so the keyboard alone changes it.
+  await openSetting(page, 'Idle computers')
+  await time.waitFor()
+  assert.equal(await time.locator('option:checked').textContent(), 'After 30 minutes')
+  assert.deepEqual(await time.locator('option').allTextContents(),
+    ['Never', 'After 15 minutes', 'After 30 minutes', 'After 1 hour', 'After 2 hours', 'After 4 hours'])
+  await waitFor(() => time.evaluate(node => node === document.activeElement), 'the choice has the focus')
+  await dialog.getByText('To send a task from here, start the computer first.').waitFor()
+  await page.setViewportSize({ width: 380, height: 720 })
+  assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth), 'The dialog fits a narrow screen')
+  await page.setViewportSize({ width: 1280, height: 720 })
+
+  // Cancel keeps the time, and Save keeps computers on.
+  await time.selectOption({ label: 'After 1 hour' })
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await request('/api/computer-idle-stop'), { minutes: 30 })
+  await openSetting(page, 'Idle computers')
+  await time.selectOption({ label: 'Never' })
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await request('/api/computer-idle-stop'), { minutes: 0 })
+
+  // A time set through the API is offered too, so saving the dialog keeps it.
+  await request('/api/computer-idle-stop', { minutes: 45 })
+  await openSetting(page, 'Idle computers')
+  await time.waitFor()
+  assert.equal(await time.locator('option:checked').textContent(), 'After 45 minutes')
+  await page.keyboard.press('Enter')
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(await request('/api/computer-idle-stop'), { minutes: 45 })
+})
+
 test('the workspace shows what a computer uses, when it is almost full and why it started again, and Settings lists the whole installation', { timeout: 240000 }, async t => {
   assert.equal((await fetch(origin + '/api/usage')).status, 401, 'Only the owner reads what the installation uses')
   const { login, request, response } = ownerClient(origin)
