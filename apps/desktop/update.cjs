@@ -15,7 +15,7 @@ function updateLabel(state) {
 // launcher. `dialog` asks the owner and resolves to the button they chose, `notify` shows a system notification, and
 // `open` hands an address to the system browser. `verify` checks a downloaded installer and throws when it may not
 // be installed.
-function watchUpdates({ updater, version, dialog, notify, open, show, verify }) {
+function watchUpdates({ updater, version, dialog, notify, open, show, verify, platform = process.platform }) {
   let state = { phase: 'idle' }
   let asked = false // The owner started this check or download, so they hear how it ends.
   let announced // The version a notification has already announced.
@@ -34,7 +34,10 @@ function watchUpdates({ updater, version, dialog, notify, open, show, verify }) 
       detail: 'Restart the app to finish updating, now or later from the OpenBorg menu. Your agents keep running.',
       buttons: ['Restart Now', 'Later'], defaultId: 0, cancelId: 1,
     })
-    if (response === 0) updater.quitAndInstall()
+    if (response !== 0) return
+    // The owner chose to restart, so they hear if the system refuses to install the update and the app stays open.
+    asked = true
+    updater.quitAndInstall()
   }
 
   async function offer() {
@@ -99,9 +102,15 @@ function watchUpdates({ updater, version, dialog, notify, open, show, verify }) 
     // The current app is untouched, so the owner can try again or install by hand.
     if (state.phase === 'downloading') set({ phase: 'available', version: state.version })
     if (!manual) return
+    // Before it installs an update, macOS checks that the new app carries the installed app's signature and that its
+    // contents are intact. A copy built on this computer, whose signature no release matches, is one reason it refuses,
+    // and a damaged download is another, so the owner reads macOS's own reason with both.
+    const signature = platform === 'darwin' && /code requirement|did not pass validation|code signature/i.test(String(error?.message ?? error))
     const { response } = await dialog({
       type: 'error', message: 'Could not update OpenBorg',
-      detail: firstLine(error) + '\n\nThis version keeps working. You can also download the installer from the releases page.',
+      detail: firstLine(error) + '\n\n' + (signature
+        ? 'macOS installs an update only when its signature and contents check out. A copy of OpenBorg built on this computer, rather than installed from an official release, fails this check; so does a damaged download. Download the installer from the releases page and install it; later updates then install from inside the app.\n\nThis version keeps working.'
+        : 'This version keeps working. You can also download the installer from the releases page.'),
       buttons: ['Open Releases Page', 'Close'], defaultId: 1, cancelId: 1,
     })
     if (response === 0) open(releases)

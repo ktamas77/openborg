@@ -2,6 +2,13 @@
 
 Every version of OpenBorg, newest first, with the day it reached `main`. A version that names a release was published with desktop installers and Docker images. A [release](https://github.com/ktamas77/openborg/releases) contains every version before it.
 
+## 1.31.3
+
+2026-12-11
+
+- Fix **Restart Now** in the desktop app doing nothing when macOS refused to install a downloaded update. The app now says it could not update, with macOS's reason, and stays on its version. When macOS rejects the update's signature or contents, it explains that a copy built on this computer, rather than installed from an official release, or a damaged download causes this, and that installing the release once from the releases page lets later updates install from inside the app.
+- Fix `bin/openborg restore` stopping with `volumes[*]: unbound variable` under the Bash 3.2 that macOS ships.
+
 ## 1.31.2
 
 2026-12-11 · [Release v1.31.2](https://github.com/ktamas77/openborg/releases/tag/v1.31.2)
